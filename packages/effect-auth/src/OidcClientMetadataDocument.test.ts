@@ -78,6 +78,7 @@ const authorize = (service: Service, clientId = CLIENT_ID, redirectUri = REDIREC
       codeChallenge: pkce.codeChallenge,
       codeChallengeMethod: "S256",
     });
+
     return { result, pkce };
   });
 

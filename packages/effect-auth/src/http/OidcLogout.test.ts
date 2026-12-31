@@ -146,6 +146,7 @@ const setup = (
           issuer: ISSUER,
           audience,
         });
+
         return claims;
       }).pipe(Effect.provide(testCryptoLayer));
 

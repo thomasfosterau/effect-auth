@@ -127,13 +127,42 @@ export default defineConfig({
       // and a value that may be `undefined` is forwarded by leaving its key
       // out, which `definedKeys` does.
       "effect/prefer-option-over-null": "error",
-      // Owner decision (2026-11-11): the helper modules are namespace imports
-      // under the rule's canonical aliases (`Arr`, `P`, `R`, `Str`, `Eq`,
-      // `Bool`; `Option` and `Schema` by name), in sources and tests alike.
+      // The helper modules are namespace imports under their own names, in
+      // sources and tests alike.
       "effect/prefer-namespace-imports": "error",
       "effect/casting-awareness": "error",
     },
     overrides: [
+      // `./Ladder` imports only `effect/Option`, so a browser loads it without
+      // `effect/Record`.
+      {
+        files: ["packages/effect-auth/src/Ladder.ts"],
+        rules: { "effect/use-named-combinators": "off" },
+      },
+      // These read `make` to build a value (a model, a limiter, a key set, a
+      // sealer) or, in the adapters and fixtures, the stores that their own layer
+      // provides. The rule matches the `make` name alone.
+      {
+        files: [
+          "packages/effect-auth/src/CloudflareAccess.ts",
+          "packages/effect-auth/src/FedCm.ts",
+          "packages/effect-auth/src/GoogleOneTap.ts",
+          "packages/effect-auth/src/OidcProvider.ts",
+          "packages/effect-auth/src/RecipientSendLimit.ts",
+          "packages/effect-auth/src/ReferenceAccess.ts",
+          "packages/effect-auth/src/client/testing/fixture.ts",
+          "packages/effect-auth/src/domain/ApiKey.ts",
+          "packages/effect-auth/src/domain/Membership.ts",
+          "packages/effect-auth/src/domain/User.ts",
+          "packages/effect-auth/src/sharedsignals/Receiver.ts",
+          "packages/effect-auth/src/testing/OidcProviderFixture.ts",
+          "packages/orm/src/Aggregates.ts",
+          "packages/orm/src/Preset.ts",
+          "packages/orm/src/SignUpUserStores.ts",
+          "packages/workos/src/Session.ts",
+        ],
+        rules: { "effect/no-service-constructor-imports": "off" },
+      },
       {
         // Values whose absence a third party spells `null` or `undefined`:
         // JSON (`Types.Json`, the attribute values `Entity` reads from it),
@@ -325,8 +354,8 @@ export default defineConfig({
           "effect/imperative-loops": "off",
           "effect/no-length-comparison": "off",
           "effect/no-runtime-typeof": "off",
-          "effect/prefer-arr-match": "off",
-          "effect/prefer-arr-sort": "off",
+          "effect/prefer-array-match": "off",
+          "effect/prefer-array-sort": "off",
           "effect/prefer-effect-is": "off",
           "effect/prefer-option-over-null": "off",
         },
@@ -367,8 +396,8 @@ export default defineConfig({
           "effect/imperative-loops": "off",
           "effect/no-length-comparison": "off",
           "effect/no-runtime-typeof": "off",
-          "effect/prefer-arr-match": "off",
-          "effect/prefer-arr-sort": "off",
+          "effect/prefer-array-match": "off",
+          "effect/prefer-array-sort": "off",
           "effect/prefer-effect-is": "off",
           "effect/prefer-match-over-switch": "off",
           "effect/use-clock-service": "off",

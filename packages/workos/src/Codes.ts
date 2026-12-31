@@ -68,6 +68,7 @@ const appSender = Effect.fn("WorkOS.appSender")(function* () {
       }),
     );
   }
+
   return { sender: sender.value, detached: yield* Auth.DeliveryScheduler.makeDetachedSend };
 });
 
@@ -129,6 +130,7 @@ export const emailVerificationLayer: Layer.Layer<
           ),
         );
       yield* hooks.afterCreateVerification(args);
+
       // TODO(#900): WorkOS's verification codes are said to last 10 minutes;
       // the answer to `send` does not say.
       return {
@@ -365,6 +367,7 @@ export const magicAuthLayer: Layer.Layer<
           token: issued.token,
           method: "email-otp",
         });
+
         return { user: issued.user, session: issued.session, token: issued.token };
       }),
       check: () => Effect.fail(onlySignIn()),

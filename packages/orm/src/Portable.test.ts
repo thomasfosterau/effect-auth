@@ -9,8 +9,8 @@ import * as Portable from "./Portable.ts";
 /** An int8 cell as one driver or another returns it. */
 type Cell = number | bigint | string;
 
-const each = <A, B, E>(inputs: ReadonlyArray<A>, f: (a: A) => Effect.Effect<B, E>) =>
-  Effect.forEach(inputs, (input) => f(input), { concurrency: 1 });
+const each = <A, B, E>(inputs: ReadonlyArray<A>, transform: (a: A) => Effect.Effect<B, E>) =>
+  Effect.forEach(inputs, (input) => transform(input), { concurrency: 1 });
 
 // Unit level: an int8 cell decodes the same in each shape a driver returns.
 describe("Portable instants", () => {

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /**
  * Deeper than any document these APIs take. A recursive reader (a schema, a
@@ -17,7 +17,7 @@ const step = (token: string): number => {
 
 /** Whether JSON `text` nests at most `MAX_JSON_DEPTH` levels, told without parsing it. */
 export const isShallowJson = (text: string): boolean =>
-  Arr.reduce(text.match(TOKENS) ?? [], { depth: 0, deepest: 0 }, ({ depth, deepest }, token) => {
+  Array.reduce(text.match(TOKENS) ?? [], { depth: 0, deepest: 0 }, ({ depth, deepest }, token) => {
     const next = depth + step(token);
     return { depth: next, deepest: Math.max(deepest, next) };
   }).deepest <= MAX_JSON_DEPTH;

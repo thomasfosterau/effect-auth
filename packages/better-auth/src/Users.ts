@@ -8,11 +8,11 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as HashSet from "effect/HashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   adapterCall,
@@ -75,12 +75,12 @@ const changedColumns = (
   current: Auth.Types.User,
   next: Auth.Types.User,
 ): Effect.Effect<Columns, Auth.Errors.AuthError> => {
-  const changedAttributes = R.filter(
+  const changedAttributes = Record.filter(
     next.attributes,
-    (value, key) => !Eq.equals(value, current.attributes[key]),
+    (value, key) => !Equal.equals(value, current.attributes[key]),
   );
-  const refused = Arr.findFirst(
-    R.keys(changedAttributes),
+  const refused = Array.findFirst(
+    Record.keys(changedAttributes),
     (key) => !hasColumn(context, key) || HashSet.has(PROTECTED_USER_COLUMNS, key),
   );
   if (Option.isSome(refused)) {
@@ -126,7 +126,7 @@ export const userServiceStoreLayer: Layer.Layer<
         });
       }
       const changes = yield* changedColumns(context, toUser(row), user);
-      if (R.isEmptyRecord(changes)) return toUser(row);
+      if (Record.isEmptyRecord(changes)) return toUser(row);
       const updated = yield* adapterCall("updateUser", () =>
         context.internalAdapter.updateUser(user.id, {
           ...changes,
@@ -138,6 +138,7 @@ export const userServiceStoreLayer: Layer.Layer<
           message: `No BetterAuth user ${user.id} to update`,
         });
       }
+
       return toUser(updated);
     }),
     updateProfile: (userId: string, update: Auth.User.UserProfileUpdate) =>
@@ -153,11 +154,11 @@ export const userServiceStoreLayer: Layer.Layer<
       update: Auth.User.UserAttributesUpdate,
     ) {
       const columns: Columns = {
-        ...R.fromEntries((update.remove ?? []).map((key) => [key, null] as const)),
+        ...Record.fromEntries((update.remove ?? []).map((key) => [key, null] as const)),
         ...update.set,
       };
-      const refused = Arr.findFirst(
-        R.keys(columns),
+      const refused = Array.findFirst(
+        Record.keys(columns),
         (key) => !hasColumn(context, key) || HashSet.has(PROTECTED_USER_COLUMNS, key),
       );
       if (Option.isSome(refused)) {
@@ -183,6 +184,7 @@ const writeColumns = (context: BetterAuthContext, userId: string, columns: Colum
     const updated = yield* adapterCall("updateUser", () =>
       context.internalAdapter.updateUser(userId, columns),
     );
+
     return Option.map(Option.fromNullishOr(updated), toUser);
   });
 
@@ -231,7 +233,7 @@ const refusedStoreWrite = (method: string) =>
 const VALUE_COLUMN = { email: "email", username: "username", phone: "phoneNumber" } as const;
 
 const identifierOf = (user: BetterAuthUser | null, type: Auth.Identifier.IdentifierType) =>
-  user === null ? Option.none() : Arr.findFirst(identifiersOf(user), (id) => id.type === type);
+  user === null ? Option.none() : Array.findFirst(identifiersOf(user), (id) => id.type === type);
 
 /**
  * A read-only `IdentifierStore`. Identifiers are derived from the user row
@@ -300,6 +302,7 @@ export const identifierStoreLayer: Layer.Layer<
         const updated = yield* adapterCall("updateUser", () =>
           context.internalAdapter.updateUser(parsed.userId, { [column]: true }),
         );
+
         return identifierOf(updated, parsed.type);
       }),
     };
@@ -345,7 +348,7 @@ export const usersLayer = (config?: {
   Layer.unwrap(
     Effect.map(Effect.service(BetterAuthInstance), ({ context }) =>
       Auth.User.UserService.layer({
-        serverOnlyAttributes: Arr.dedupe([
+        serverOnlyAttributes: Array.dedupe([
           ...(config?.serverOnlyAttributes ?? Auth.User.DEFAULT_SERVER_ONLY_ATTRIBUTES),
           ...serverOnlyColumnsOf(context, "user"),
           ...PLUGIN_AUTHORITY_COLUMNS,

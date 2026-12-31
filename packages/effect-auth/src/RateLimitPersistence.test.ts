@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { RateLimiter as PersistenceRateLimiter } from "effect/persistence";
 import * as TestClock from "effect/testing/TestClock";
 import * as RateLimitPersistence from "./RateLimitPersistence.ts";
@@ -43,7 +43,9 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
           yield* rl.consumeToken("k1", config);
           yield* rl.consumeToken("k1", config);
           yield* rl.consumeToken("k1", config);
-          return yield* Effect.catch(rl.consumeToken("k1", config), (e) => Effect.succeed(e));
+          return yield* Effect.catch(rl.consumeToken("k1", config), (error) =>
+            Effect.succeed(error),
+          );
         }),
       );
       assert.instanceOf(result, RateLimitError);
@@ -64,6 +66,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
           const checkBefore = yield* rl.checkLimit("k2", config);
           yield* rl.consumeToken("k2", config);
           const checkAfter = yield* rl.checkLimit("k2", config);
+
           return [checkBefore, checkAfter] as const;
         }),
       );
@@ -83,6 +86,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
           const atMid = yield* rl.getRemainingTokens("k3", config);
           yield* rl.consumeToken("k3", config);
           const atEnd = yield* rl.getRemainingTokens("k3", config);
+
           return [atStart, atMid, atEnd] as const;
         }),
       );
@@ -99,12 +103,13 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
         Effect.gen(function* () {
           const rl = yield* RateLimiter;
           yield* Effect.forEach(
-            Arr.range(1, 5),
+            Array.range(1, 5),
             () => rl.consumeToken("login:user", RateLimitPresets.login),
             { concurrency: 1, discard: true },
           );
-          return yield* Effect.catch(rl.consumeToken("login:user", RateLimitPresets.login), (e) =>
-            Effect.succeed(e),
+          return yield* Effect.catch(
+            rl.consumeToken("login:user", RateLimitPresets.login),
+            (error) => Effect.succeed(error),
           );
         }),
       );
@@ -120,7 +125,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
         const outcomes = yield* Effect.gen(function* () {
           const rl = yield* RateLimiter;
           const attempt = Effect.match(rl.consumeToken("blocked", config), {
-            onFailure: (e) => (e instanceof RateLimitError ? e : "fault"),
+            onFailure: (error) => (error instanceof RateLimitError ? error : "fault"),
             onSuccess: () => "ok" as const,
           });
           yield* TestClock.setTime(1_000_000);
@@ -133,6 +138,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
           // Past the block.
           yield* TestClock.adjust(Duration.minutes(9));
           const after = yield* attempt;
+
           return { first, inBlock, remaining, checked, after };
         }).pipe(Effect.provide(Layer.mergeAll(Live, TestClock.layer())));
         expect(outcomes.first.slice(0, 2)).toEqual(["ok", "ok"]);
@@ -160,11 +166,12 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
             (key) => rl.consumeToken(key, once),
             { concurrency: 1 },
           );
-          const x = yield* Effect.result(rl.consumeToken("x", blocking));
+          const firstResult = yield* Effect.result(rl.consumeToken("x", blocking));
           yield* rl.consumeToken("y", blocking);
           yield* Effect.flip(rl.consumeToken("y", blocking));
-          const y = yield* Effect.result(rl.consumeToken("y:blocked", once));
-          return [x._tag, y._tag];
+          const secondResult = yield* Effect.result(rl.consumeToken("y:blocked", once));
+
+          return [firstResult._tag, secondResult._tag];
         }),
       );
       expect(outcomes).toEqual(["Success", "Success"]);
@@ -183,6 +190,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
         yield* TestClock.setTime(1_000_000);
         const first = [yield* attempt, yield* attempt];
         yield* TestClock.adjust(Duration.minutes(2));
+
         return [...first, yield* attempt];
       }).pipe(Effect.provide(Layer.mergeAll(Live, TestClock.layer())));
       expect(outcomes).toEqual(["ok", "refused", "ok"]);

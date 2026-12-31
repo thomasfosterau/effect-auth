@@ -4,7 +4,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 import * as RemoteSession from "./RemoteSession.ts";
@@ -69,7 +69,7 @@ const spy = (respond: (request: Request) => Response | Promise<Response>) => {
     calls.push({
       url: request.url,
       method: request.method,
-      headers: R.fromEntries(request.headers.entries()),
+      headers: Record.fromEntries(request.headers.entries()),
       body: request.body === null ? "" : await request.clone().text(),
     });
     return respond(request);

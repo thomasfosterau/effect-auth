@@ -34,8 +34,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -106,7 +106,7 @@ const identifierProjection = resolveIdentifiers(tables);
 const wireRow = (
   names: Readonly<Record<string, string>>,
   values: Readonly<Record<string, Schema.Json>>,
-): ReadonlyArray<unknown> => R.values(names).map((field) => values[field]);
+): ReadonlyArray<unknown> => Record.values(names).map((field) => values[field]);
 
 const run = <A, E>(
   proxy: Proxy,
@@ -429,7 +429,9 @@ describe("MySQL / statements", () => {
 });
 
 const columnNames = (table: Tables[keyof Tables]) =>
-  R.values<string, { readonly name: string }>(getTableColumns(table)).map((column) => column.name);
+  Record.values<string, { readonly name: string }>(getTableColumns(table)).map(
+    (column) => column.name,
+  );
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -562,7 +564,7 @@ describe("MySQL / types", () => {
     const asAnyTables: AnyTables = tables;
 
     expect(asAnyTables.sessions).toBe(tables.sessions);
-    expect(P.isFunction(anyMySqlHandle)).toBe(true);
+    expect(Predicate.isFunction(anyMySqlHandle)).toBe(true);
   });
 
   it("produces rows interchangeable with the PostgreSQL ones", () => {
@@ -576,6 +578,6 @@ describe("MySQL / types", () => {
     };
 
     expect(fromMySql(session)).toBe(session);
-    expect(P.isFunction(fromPg)).toBe(true);
+    expect(Predicate.isFunction(fromPg)).toBe(true);
   });
 });

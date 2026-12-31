@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { readdir, readFile } from "node:fs/promises";
 import * as path from "node:path";
 
@@ -13,7 +13,7 @@ const librarySpecifiers = async (): Promise<ReadonlyArray<readonly [string, stri
   const sources = await Promise.all(
     files.map((file) => readFile(path.join(import.meta.dirname, file), "utf8")),
   );
-  return Arr.flatMap(Arr.zip(files, sources), ([file, source]) =>
+  return Array.flatMap(Array.zip(files, sources), ([file, source]) =>
     [...source.matchAll(SPECIFIER_PATTERN)].map((match) => [file, match[1] ?? ""] as const),
   );
 };

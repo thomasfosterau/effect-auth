@@ -13,9 +13,9 @@ import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type IdentifierColumns,
@@ -94,7 +94,7 @@ export const make = (
             .where(and(eq(column.type, type), eq(column.value, value)))
             .limit(1)
             .execute(),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toIdentifier))),
+        ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toIdentifier))),
 
       listByUser: (userId) =>
         query("identifier.listByUser", (db) =>
@@ -127,7 +127,7 @@ export const make = (
           const held = yield* query("identifier.replace.read", (db) =>
             db.select({ id: column.id }).from(table).where(matchesFrom).limit(1).execute(),
           );
-          if (Arr.isReadonlyArrayEmpty(held)) return Option.none();
+          if (Array.isReadonlyArrayEmpty(held)) return Option.none();
           yield* insert(to, "identifier.replace");
           // A compare-and-swap release: of two concurrent replaces of one
           // `from`, only the one whose delete removed it keeps its claim; the
@@ -143,6 +143,7 @@ export const make = (
           yield* query("identifier.replace.unclaim", (db) =>
             db.delete(table).where(eq(column.id, to.id)).execute(),
           );
+
           return Option.none();
         });
       },
@@ -164,7 +165,7 @@ export const make = (
             db.select(column).from(table).where(eq(column.id, id)).limit(1).execute(),
           );
 
-          return Option.map(Arr.head(rows), toIdentifier);
+          return Option.map(Array.head(rows), toIdentifier);
         }),
 
       delete: (id) =>
@@ -243,12 +244,12 @@ export const makeByValueResolver = (
   withIdentifierTable(schema, (query, { columns: column, table }) =>
     RequestResolver.make<GetIdentifierByValue>((entries) =>
       Effect.gen(function* () {
-        const byType = Arr.groupBy(entries, (entry): string => entry.request.type);
+        const byType = Array.groupBy(entries, (entry): string => entry.request.type);
 
-        const clauses = R.collect(byType, (_type, group) =>
+        const clauses = Record.collect(byType, (_type, group) =>
           and(
             eq(column.type, group[0].request.type),
-            inArray(column.value, Arr.dedupe(group.map((entry) => entry.request.value))),
+            inArray(column.value, Array.dedupe(group.map((entry) => entry.request.value))),
           ),
         );
 
@@ -263,7 +264,7 @@ export const makeByValueResolver = (
         const byPair = HashMap.fromIterable(
           rows.map((row) => [pairKey(row.type, row.value), toIdentifier(row)] as const),
         );
-        Arr.forEach(entries, (entry) =>
+        Array.forEach(entries, (entry) =>
           entry.completeUnsafe(
             Exit.succeed(HashMap.get(byPair, pairKey(entry.request.type, entry.request.value))),
           ),
@@ -291,7 +292,7 @@ export const makeByUserResolver = (
   withIdentifierTable(schema, (query, { columns: column, table }) =>
     RequestResolver.make<ListIdentifiersByUser>((entries) =>
       Effect.gen(function* () {
-        const userIds = Arr.dedupe(entries.map((entry) => entry.request.userId));
+        const userIds = Array.dedupe(entries.map((entry) => entry.request.userId));
         const rows = yield* query("identifier.listByUserMany", (db) =>
           db
             .select(column)
@@ -301,14 +302,14 @@ export const makeByUserResolver = (
             .execute(),
         );
 
-        const byUser = R.map(
-          Arr.groupBy(rows, (row) => row.userId),
+        const byUser = Record.map(
+          Array.groupBy(rows, (row) => row.userId),
           (userRows) => userRows.map(toIdentifier),
         );
 
-        Arr.forEach(entries, (entry) =>
+        Array.forEach(entries, (entry) =>
           entry.completeUnsafe(
-            Exit.succeed(Option.getOrElse(R.get(byUser, entry.request.userId), () => [])),
+            Exit.succeed(Option.getOrElse(Record.get(byUser, entry.request.userId), () => [])),
           ),
         );
       }),

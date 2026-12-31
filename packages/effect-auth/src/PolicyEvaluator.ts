@@ -5,11 +5,11 @@
  *
  * @module policy-evaluator
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
 
@@ -43,22 +43,22 @@ export class PolicyEvaluator extends Context.Service<
 const merge = (left: Policy.Decision, right: Policy.Decision): Policy.Decision => {
   const outcomes = [...left.outcomes, ...right.outcomes];
   const because = (reason: Policy.Decision["reason"]) =>
-    Arr.filter([left, right], (decision) => decision.reason === reason);
+    Array.filter([left, right], (decision) => decision.reason === reason);
   const denials = because("forbid");
-  if (Arr.isReadonlyArrayNonEmpty(denials)) {
+  if (Array.isReadonlyArrayNonEmpty(denials)) {
     return {
       allowed: false,
       reason: "forbid",
-      determining: Arr.flatMap(denials, (decision) => decision.determining),
+      determining: Array.flatMap(denials, (decision) => decision.determining),
       outcomes,
     };
   }
   const grants = because("permit");
-  return Arr.isReadonlyArrayNonEmpty(grants)
+  return Array.isReadonlyArrayNonEmpty(grants)
     ? {
         allowed: true,
         reason: "permit",
-        determining: Arr.flatMap(grants, (decision) => decision.determining),
+        determining: Array.flatMap(grants, (decision) => decision.determining),
         outcomes,
       }
     : { allowed: false, reason: "default-deny", determining: [], outcomes };
@@ -81,11 +81,11 @@ export const decide = <E, R>(
   if (Option.isNone(evaluator) || !Policy.isWellFormed(request)) {
     return Policy.decide(policies, request, slice);
   }
-  const declarative = Arr.filter(policies, (policy): policy is Policy.DeclarativePolicy =>
-    P.isTagged(policy, "DeclarativePolicy"),
+  const declarative = Array.filter(policies, (policy): policy is Policy.DeclarativePolicy =>
+    Predicate.isTagged(policy, "DeclarativePolicy"),
   );
-  const custom = Arr.filter(policies, (policy): policy is Policy.CustomPolicy<E, R> =>
-    P.isTagged(policy, "CustomPolicy"),
+  const custom = Array.filter(policies, (policy): policy is Policy.CustomPolicy<E, R> =>
+    Predicate.isTagged(policy, "CustomPolicy"),
   );
   return Effect.zipWith(
     evaluator.value.evaluate(declarative, request, slice),

@@ -238,7 +238,7 @@ export class WorkOSClient extends Context.Service<
  * @category utils
  */
 export const path = (strings: TemplateStringsArray, ...ids: ReadonlyArray<string>): string =>
-  strings.reduce((out, part, i) => out + encodeURIComponent(ids[i - 1] ?? "") + part);
+  strings.reduce((out, part, index) => out + encodeURIComponent(ids[index - 1] ?? "") + part);
 
 const decodeErrorBody = Schema.decodeUnknownOption(Schema.fromJsonString(ErrorBody));
 
@@ -259,6 +259,7 @@ const make = (resolved: ResolvedConfig) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
     const limits = yield* Auth.OutboundHttp.OutboundLimits;
+
     const request = <S extends Schema.Top = typeof Schema.Unknown>(options: RequestOptions<S>) =>
       Effect.gen(function* () {
         const url = new URL(resolved.baseUrl + options.path);

@@ -3,8 +3,8 @@ import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { OpenApi } from "effect/http-api";
 import { getOpenApiSpec } from "./HttpApi.ts";
@@ -250,12 +250,14 @@ const declaredMediaTypes = (
 ): ReadonlyArray<DeclaredMediaType> =>
   [
     ...Struct.keys(operation.requestBody?.content ?? {}),
-    ...R.values(operation.responses).flatMap((response) => Struct.keys(response.content ?? {})),
+    ...Record.values(operation.responses).flatMap((response) =>
+      Struct.keys(response.content ?? {}),
+    ),
   ].map((mediaType) => ({ path, method, mediaType }));
 
 /** The declared media types of the document, split into the RFC tier and the rest. */
 const mediaTypesByTier = (spec: OpenApi.OpenAPISpec) => {
-  const operations = R.toEntries(spec.paths).flatMap(([path, item]) =>
+  const operations = Record.toEntries(spec.paths).flatMap(([path, item]) =>
     METHODS.flatMap((method) => {
       const operation = item[method];
       return operation === undefined ? [] : [{ path, method, operation }];
@@ -279,8 +281,8 @@ describe("getOpenApiSpec", () => {
   it("contains every endpoint path", () => {
     const spec = getOpenApiSpec();
     const paths = Struct.keys(spec.paths);
-    Arr.forEach(EXPECTED_PATHS, (p) => {
-      expect(paths).toContain(p);
+    Array.forEach(EXPECTED_PATHS, (expectedpath) => {
+      expect(paths).toContain(expectedpath);
     });
     // No endpoint should be missing from the document.
     expect(paths.length).toBe(EXPECTED_PATHS.length);
@@ -292,7 +294,7 @@ describe("getOpenApiSpec", () => {
     // Sign-up and sign-in answer `201` with a session or `202` without one,
     // and JSON:API's negotiation errors (406 / 415) besides their own.
     const signUp = spec.paths["/users"]?.post?.responses ?? {};
-    expect(Arr.sort(Struct.keys(signUp), Order.String)).toEqual([
+    expect(Array.sort(Struct.keys(signUp), Order.String)).toEqual([
       "201",
       "202",
       "400",
@@ -305,7 +307,7 @@ describe("getOpenApiSpec", () => {
     ]);
 
     const signIn = spec.paths["/sessions"]?.post?.responses ?? {};
-    expect(Arr.sort(Struct.keys(signIn), Order.String)).toEqual([
+    expect(Array.sort(Struct.keys(signIn), Order.String)).toEqual([
       "201",
       "202",
       "400",
@@ -321,7 +323,7 @@ describe("getOpenApiSpec", () => {
     // A JSON:API resource endpoint documents its own errors and the
     // protocol's (400 for a malformed query, 406 / 415 for negotiation).
     const session = spec.paths["/sessions/{id}"]?.get?.responses ?? {};
-    expect(Arr.sort(Struct.keys(session), Order.String)).toEqual([
+    expect(Array.sort(Struct.keys(session), Order.String)).toEqual([
       "200",
       "400",
       "401",
@@ -347,8 +349,8 @@ describe("getOpenApiSpec", () => {
   it("declares JSON:API on every resource group and never on the RFC tier", () => {
     const tiers = mediaTypesByTier(getOpenApiSpec());
     // The RFC tier is exactly the endpoints another specification fixes.
-    expect(Arr.sort(Arr.dedupe(tiers.rfc.map(({ path }) => path)), Order.String)).toEqual(
-      Arr.sort(RFC_TIER_PATHS, Order.String),
+    expect(Array.sort(Array.dedupe(tiers.rfc.map(({ path }) => path)), Order.String)).toEqual(
+      Array.sort(RFC_TIER_PATHS, Order.String),
     );
     // Every body a resource group takes or answers is a JSON:API document.
     const notJsonApi = tiers.jsonApi.filter(({ mediaType }) => mediaType !== JSON_API);
@@ -356,8 +358,8 @@ describe("getOpenApiSpec", () => {
     expect(tiers.jsonApi.length).toBeGreaterThan(0);
     // And no RFC endpoint declares one, in a request or a response.
     expect(tiers.rfc.filter(({ mediaType }) => mediaType === JSON_API)).toEqual([]);
-    const rfcTypes = Arr.dedupe(tiers.rfc.map(({ mediaType }) => mediaType));
-    expect(Arr.sort(rfcTypes, Order.String)).toEqual([
+    const rfcTypes = Array.dedupe(tiers.rfc.map(({ mediaType }) => mediaType));
+    expect(Array.sort(rfcTypes, Order.String)).toEqual([
       "application/json",
       "application/samlmetadata+xml",
       "application/scim+json",
@@ -366,7 +368,7 @@ describe("getOpenApiSpec", () => {
     ]);
     // SCIM speaks `application/scim+json` throughout.
     const scim = tiers.rfc.filter(({ path }) => path.startsWith("/scim/v2/"));
-    expect(Arr.dedupe(scim.map(({ mediaType }) => mediaType))).toEqual(["application/scim+json"]);
+    expect(Array.dedupe(scim.map(({ mediaType }) => mediaType))).toEqual(["application/scim+json"]);
   });
 
   it("documents a 409 only where a create can conflict", () => {

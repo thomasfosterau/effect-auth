@@ -1,7 +1,7 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Entity from "./Entity.ts";
 import * as Condition from "./Condition.ts";
@@ -23,28 +23,28 @@ const requestFor = (
 
 describe("Entity slices", () => {
   it("entityIn is reflexive and transitive over the parent DAG", () => {
-    const s = Entity.slice([
+    const entitySlice = Entity.slice([
       Entity.entity(alice, { parents: [Entity.ref("Team", "eng")] }),
       Entity.entity(Entity.ref("Team", "eng"), { parents: [Entity.ref("Org", "acme")] }),
     ]);
-    expect(Entity.entityIn(s, alice, alice)).toBe(true);
-    expect(Entity.entityIn(s, alice, Entity.ref("Team", "eng"))).toBe(true);
-    expect(Entity.entityIn(s, alice, Entity.ref("Org", "acme"))).toBe(true);
-    expect(Entity.entityIn(s, alice, Entity.ref("Org", "other"))).toBe(false);
+    expect(Entity.entityIn(entitySlice, alice, alice)).toBe(true);
+    expect(Entity.entityIn(entitySlice, alice, Entity.ref("Team", "eng"))).toBe(true);
+    expect(Entity.entityIn(entitySlice, alice, Entity.ref("Org", "acme"))).toBe(true);
+    expect(Entity.entityIn(entitySlice, alice, Entity.ref("Org", "other"))).toBe(false);
     // Unknown entities have no ancestors but remain reflexively `in` themselves.
-    expect(Entity.entityIn(s, bob, bob)).toBe(true);
-    expect(Entity.entityIn(s, bob, Entity.ref("Org", "acme"))).toBe(false);
+    expect(Entity.entityIn(entitySlice, bob, bob)).toBe(true);
+    expect(Entity.entityIn(entitySlice, bob, Entity.ref("Org", "acme"))).toBe(false);
   });
 
   it("entityIn terminates on a cyclic hierarchy", () => {
-    const a = Entity.ref("Group", "a");
-    const b = Entity.ref("Group", "b");
-    const s = Entity.slice([
-      Entity.entity(a, { parents: [b] }),
-      Entity.entity(b, { parents: [a] }),
+    const firstRefResult = Entity.ref("Group", "a");
+    const secondRefResult = Entity.ref("Group", "b");
+    const entitySlice = Entity.slice([
+      Entity.entity(firstRefResult, { parents: [secondRefResult] }),
+      Entity.entity(secondRefResult, { parents: [firstRefResult] }),
     ]);
-    expect(Entity.entityIn(s, a, b)).toBe(true);
-    expect(Entity.entityIn(s, a, Entity.ref("Group", "c"))).toBe(false);
+    expect(Entity.entityIn(entitySlice, firstRefResult, secondRefResult)).toBe(true);
+    expect(Entity.entityIn(entitySlice, firstRefResult, Entity.ref("Group", "c"))).toBe(false);
   });
 });
 
@@ -61,7 +61,7 @@ describe("decidePure semantics", () => {
     const decision = Policy.decidePure([permit], requestFor(alice, readDoc, doc1));
     expect(decision.allowed).toBe(true);
     expect(decision.reason).toBe("permit");
-    expect(decision.determining.map((o) => o.policyId)).toEqual(["p1"]);
+    expect(decision.determining.map((policyOutcome) => policyOutcome.policyId)).toEqual(["p1"]);
   });
 
   it("a non-matching permit leaves the default deny", () => {
@@ -74,7 +74,7 @@ describe("decidePure semantics", () => {
   it("forbid overrides permit regardless of order", () => {
     const permit = Policy.permit({ id: "allow-all" });
     const forbid = Policy.forbid({ id: "deny-bob", principal: Policy.eq(bob) });
-    Arr.forEach(
+    Array.forEach(
       [
         [permit, forbid],
         [forbid, permit],
@@ -83,7 +83,9 @@ describe("decidePure semantics", () => {
         const decision = Policy.decidePure(policies, requestFor(bob, readDoc, doc1));
         expect(decision.allowed).toBe(false);
         expect(decision.reason).toBe("forbid");
-        expect(decision.determining.map((o) => o.policyId)).toEqual(["deny-bob"]);
+        expect(decision.determining.map((policyOutcome) => policyOutcome.policyId)).toEqual([
+          "deny-bob",
+        ]);
       },
     );
     // Alice is not covered by the forbid.
@@ -93,20 +95,24 @@ describe("decidePure semantics", () => {
   });
 
   it("scope matching: is-type and in-hierarchy", () => {
-    const s = Entity.slice([Entity.entity(alice, { parents: [Entity.ref("Role", "admin")] })]);
+    const entitySlice = Entity.slice([
+      Entity.entity(alice, { parents: [Entity.ref("Role", "admin")] }),
+    ]);
     const adminPolicy = Policy.role("admin", { resource: Policy.isType("Document") });
-    expect(Policy.decidePure([adminPolicy], requestFor(alice, readDoc, doc1), s).allowed).toBe(
-      true,
-    );
+    expect(
+      Policy.decidePure([adminPolicy], requestFor(alice, readDoc, doc1), entitySlice).allowed,
+    ).toBe(true);
     // Bob is not in Role::"admin"; a User-typed resource also fails the is-scope.
-    expect(Policy.decidePure([adminPolicy], requestFor(bob, readDoc, doc1), s).allowed).toBe(false);
-    expect(Policy.decidePure([adminPolicy], requestFor(alice, readDoc, bob), s).allowed).toBe(
-      false,
-    );
+    expect(
+      Policy.decidePure([adminPolicy], requestFor(bob, readDoc, doc1), entitySlice).allowed,
+    ).toBe(false);
+    expect(
+      Policy.decidePure([adminPolicy], requestFor(alice, readDoc, bob), entitySlice).allowed,
+    ).toBe(false);
   });
 
   it("ownership via conditions: resource.owner == principal", () => {
-    const s = Entity.slice([
+    const entitySlice = Entity.slice([
       Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
     ]);
     const owner = Policy.permit({
@@ -114,12 +120,16 @@ describe("decidePure semantics", () => {
       action: Policy.eq(readDoc),
       when: Condition.eq(Condition.attr("resource", "owner"), Condition.principal),
     });
-    expect(Policy.decidePure([owner], requestFor(alice, readDoc, doc1), s).allowed).toBe(true);
-    expect(Policy.decidePure([owner], requestFor(bob, readDoc, doc1), s).allowed).toBe(false);
+    expect(Policy.decidePure([owner], requestFor(alice, readDoc, doc1), entitySlice).allowed).toBe(
+      true,
+    );
+    expect(Policy.decidePure([owner], requestFor(bob, readDoc, doc1), entitySlice).allowed).toBe(
+      false,
+    );
   });
 
   it("conditions: numeric comparison, contains, has, context", () => {
-    const s = Entity.slice([
+    const entitySlice = Entity.slice([
       Entity.entity(doc1, {
         attributes: { sensitivity: 3, tags: ["public", "docs"] },
       }),
@@ -134,10 +144,12 @@ describe("decidePure semantics", () => {
       ),
     });
     expect(
-      Policy.decidePure([policy], requestFor(alice, readDoc, doc1, { mfa: true }), s).allowed,
+      Policy.decidePure([policy], requestFor(alice, readDoc, doc1, { mfa: true }), entitySlice)
+        .allowed,
     ).toBe(true);
     expect(
-      Policy.decidePure([policy], requestFor(alice, readDoc, doc1, { mfa: false }), s).allowed,
+      Policy.decidePure([policy], requestFor(alice, readDoc, doc1, { mfa: false }), entitySlice)
+        .allowed,
     ).toBe(false);
   });
 });
@@ -202,7 +214,7 @@ describe("set operators", () => {
   });
 
   it("errors, and so fails closed, on a non-array or absent operand", () => {
-    Arr.forEach([Condition.containsAll, Condition.containsAny], (make) => {
+    Array.forEach([Condition.containsAll, Condition.containsAny], (make) => {
       expect(evaluate(make(ctx("held"), ctx("notArray"))).ok).toBe(false);
       expect(evaluate(make(ctx("notArray"), ctx("held"))).ok).toBe(false);
       expect(evaluate(make(ctx("held"), ctx("missing"))).ok).toBe(false);
@@ -247,7 +259,9 @@ describe("fail-closed error semantics", () => {
     const decision = Policy.decidePure([permit, forbid], requestFor(alice, readDoc, doc1));
     expect(decision.allowed).toBe(false);
     expect(decision.reason).toBe("forbid");
-    expect(decision.determining.map((o) => o.policyId)).toEqual(["err-forbid"]);
+    expect(decision.determining.map((policyOutcome) => policyOutcome.policyId)).toEqual([
+      "err-forbid",
+    ]);
     expect(decision.determining[0]?.result).toBe("error");
   });
 
@@ -274,7 +288,7 @@ describe("fail-closed error semantics", () => {
   describe("isIn", () => {
     const eng = Entity.ref("Team", "eng");
     const acme = Entity.ref("Org", "acme");
-    const s = Entity.slice([
+    const entitySlice = Entity.slice([
       Entity.entity(alice, { parents: [eng] }),
       Entity.entity(eng, { parents: [acme] }),
     ]);
@@ -282,7 +296,10 @@ describe("fail-closed error semantics", () => {
 
     it("is true when the left entity descends from the right one", () => {
       const condition = Condition.isIn(Condition.principal, Condition.entityLit(acme));
-      expect(Condition.evaluate(s, request, condition)).toEqual({ ok: true, value: true });
+      expect(Condition.evaluate(entitySlice, request, condition)).toEqual({
+        ok: true,
+        value: true,
+      });
     });
 
     it("is false when the left entity is outside the right one", () => {
@@ -290,15 +307,26 @@ describe("fail-closed error semantics", () => {
         Condition.principal,
         Condition.entityLit(Entity.ref("Org", "other")),
       );
-      expect(Condition.evaluate(s, request, condition)).toEqual({ ok: true, value: false });
+      expect(Condition.evaluate(entitySlice, request, condition)).toEqual({
+        ok: true,
+        value: false,
+      });
     });
 
     it("errors when either operand is not an entity", () => {
       expect(
-        Condition.evaluate(s, request, Condition.isIn(Condition.principal, Condition.lit("acme"))),
+        Condition.evaluate(
+          entitySlice,
+          request,
+          Condition.isIn(Condition.principal, Condition.lit("acme")),
+        ),
       ).toEqual({ ok: false, error: { message: "in requires entity operands" } });
       expect(
-        Condition.evaluate(s, request, Condition.isIn(Condition.lit(1), Condition.entityLit(acme))),
+        Condition.evaluate(
+          entitySlice,
+          request,
+          Condition.isIn(Condition.lit(1), Condition.entityLit(acme)),
+        ),
       ).toEqual({ ok: false, error: { message: "in requires entity operands" } });
     });
 
@@ -311,11 +339,11 @@ describe("fail-closed error semantics", () => {
         Condition.principal,
         Condition.attr("context", "missing"),
       );
-      expect(Condition.evaluate(s, request, missingLeft)).toEqual({
+      expect(Condition.evaluate(entitySlice, request, missingLeft)).toEqual({
         ok: false,
         error: { message: 'attribute "context.missing" is absent' },
       });
-      expect(Condition.evaluate(s, request, missingRight)).toEqual({
+      expect(Condition.evaluate(entitySlice, request, missingRight)).toEqual({
         ok: false,
         error: { message: 'attribute "context.missing" is absent' },
       });
@@ -446,11 +474,13 @@ describe("declarative policies are data", () => {
       expect(decoded).toEqual(policy);
 
       // The decoded document decides identically (replayability).
-      const s = Entity.slice([
+      const entitySlice = Entity.slice([
         Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
       ]);
       const req = requestFor(alice, readDoc, doc1, { assurance: 2 });
-      expect(Policy.decidePure([decoded], req, s)).toEqual(Policy.decidePure([policy], req, s));
+      expect(Policy.decidePure([decoded], req, entitySlice)).toEqual(
+        Policy.decidePure([policy], req, entitySlice),
+      );
     }),
   );
 
@@ -480,7 +510,7 @@ describe("Policy.all", () => {
   const yes = Policy.permit({ id: "yes" });
   const no = Policy.permit({ id: "no", resource: Policy.isType("Other") });
   const erring = Policy.custom({ id: "erring", predicate: () => Effect.fail("down") });
-  const resultOf = (policies: Arr.NonEmptyReadonlyArray<Policy.Policy<string>>) =>
+  const resultOf = (policies: Array.NonEmptyReadonlyArray<Policy.Policy<string>>) =>
     Effect.map(
       Policy.decide([Policy.all({ id: "all", policies })], request),
       ({ outcomes }) => outcomes[0]?.result,

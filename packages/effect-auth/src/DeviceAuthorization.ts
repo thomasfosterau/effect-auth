@@ -9,7 +9,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -460,7 +460,7 @@ const userCodeProblem = (length: number, alphabet: string): Option.Option<string
   if (!/^[A-Z0-9]*$/.test(alphabet)) {
     return Option.some("DeviceAuthorizationConfig.userCodeAlphabet may hold only A-Z and 0-9");
   }
-  const size = Arr.dedupe(Arr.fromIterable(alphabet)).length;
+  const size = Array.dedupe(Array.fromIterable(alphabet)).length;
   if (size !== alphabet.length || size < 2) {
     return Option.some(
       "DeviceAuthorizationConfig.userCodeAlphabet needs at least two distinct characters",
@@ -513,7 +513,7 @@ const make = (
     const alphabet = config.userCodeAlphabet ?? DEFAULT_ALPHABET;
     yield* Effect.sync(() => checkUserCode(userCodeLength, alphabet));
     const findClient = (clientId: string): Option.Option<DeviceClient> =>
-      Arr.findFirst(config.clients, (client) => client.id === clientId);
+      Array.findFirst(config.clients, (client) => client.id === clientId);
 
     const store = yield* DeviceAuthorizationStore;
     const sessionManager = yield* SessionService;
@@ -565,7 +565,7 @@ const make = (
           });
         }
         const client = found.value;
-        const scopes = Arr.dedupe(input.scopes ?? []);
+        const scopes = Array.dedupe(input.scopes ?? []);
         const allowed = client.scopes ?? [];
         if (!scopes.every((scope) => allowed.includes(scope))) {
           return yield* new DeviceClientError({

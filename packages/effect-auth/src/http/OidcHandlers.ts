@@ -7,11 +7,11 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Base64 } from "effect/encoding";
 import type { AuthError } from "../Errors.ts";
 import * as UrlParams from "effect/http/UrlParams";
@@ -162,7 +162,7 @@ export const postedAccessToken = (request: HttpServerRequest.HttpServerRequest) 
   return request.urlParamsBody.pipe(
     Effect.map((form) =>
       UrlParams.getFirst(form, "access_token").pipe(
-        Option.filter(Str.isNonEmpty),
+        Option.filter(String.isNonEmpty),
         Option.map((token) => ({ token, presentation: { scheme: "Bearer" as const } })),
       ),
     ),
@@ -185,9 +185,9 @@ export const answerUserinfo = (
     const { token, presentation } = presented.value;
     return yield* oidc.service.userinfo(token, presentation, method).pipe(
       Effect.catchTags({
-        OidcProviderError: (e) =>
-          Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
-        AuthError: (e) => internalServerError(e),
+        OidcProviderError: (error) =>
+          Effect.fail(new S.Unauthorized({ message: error.message, code: error.code })),
+        AuthError: (error) => internalServerError(error),
       }),
     );
   });
@@ -196,8 +196,8 @@ export const answerUserinfo = (
 export const answerTokenErrors = <A, R>(effect: Effect.Effect<A, OidcTokenError | AuthError, R>) =>
   effect.pipe(
     Effect.catchTags({
-      OidcTokenError: (e) => tokenError(e.error, e.description),
-      AuthError: (e) => internalServerError(e),
+      OidcTokenError: (error) => tokenError(error.error, error.description),
+      AuthError: (error) => internalServerError(error),
     }),
   );
 
@@ -294,7 +294,7 @@ export const ownPath = (request: HttpServerRequest.HttpServerRequest): Effect.Ef
   Effect.map(PublicRequestUrl, (url) => {
     const [stripped = ""] = request.url.split("?");
     return Option.match(url, { onNone: () => stripped, onSome: (href) => new URL(href).pathname });
-  }).pipe(Effect.map(Str.replace(/^\/+/, "/")));
+  }).pipe(Effect.map(String.replace(/^\/+/, "/")));
 
 /**
  * Encode a client as an RFC 7591 §3.2.1 client information response. The
@@ -302,32 +302,34 @@ export const ownPath = (request: HttpServerRequest.HttpServerRequest): Effect.Ef
  * registration handler; everything here is readable from the stored client.
  */
 export const encodeOidcRegistration = (
-  c: OidcClient,
+  oidcClient: OidcClient,
   registrationEndpoint: string,
 ): S.OidcRegistrationView => ({
-  client_id: c.clientId,
-  client_id_issued_at: Math.floor(DateTime.toEpochMillis(c.createdAt) / 1000),
-  client_name: c.name,
-  redirect_uris: c.redirectUris,
-  grant_types: c.grantTypes ?? ["authorization_code"],
-  response_types: c.responseTypes ?? ["code"],
+  client_id: oidcClient.clientId,
+  client_id_issued_at: Math.floor(DateTime.toEpochMillis(oidcClient.createdAt) / 1000),
+  client_name: oidcClient.name,
+  redirect_uris: oidcClient.redirectUris,
+  grant_types: oidcClient.grantTypes ?? ["authorization_code"],
+  response_types: oidcClient.responseTypes ?? ["code"],
   token_endpoint_auth_method:
-    c.tokenEndpointAuthMethod ??
-    (c.clientSecretHash === undefined ? "none" : "client_secret_basic"),
-  scope: c.scope ?? "",
-  ...(c.jwks !== undefined && { jwks: c.jwks }),
-  ...(c.jwksUri !== undefined && { jwks_uri: c.jwksUri }),
-  ...(c.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
-  ...(c.applicationType !== undefined && { application_type: c.applicationType }),
-  ...(c.sectorIdentifierUri !== undefined && { sector_identifier_uri: c.sectorIdentifierUri }),
-  ...definedKeys({
-    post_logout_redirect_uris: c.postLogoutRedirectUris,
-    backchannel_logout_uri: c.backchannelLogoutUri,
-    backchannel_logout_session_required: c.backchannelLogoutSessionRequired,
-    frontchannel_logout_uri: c.frontchannelLogoutUri,
-    frontchannel_logout_session_required: c.frontchannelLogoutSessionRequired,
+    oidcClient.tokenEndpointAuthMethod ??
+    (oidcClient.clientSecretHash === undefined ? "none" : "client_secret_basic"),
+  scope: oidcClient.scope ?? "",
+  ...(oidcClient.jwks !== undefined && { jwks: oidcClient.jwks }),
+  ...(oidcClient.jwksUri !== undefined && { jwks_uri: oidcClient.jwksUri }),
+  ...(oidcClient.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
+  ...(oidcClient.applicationType !== undefined && { application_type: oidcClient.applicationType }),
+  ...(oidcClient.sectorIdentifierUri !== undefined && {
+    sector_identifier_uri: oidcClient.sectorIdentifierUri,
   }),
-  registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
+  ...definedKeys({
+    post_logout_redirect_uris: oidcClient.postLogoutRedirectUris,
+    backchannel_logout_uri: oidcClient.backchannelLogoutUri,
+    backchannel_logout_session_required: oidcClient.backchannelLogoutSessionRequired,
+    frontchannel_logout_uri: oidcClient.frontchannelLogoutUri,
+    frontchannel_logout_session_required: oidcClient.frontchannelLogoutSessionRequired,
+  }),
+  registration_client_uri: `${registrationEndpoint}/${oidcClient.clientId}`,
 });
 
 /**
@@ -337,19 +339,19 @@ export const encodeOidcRegistration = (
  * this API's usual error shape, with the OAuth code carried in `code`.
  */
 const registrationError = (
-  e: OidcRegistrationError,
+  error: OidcRegistrationError,
 ): Effect.Effect<never, S.OAuthError | S.Unauthorized | S.Forbidden> => {
-  const message = e.description ?? e.error;
-  if (e.error === "invalid_token") {
-    return Effect.fail(new S.Unauthorized({ message, code: e.error }));
+  const message = error.description ?? error.error;
+  if (error.error === "invalid_token") {
+    return Effect.fail(new S.Unauthorized({ message, code: error.error }));
   }
-  if (e.error === "access_denied") {
-    return Effect.fail(new S.Forbidden({ message, code: e.error }));
+  if (error.error === "access_denied") {
+    return Effect.fail(new S.Forbidden({ message, code: error.error }));
   }
   return Effect.fail(
     new S.OAuthError({
-      error: e.error,
-      ...(e.description !== undefined && { error_description: e.description }),
+      error: error.error,
+      ...(error.description !== undefined && { error_description: error.description }),
     }),
   );
 };
@@ -382,7 +384,7 @@ const tokenError = (
  */
 export const registrationEndpointOf = (service: typeof OidcProviderService.Service): string => {
   const endpoint = service.getAuthorizationServerMetadata()["registration_endpoint"];
-  return P.isString(endpoint) ? endpoint : "";
+  return Predicate.isString(endpoint) ? endpoint : "";
 };
 
 /**
@@ -409,6 +411,7 @@ export const requireRegistrationAccessToken = (
         code: "invalid_token",
       });
     }
+
     const token = presented.value;
     return token;
   });
@@ -451,7 +454,7 @@ export const asRegistration = <A, R>(
 ): Effect.Effect<A, S.OAuthError | S.Unauthorized | S.Forbidden | S.InternalServerError, R> =>
   Effect.catchTags(self, {
     OidcRegistrationError: registrationError,
-    AuthError: (e) => internalServerError(e),
+    AuthError: (error) => internalServerError(error),
   });
 
 /**
@@ -491,7 +494,7 @@ export const browserState = (
   Option.match(
     Option.filter(
       Option.fromUndefinedOr(request.cookies[browserStateCookieName(cfg)]),
-      Str.isNonEmpty,
+      String.isNonEmpty,
     ),
     { onNone: () => renewBrowserState(cfg), onSome: Effect.succeedSome },
   ).pipe(Effect.map((state) => definedKeys({ browserState: Option.getOrUndefined(state) })));
@@ -534,6 +537,7 @@ export const endProviderSession = (
       .pipe(Effect.catchTags({ AuthError: internalServerError, ...hookFailures }));
     yield* clearSiteDataOnSignOut(cfg);
     yield* clearSessionCookies(request, cfg, token);
+
     return uris;
   });
 
@@ -543,7 +547,7 @@ export const afterProviderSession = (
   redirectTo: string,
   status: 302 | 303,
 ) =>
-  Arr.isReadonlyArrayNonEmpty(uris)
+  Array.isReadonlyArrayNonEmpty(uris)
     ? frontchannelLogoutResponse(uris, redirectTo)
     : HttpServerResponse.redirect(redirectTo, { status });
 

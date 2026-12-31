@@ -11,9 +11,9 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import { exemptFromSecondFactor } from "./email/EmailPassword.ts";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { SecureRandom } from "effect/crypto";
 import { testCryptoContext, type TestCryptoServices, testPepper } from "./testing/TestCrypto.ts";
 import {
@@ -180,13 +180,15 @@ const sessionStore: typeof SessionStore.Service = {
   delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
   deleteByUserId: (userId) =>
     Effect.sync(() => {
-      MutableHashMap.forEach(sessions, (s, id) => {
-        if (s.userId === userId) MutableHashMap.remove(sessions, id);
+      MutableHashMap.forEach(sessions, (session, id) => {
+        if (session.userId === userId) MutableHashMap.remove(sessions, id);
       });
     }),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+      Array.fromIterable(MutableHashMap.values(sessions)).filter(
+        (value) => value.userId === userId,
+      ),
     ),
 };
 
@@ -466,11 +468,12 @@ describe("PhoneOtpService", () => {
       const outcome = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend, maxAttempts: 3 });
         yield* service.send("+15551235555", "sign-in");
-        const a = yield* Effect.result(service.signIn("+15551235555", "000000"));
-        const b = yield* Effect.result(service.signIn("+15551235555", "000001"));
-        const c = yield* Effect.result(service.signIn("+15551235555", "000002"));
+        const firstResult = yield* Effect.result(service.signIn("+15551235555", "000000"));
+        const secondResult = yield* Effect.result(service.signIn("+15551235555", "000001"));
+        const thirdResult = yield* Effect.result(service.signIn("+15551235555", "000002"));
         const real = yield* Effect.result(service.signIn("+15551235555", recorded(sentOtps).otp));
-        return [a._tag, b._tag, c._tag, real._tag];
+
+        return [firstResult._tag, secondResult._tag, thirdResult._tag, real._tag];
       }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
       expect(outcome).toEqual(["Failure", "Failure", "Failure", "Failure"]);
     }),
@@ -623,6 +626,7 @@ describe("PhoneOtpService", () => {
       const { defaulted, disabled } = yield* Effect.gen(function* () {
         const defaultService = yield* PhoneOtp.make({ sendOtp: recordingSend });
         const disabledService = yield* PhoneOtp.make({ sendOtp: recordingSend, resendCooldown: 0 });
+
         return {
           defaulted: yield* sendTwice(defaultService.send("+15559990003", "sign-in")),
           disabled: yield* sendTwice(disabledService.send("+15559990004", "sign-in")),
@@ -630,7 +634,9 @@ describe("PhoneOtpService", () => {
       }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
       expect(Result.isSuccess(defaulted[0])).toBe(true);
       const refused = defaulted[1];
-      assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
+      assert(
+        Result.isFailure(refused) && Predicate.isTagged(refused.failure, "ResendTooSoonError"),
+      );
       expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
       expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
       expect(disabled.every(Result.isSuccess)).toBe(true);
@@ -657,6 +663,7 @@ describe("PhoneOtpService", () => {
             resendCooldown: 60_000,
             sendOtp: recordingSend,
           });
+
           const twice = (phoneNumber: string) =>
             Effect.all(
               [
@@ -677,10 +684,10 @@ describe("PhoneOtpService", () => {
             message: "Please wait before requesting another OTP",
           },
         ]);
-        Arr.forEach([known[1], unknown[1]], (result) => {
+        Array.forEach([known[1], unknown[1]], (result) => {
           expect(result._tag).toBe("Failure");
           assert(Result.isFailure(result));
-          assert(P.isTagged(result.failure, "ResendTooSoonError"));
+          assert(Predicate.isTagged(result.failure, "ResendTooSoonError"));
           expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
           expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
         });
@@ -877,6 +884,7 @@ describe("PhoneOtpService verification where send hides the account", () => {
             yield* service.send(member, "sign-in");
             const knownAddressOps = storeOps.splice(0);
             yield* service.send("+15559990101", "sign-in");
+
             return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
           }),
         ),
@@ -1021,6 +1029,7 @@ const attackNumber = (phoneNumber: string, disableSignUp = false) =>
             () => outcomeOf(service.signIn(phoneNumber, wrongCode)),
             { concurrency: 1 },
           );
+
           return { sent, guesses };
         }),
       { concurrency: 1 },
@@ -1103,6 +1112,7 @@ describe("PhoneOtpService wrong codes across resends", () => {
               yield* advanceTime(60_000);
               yield* service.send(member, "sign-in");
               const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
+
               return signedIn.user.id;
             }),
           ),

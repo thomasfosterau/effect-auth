@@ -10,10 +10,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Base64Url } from "effect/encoding";
@@ -184,6 +184,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
       const signature = yield* subtle(() =>
         crypto.subtle.sign("RSASSA-PKCS1-v1_5", keys.privateKey, encoder.encode(input)),
       );
+
       return `${input}.${Base64Url.encode(new Uint8Array(signature))}`;
     });
 
@@ -213,7 +214,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     });
 
   const userByEmail = (email: string | undefined) =>
-    Arr.findFirst(MutableHashMap.values(users), (u) => u.wire.email === email);
+    Array.findFirst(MutableHashMap.values(users), (value) => value.wire.email === email);
 
   const authenticated = (user: FakeUser, session: FakeSession, refreshed = false) =>
     Effect.gen(function* () {
@@ -231,6 +232,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
         ...(options.roles !== undefined && { roles: [...options.roles] }),
         ...(options.permissions !== undefined && { permissions: [...options.permissions] }),
       });
+
       const refreshToken = nextId("refresh");
       MutableHashMap.set(refreshTokens, refreshToken, session.id);
       return ok({
@@ -260,19 +262,19 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
       return authenticated(user, session);
     });
 
-  const wireSession = (s: FakeSession): WireSession => ({
-    id: s.id,
-    user_id: s.userId,
-    organization_id: s.organizationId ?? null,
-    status: s.status,
-    auth_method: s.authMethod,
+  const wireSession = (fakeSession: FakeSession): WireSession => ({
+    id: fakeSession.id,
+    user_id: fakeSession.userId,
+    organization_id: fakeSession.organizationId ?? null,
+    status: fakeSession.status,
+    auth_method: fakeSession.authMethod,
     ip_address: null,
     user_agent: null,
-    impersonator: s.impersonator ?? null,
-    expires_at: iso(s.createdAt + 30 * 24 * 3600 * 1000),
+    impersonator: fakeSession.impersonator ?? null,
+    expires_at: iso(fakeSession.createdAt + 30 * 24 * 3600 * 1000),
     ended_at: null,
-    created_at: iso(s.createdAt),
-    updated_at: iso(s.createdAt),
+    created_at: iso(fakeSession.createdAt),
+    updated_at: iso(fakeSession.createdAt),
   });
 
   const s256 = (verifier: string) =>
@@ -301,7 +303,9 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     const session = Option.flatMap(take(refreshTokens, body.refresh_token), (sid) =>
       MutableHashMap.get(sessions, sid),
     );
-    const user = Option.flatMap(session, (s) => MutableHashMap.get(users, s.userId));
+    const user = Option.flatMap(session, (fakeSession) =>
+      MutableHashMap.get(users, fakeSession.userId),
+    );
     if (Option.isNone(session) || Option.isNone(user) || session.value.status !== "active") {
       return Effect.succeed(fail(400, "invalid_grant"));
     }
@@ -312,7 +316,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
   const codeGrant = (body: Body) =>
     Effect.gen(function* () {
       const entry = take(authorizationCodes, body.code);
-      const user = Option.flatMap(entry, (e) => MutableHashMap.get(users, e.userId));
+      const user = Option.flatMap(entry, (value) => MutableHashMap.get(users, value.userId));
       if (Option.isNone(entry) || Option.isNone(user)) return fail(400, "invalid_grant");
       if ((yield* s256(body.code_verifier ?? "")) !== entry.value.challenge) {
         return fail(400, "invalid_grant");
@@ -354,6 +358,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
         first_name: body.first_name ?? null,
         last_name: body.last_name ?? null,
       });
+
       if (options.requireEmailVerification === true) {
         MutableHashMap.set(verificationCodes, wire.id, "123456");
       }
@@ -376,10 +381,13 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
 
   /** A page of a user's sessions, as WorkOS pages: `after` is the last id of the previous page. */
   const sessionPage = (user: FakeUser, query: URLSearchParams): Answer => {
-    const all = Arr.filter(MutableHashMap.values(sessions), (s) => s.userId === user.wire.id);
+    const all = Array.filter(
+      MutableHashMap.values(sessions),
+      (value) => value.userId === user.wire.id,
+    );
     const size = options.sessionPageSize ?? Number(query.get("limit") ?? "10");
     const after = query.get("after");
-    const start = after === null ? 0 : all.findIndex((s) => s.id === after) + 1;
+    const start = after === null ? 0 : all.findIndex((fakeSession) => fakeSession.id === after) + 1;
     const slice = all.slice(start, start + size);
     const last = slice.at(-1);
     const more = start + size < all.length && last !== undefined;
@@ -429,6 +437,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
       const userId = Option.isSome(existing)
         ? existing.value.wire.id
         : (yield* addUser(email, undefined)).id;
+
       return created({
         id: nextId("magic_auth"),
         user_id: userId,
@@ -468,9 +477,10 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
   const listUsers = (query: URLSearchParams) => {
     const email = query.get("email");
     return page(
-      Arr.filter(MutableHashMap.values(users), (u) => email === null || u.wire.email === email).map(
-        (u) => u.wire,
-      ),
+      Array.filter(
+        MutableHashMap.values(users),
+        (value) => email === null || value.wire.email === email,
+      ).map((value) => value.wire),
     );
   };
 
@@ -521,7 +531,8 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
         .map(decodeURIComponent);
       if (root !== "user_management") return fail(404, "not_found");
       if (resource === "users") return yield* usersRoute(method, rest, body, query, now);
-      const handler = R.get<string, () => Effect.Effect<Answer>>(
+
+      const handler = Record.get<string, () => Effect.Effect<Answer>>(
         endpoints(body, now),
         `${method} ${resource}${rest[0] === undefined ? "" : `/${rest[0]}`}`,
       );
@@ -541,6 +552,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
         authorization: request.headers["authorization"],
       });
       const answer = yield* route(request.method, url.pathname, body ?? {}, url.searchParams);
+
       const headers = { "x-request-id": "req_fake" };
       return HttpClientResponse.fromWeb(
         request,
@@ -555,7 +567,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     Option.getOrUndefined(
       Option.map(
         Option.flatMap(Option.fromUndefinedOr(id), (sid) => MutableHashMap.get(sessions, sid)),
-        (s) => s.status,
+        (fakeSession) => fakeSession.status,
       ),
     );
 
@@ -567,7 +579,9 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     /** `active`, `inactive`, or `undefined` for a session WorkOS never made. */
     sessionStatus,
     activeSessionIds: () =>
-      Arr.filter(MutableHashMap.values(sessions), (s) => s.status === "active").map((s) => s.id),
+      Array.filter(MutableHashMap.values(sessions), (value) => value.status === "active").map(
+        (value) => value.id,
+      ),
     /** The Magic Auth code WorkOS "emailed" to `email`. */
     magicCode: (email: string) => Option.getOrUndefined(MutableHashMap.get(magicCodes, email)),
     /** The password-reset tokens WorkOS "emailed", oldest first. */

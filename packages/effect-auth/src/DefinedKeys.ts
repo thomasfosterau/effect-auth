@@ -6,8 +6,8 @@
  *
  * @internal
  */
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 /** `A` with every key that may hold `undefined` made optional and `undefined`-free. */
 export type DefinedKeys<A> = {
@@ -20,6 +20,6 @@ export type DefinedKeys<A> = {
 
 /** Drops the keys of `fields` whose value is `undefined`. */
 export function definedKeys<const A extends object>(fields: A): DefinedKeys<A>;
-export function definedKeys(fields: R.ReadonlyRecord<string, unknown>): object {
-  return R.filter(fields, P.isNotUndefined);
+export function definedKeys(fields: Record.ReadonlyRecord<string, unknown>): object {
+  return Record.filter(fields, Predicate.isNotUndefined);
 }

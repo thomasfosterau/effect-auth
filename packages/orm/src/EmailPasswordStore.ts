@@ -3,13 +3,13 @@
  * row.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { SecureRandom } from "effect/crypto";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as PlatformCrypto from "@thomasfosterau/effect-auth/PlatformCrypto";
 import { eq } from "@thomasfosterau/effect-orm";
@@ -22,7 +22,7 @@ import { selection, type UserRow, userFromRow } from "./UserStore.ts";
 
 /** Each promoted attribute's column key, by attribute name. */
 export const promotedKeys = (users: UserSchema): Readonly<Record<string, string>> =>
-  R.map(users.promoted, (column) => column.key);
+  Record.map(users.promoted, (column) => column.key);
 
 /**
  * Split `attributes` into the promoted ones, keyed by column, and the bag. A
@@ -34,15 +34,15 @@ export const splitAttributes = (
   attributes: Auth.Types.Attributes,
   label: string,
 ) => {
-  const bag = R.filter(attributes, (_value, name) => !R.has(keys, name));
-  const columns = R.mapKeys(
-    R.filter(attributes, (_value, name) => R.has(keys, name)),
+  const bag = Record.filter(attributes, (_value, name) => !Record.has(keys, name));
+  const columns = Record.mapKeys(
+    Record.filter(attributes, (_value, name) => Record.has(keys, name)),
     (name) => keys[name] ?? name,
   );
-  return users.columns.attributes === undefined && !R.isEmptyRecord(bag)
+  return users.columns.attributes === undefined && !Record.isEmptyRecord(bag)
     ? Effect.fail(
         new Auth.Errors.AuthError({
-          message: `effect-orm ${label} failed: the users table has no attribute bag for ${R.keys(bag).join(", ")}`,
+          message: `effect-orm ${label} failed: the users table has no attribute bag for ${Record.keys(bag).join(", ")}`,
         }),
       )
     : Effect.succeed({ columns, bag });
@@ -89,6 +89,7 @@ export const newUser = (input: CreateUserInput): Effect.Effect<Auth.Types.User> 
     );
     const id = yield* random.uuidV4();
     const now = yield* DateTime.now;
+
     return {
       id,
       attributes: input.attributes ?? {},
@@ -130,12 +131,13 @@ export const userCreator = (query: Query, users: UserSchema, label: string) => {
           })
           .returning(selection(users)),
       );
-      const user = Option.map(Arr.head(asRows(rows)), toUser);
+      const user = Option.map(Array.head(asRows(rows)), toUser);
       if (Option.isNone(user)) {
         return yield* new Auth.Errors.AuthError({
           message: `effect-orm ${label} failed: the insert returned no row`,
         });
       }
+
       return { user: user.value, created: true };
     });
 };
@@ -166,7 +168,7 @@ export const make = (
         ).pipe(
           Effect.map((rows) =>
             Option.flatMap(
-              Arr.head(rowsAs<{ readonly hash: string | Option.Option<string> }>()(rows)),
+              Array.head(rowsAs<{ readonly hash: string | Option.Option<string> }>()(rows)),
               (row) => valueOption(row.hash),
             ),
           ),

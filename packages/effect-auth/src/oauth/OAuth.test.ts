@@ -11,9 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -107,16 +107,16 @@ const stateKey = (state: string): string => createHash("sha256").update(state).d
 const StateStoreLive = () => {
   const map = MutableHashMap.empty<string, OAuthState>();
   return Layer.succeed(OAuthStateStore, {
-    create: (s: OAuthState) =>
+    create: (oAuthState: OAuthState) =>
       Effect.sync(() => {
-        MutableHashMap.set(map, s.state, s);
-        return s;
+        MutableHashMap.set(map, oAuthState.state, oAuthState);
+        return oAuthState;
       }),
     consume: (state: string) =>
       Effect.sync(() => {
-        const v = Option.getOrNull(MutableHashMap.get(map, state));
+        const orNull = Option.getOrNull(MutableHashMap.get(map, state));
         MutableHashMap.remove(map, state);
-        return Option.fromNullishOr(v);
+        return Option.fromNullishOr(orNull);
       }),
   });
 };
@@ -127,7 +127,7 @@ const runWithState = <A, E>(eff: Effect.Effect<A, E, OAuthStateStore | TestCrypt
 /** A single captured fetch call. */
 /** A request body as `fetch` received it, as text (empty without one). */
 const requestBodyText = (body: RequestInit["body"]): string =>
-  P.isString(body)
+  Predicate.isString(body)
     ? body
     : body instanceof Uint8Array
       ? new TextDecoder().decode(body)
@@ -154,7 +154,7 @@ const withFetch = async <A>(
   const calls: Captured[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (input, init) => {
-    const url = P.isString(input) ? input : input instanceof URL ? input.href : input.url;
+    const url = Predicate.isString(input) ? input : input instanceof URL ? input.href : input.url;
     const body = init?.body;
     calls.push({
       url,
@@ -298,7 +298,7 @@ const CATALOGUE: ReadonlyArray<{
 ];
 
 describe("OAuth provider catalogue", () => {
-  Arr.forEach(CATALOGUE, (entry) => {
+  Array.forEach(CATALOGUE, (entry) => {
     it.effect(`${entry.name}: builds an authorization URL with state and client id`, () =>
       Effect.gen(function* () {
         const result = yield* runWithState(entry.provider.generateAuthorizationUrl());
@@ -867,7 +867,7 @@ const verifyIdTokenWithJwks = (
 describe("verifyIdToken", () => {
   const now = 1_700_000_000_000;
 
-  Arr.forEach(["RS256", "PS256", "ES256", "ES384", "EdDSA"] as const, (alg) => {
+  Array.forEach(["RS256", "PS256", "ES256", "ES384", "EdDSA"] as const, (alg) => {
     it.effect(`verifies a valid ${alg} id_token`, () =>
       Effect.gen(function* () {
         const key = yield* Effect.promise(() => makeSigningKey(alg));
@@ -1146,7 +1146,7 @@ describe("getProfile via id_token", () => {
               provider.getProfile({ access_token: "at", token_type: "bearer", id_token: token }),
             ).then((result) => {
               // Only the JWKS was fetched — no userinfo call.
-              expect(calls.every((c) => c.url === JWKS_URL)).toBe(true);
+              expect(calls.every((call) => call.url === JWKS_URL)).toBe(true);
               return result;
             }),
         ),
@@ -1348,35 +1348,47 @@ describe("Cipher.aes256GcmCipher", () => {
 const makeAccountStore = () => {
   const stored = MutableHashMap.empty<string, OAuthAccount>();
   const layer = Layer.succeed(OAuthAccountStore, {
-    create: (a) =>
+    create: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return a;
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return oAuthAccount;
       }),
-    get: (p, id) => Effect.succeed(MutableHashMap.get(stored, `${p}:${id}`)),
+    get: (path, id) => Effect.succeed(MutableHashMap.get(stored, `${path}:${id}`)),
     getByUserId: (uid) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(stored)).filter((a) => a.userId === uid),
+        Array.fromIterable(MutableHashMap.values(stored)).filter((value) => value.userId === uid),
       ),
-    update: (a) =>
+    update: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return Option.fromNullishOr(a);
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return Option.fromNullishOr(oAuthAccount);
       }),
-    linkToUser: (uid, a) =>
+    linkToUser: (uid, oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, { ...a, userId: uid });
-      }),
-    deleteByUserId: () => Effect.void,
-    unlinkFromUser: (uid, p) =>
-      Effect.sync(() => {
-        MutableHashMap.forEach(stored, (v, k) => {
-          if (v.userId === uid && v.provider === p) MutableHashMap.remove(stored, k);
+        MutableHashMap.set(stored, `${oAuthAccount.provider}:${oAuthAccount.providerId}`, {
+          ...oAuthAccount,
+          userId: uid,
         });
       }),
-    delete: (p, id) =>
+    deleteByUserId: () => Effect.void,
+    unlinkFromUser: (uid, path) =>
       Effect.sync(() => {
-        MutableHashMap.remove(stored, `${p}:${id}`);
+        MutableHashMap.forEach(stored, (oAuthAccount, key) => {
+          if (oAuthAccount.userId === uid && oAuthAccount.provider === path)
+            MutableHashMap.remove(stored, key);
+        });
+      }),
+    delete: (path, id) =>
+      Effect.sync(() => {
+        MutableHashMap.remove(stored, `${path}:${id}`);
       }),
   });
   return { stored, layer };
@@ -1626,38 +1638,50 @@ const baseAccount = (overrides?: Partial<OAuthAccount>): OAuthAccount => ({
 
 const makeLinkedAccountLayer = (accounts: OAuthAccount[], hasPassword?: boolean) => {
   const stored = MutableHashMap.fromIterable<string, OAuthAccount>(
-    accounts.map((a) => [`${a.provider}:${a.providerId}`, a]),
+    accounts.map((account) => [`${account.provider}:${account.providerId}`, account]),
   );
   return Layer.succeed(OAuthAccountStore, {
-    create: (a) =>
+    create: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return a;
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return oAuthAccount;
       }),
-    get: (p, id) => Effect.succeed(MutableHashMap.get(stored, `${p}:${id}`)),
+    get: (path, id) => Effect.succeed(MutableHashMap.get(stored, `${path}:${id}`)),
     getByUserId: (uid) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(stored)).filter((a) => a.userId === uid),
+        Array.fromIterable(MutableHashMap.values(stored)).filter((value) => value.userId === uid),
       ),
-    update: (a) =>
+    update: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return Option.fromNullishOr(a);
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return Option.fromNullishOr(oAuthAccount);
       }),
-    linkToUser: (uid, a) =>
+    linkToUser: (uid, oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, { ...a, userId: uid });
-      }),
-    deleteByUserId: () => Effect.void,
-    unlinkFromUser: (uid, p) =>
-      Effect.sync(() => {
-        MutableHashMap.forEach(stored, (v, k) => {
-          if (v.userId === uid && v.provider === p) MutableHashMap.remove(stored, k);
+        MutableHashMap.set(stored, `${oAuthAccount.provider}:${oAuthAccount.providerId}`, {
+          ...oAuthAccount,
+          userId: uid,
         });
       }),
-    delete: (p, id) =>
+    deleteByUserId: () => Effect.void,
+    unlinkFromUser: (uid, path) =>
       Effect.sync(() => {
-        MutableHashMap.remove(stored, `${p}:${id}`);
+        MutableHashMap.forEach(stored, (oAuthAccount, key) => {
+          if (oAuthAccount.userId === uid && oAuthAccount.provider === path)
+            MutableHashMap.remove(stored, key);
+        });
+      }),
+    delete: (path, id) =>
+      Effect.sync(() => {
+        MutableHashMap.remove(stored, `${path}:${id}`);
       }),
     ...(hasPassword !== undefined && { hasPassword: () => Effect.succeed(hasPassword) }),
   });
@@ -1808,8 +1832,9 @@ const makeState = (
 /** A store answering each of `states` on every consume (not single-use). */
 const makeStateLayer = (...states: ReadonlyArray<OAuthState>) =>
   Layer.succeed(OAuthStateStore, {
-    create: (s) => Effect.succeed(s),
-    consume: (k) => Effect.succeed(Arr.findFirst(states, (state) => k === stateKey(state.state))),
+    create: (oAuthState) => Effect.succeed(oAuthState),
+    consume: (key) =>
+      Effect.succeed(Array.findFirst(states, (state) => key === stateKey(state.state))),
   });
 
 const makeAccountLayer = (
@@ -1819,30 +1844,41 @@ const makeAccountLayer = (
   ),
 ) => {
   return Layer.succeed(OAuthAccountStore, {
-    create: (a) =>
+    create: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return a;
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return oAuthAccount;
       }),
-    get: (p, id) => Effect.succeed(MutableHashMap.get(stored, `${p}:${id}`)),
+    get: (path, id) => Effect.succeed(MutableHashMap.get(stored, `${path}:${id}`)),
     getByUserId: (uid) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(stored)).filter((a) => a.userId === uid),
+        Array.fromIterable(MutableHashMap.values(stored)).filter((value) => value.userId === uid),
       ),
-    update: (a) =>
+    update: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, a);
-        return Option.fromNullishOr(a);
+        MutableHashMap.set(
+          stored,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return Option.fromNullishOr(oAuthAccount);
       }),
-    linkToUser: (uid, a) =>
+    linkToUser: (uid, oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(stored, `${a.provider}:${a.providerId}`, { ...a, userId: uid });
+        MutableHashMap.set(stored, `${oAuthAccount.provider}:${oAuthAccount.providerId}`, {
+          ...oAuthAccount,
+          userId: uid,
+        });
       }),
     deleteByUserId: () => Effect.void,
     unlinkFromUser: () => Effect.void,
-    delete: (p, id) =>
+    delete: (path, id) =>
       Effect.sync(() => {
-        MutableHashMap.remove(stored, `${p}:${id}`);
+        MutableHashMap.remove(stored, `${path}:${id}`);
       }),
   });
 };
@@ -1864,7 +1900,7 @@ const makeIdentifiers = (
   ...seeds: ReadonlyArray<{ userId: string; email: string; verified?: boolean }>
 ) => {
   const records = MutableHashMap.empty<string, Identifier>();
-  Arr.forEach(seeds, (seed) => {
+  Array.forEach(seeds, (seed) => {
     const identifier = makeIdentifier({
       userId: seed.userId,
       type: "email",
@@ -1881,7 +1917,7 @@ const makeIdentifiers = (
 /** Core user-by-id store used by signInWithCallback's auto-link resolution. */
 const makeCoreUserLayer = (...users: ReadonlyArray<Types.User>) =>
   Layer.succeed(UserStore, {
-    get: (id) => Effect.succeed(Arr.findFirst(users, (u) => u.id === id)),
+    get: (id) => Effect.succeed(Array.findFirst(users, (user) => user.id === id)),
   });
 
 const mockUserInfo = (
@@ -1914,9 +1950,9 @@ const makeUserLayer = (
         created: true,
       }),
     ...(onUpdate && {
-      updateUser: (id: string, u: { name?: string; image?: string }) => {
-        onUpdate(id, u);
-        return Effect.succeed({ ...user, ...u });
+      updateUser: (id: string, input: { name?: string; image?: string }) => {
+        onUpdate(id, input);
+        return Effect.succeed({ ...user, ...input });
       },
     }),
   });
@@ -2524,16 +2560,28 @@ describe("OAuthService linking controls", () => {
     const identifiers = makeIdentifiers();
     const accounts = MutableHashMap.empty<string, OAuthAccount>();
     const accountLayer = Layer.succeed(OAuthAccountStore, {
-      create: (a) => Effect.sync(() => (MutableHashMap.set(accounts, a.id, a), a)),
+      create: (oAuthAccount) =>
+        Effect.sync(
+          () => (MutableHashMap.set(accounts, oAuthAccount.id, oAuthAccount), oAuthAccount),
+        ),
       get: () => Effect.succeedNone,
       getByUserId: (uid) =>
         Effect.succeed(
-          Arr.fromIterable(MutableHashMap.values(accounts)).filter((a) => a.userId === uid),
+          Array.fromIterable(MutableHashMap.values(accounts)).filter(
+            (value) => value.userId === uid,
+          ),
         ),
-      update: (a) =>
-        Effect.sync(() => Option.fromNullishOr((MutableHashMap.set(accounts, a.id, a), a))),
-      linkToUser: (uid, a) =>
-        Effect.sync(() => void MutableHashMap.set(accounts, a.id, { ...a, userId: uid })),
+      update: (oAuthAccount) =>
+        Effect.sync(() =>
+          Option.fromNullishOr(
+            (MutableHashMap.set(accounts, oAuthAccount.id, oAuthAccount), oAuthAccount),
+          ),
+        ),
+      linkToUser: (uid, oAuthAccount) =>
+        Effect.sync(
+          () =>
+            void MutableHashMap.set(accounts, oAuthAccount.id, { ...oAuthAccount, userId: uid }),
+        ),
       deleteByUserId: () => Effect.void,
       unlinkFromUser: () => Effect.void,
       delete: () => Effect.void,
@@ -2631,7 +2679,7 @@ describe("OAuthService linking controls", () => {
           Layer.mergeAll(
             makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
-            makeUserLayer(user, (_, u) => updates.push(u)),
+            makeUserLayer(user, (_, input) => updates.push(input)),
             makeIdentifiers({ userId: user.id, email: "user@example.com" }).layer,
             makeCoreUserLayer(user),
             noSession,
@@ -2658,18 +2706,18 @@ describe("OAuthService linking controls", () => {
 
 const makeStateStore = (...seed: ReadonlyArray<OAuthState>) => {
   const states = MutableHashMap.fromIterable<string, OAuthState>(
-    seed.map((s) => [stateKey(s.state), s]),
+    seed.map((oAuthState) => [stateKey(oAuthState.state), oAuthState]),
   );
   const store: typeof OAuthStateStore.Service = {
-    create: (s) =>
+    create: (oAuthState) =>
       Effect.sync(() => {
-        MutableHashMap.set(states, s.state, s);
-        return s;
+        MutableHashMap.set(states, oAuthState.state, oAuthState);
+        return oAuthState;
       }),
-    consume: (k) =>
+    consume: (key) =>
       Effect.sync(() => {
-        const entry = Option.getOrNull(MutableHashMap.get(states, k));
-        MutableHashMap.remove(states, k);
+        const entry = Option.getOrNull(MutableHashMap.get(states, key));
+        MutableHashMap.remove(states, key);
         return Option.fromNullishOr(entry);
       }),
   };
@@ -2678,23 +2726,34 @@ const makeStateStore = (...seed: ReadonlyArray<OAuthState>) => {
 
 const makeAccounts = (...seed: ReadonlyArray<OAuthAccount>) => {
   const accounts = MutableHashMap.fromIterable<string, OAuthAccount>(
-    seed.map((a) => [`${a.provider}:${a.providerId}`, a]),
+    seed.map((oAuthAccount) => [
+      `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+      oAuthAccount,
+    ]),
   );
   const store: typeof OAuthAccountStore.Service = {
-    create: (a) =>
+    create: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(accounts, `${a.provider}:${a.providerId}`, a);
-        return a;
+        MutableHashMap.set(
+          accounts,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return oAuthAccount;
       }),
-    get: (p, id) => Effect.succeed(MutableHashMap.get(accounts, `${p}:${id}`)),
+    get: (path, id) => Effect.succeed(MutableHashMap.get(accounts, `${path}:${id}`)),
     getByUserId: (uid) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(accounts)).filter((a) => a.userId === uid),
+        Array.fromIterable(MutableHashMap.values(accounts)).filter((value) => value.userId === uid),
       ),
-    update: (a) =>
+    update: (oAuthAccount) =>
       Effect.sync(() => {
-        MutableHashMap.set(accounts, `${a.provider}:${a.providerId}`, a);
-        return Option.fromNullishOr(a);
+        MutableHashMap.set(
+          accounts,
+          `${oAuthAccount.provider}:${oAuthAccount.providerId}`,
+          oAuthAccount,
+        );
+        return Option.fromNullishOr(oAuthAccount);
       }),
     linkToUser: () => Effect.void,
     deleteByUserId: () => Effect.void,
@@ -3067,8 +3126,8 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
         { id: "gh-9" },
         () => Effect.runPromise(Effect.all([callback, callback], { concurrency: "unbounded" })),
       );
-      const refusals = Arr.filter(results, Result.isFailure).map((r) => r.failure._tag);
-      expect(Arr.filter(results, Result.isSuccess)).toHaveLength(1);
+      const refusals = Array.filter(results, Result.isFailure).map((result) => result.failure._tag);
+      expect(Array.filter(results, Result.isSuccess)).toHaveLength(1);
       expect(refusals).toEqual(["OAuthStateNotFoundError"]);
     });
 

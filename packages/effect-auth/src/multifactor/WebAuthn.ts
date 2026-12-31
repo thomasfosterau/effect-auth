@@ -13,11 +13,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { guardCurrentSession } from "../Impersonation.ts";
 import { guardRecentSession } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { Base64, Base64Url, Hex } from "effect/encoding";
 import { type CryptoError, Digest, type KeyFormat, SecureRandom, Signature } from "effect/crypto";
@@ -660,13 +660,13 @@ export const SUPPORTED_COSE_ALGORITHMS = [
 ] as const;
 
 /** The `Cipher` name of each supported COSE algorithm. */
-const ML_DSA_BY_COSE: R.ReadonlyRecord<string, Cipher.MlDsaAlgorithm> = {
+const ML_DSA_BY_COSE: Record.ReadonlyRecord<string, Cipher.MlDsaAlgorithm> = {
   [coseAlgorithmMLDSA44]: "ML-DSA-44",
   [coseAlgorithmMLDSA65]: "ML-DSA-65",
   [coseAlgorithmMLDSA87]: "ML-DSA-87",
 };
 
-const SPKI_ALGORITHM_BY_COSE: R.ReadonlyRecord<string, Cipher.SpkiAlgorithm> = {
+const SPKI_ALGORITHM_BY_COSE: Record.ReadonlyRecord<string, Cipher.SpkiAlgorithm> = {
   [coseAlgorithmES256]: "ES256",
   [coseAlgorithmRS256]: "RS256",
   [coseAlgorithmEdDSA]: "EdDSA",
@@ -674,10 +674,10 @@ const SPKI_ALGORITHM_BY_COSE: R.ReadonlyRecord<string, Cipher.SpkiAlgorithm> = {
 };
 
 const mlDsaOf = (alg: number): Option.Option<Cipher.MlDsaAlgorithm> =>
-  R.get(ML_DSA_BY_COSE, String(alg));
+  Record.get(ML_DSA_BY_COSE, String(alg));
 
 const spkiAlgorithmOf = (alg: number): Option.Option<Cipher.SpkiAlgorithm> =>
-  R.get(SPKI_ALGORITHM_BY_COSE, String(alg));
+  Record.get(SPKI_ALGORITHM_BY_COSE, String(alg));
 
 /**
  * The COSE algorithms a service accepts: the supported ones the crypto
@@ -687,11 +687,11 @@ export const acceptedCoseAlgorithms = (config: {
   readonly algorithms?: ReadonlyArray<number>;
 }): Effect.Effect<ReadonlyArray<number>> =>
   Effect.map(CryptoProfile.CryptoProfile, (profile) =>
-    Arr.filter(
+    Array.filter(
       SUPPORTED_COSE_ALGORITHMS,
       (alg) =>
-        Arr.contains(CryptoProfile.COSE_ALGORITHMS[profile], alg) &&
-        (config.algorithms === undefined || Arr.contains(config.algorithms, alg)),
+        Array.contains(CryptoProfile.COSE_ALGORITHMS[profile], alg) &&
+        (config.algorithms === undefined || Array.contains(config.algorithms, alg)),
     ),
   );
 
@@ -716,8 +716,9 @@ export const offeredCoseAlgorithms = (config: {
               onSome: Cipher.supportsMlDsa,
             }),
           );
-    return Arr.filter([...postQuantum, ...CLASSICAL_COSE_ALGORITHMS], (alg) =>
-      Arr.contains(accepted, alg),
+
+    return Array.filter([...postQuantum, ...CLASSICAL_COSE_ALGORITHMS], (alg) =>
+      Array.contains(accepted, alg),
     );
   });
 
@@ -892,8 +893,8 @@ const isRelatedOrigin = (origin: string): boolean =>
 /** The configured related origins, dying with {@link WebAuthnConfigError} on a malformed one. */
 const checkedRelatedOrigins = (config: WebAuthnConfig): Effect.Effect<ReadonlyArray<string>> => {
   const origins = config.relatedOrigins ?? [];
-  const malformed = Arr.filter(origins, (origin) => !isRelatedOrigin(origin));
-  return Arr.isReadonlyArrayNonEmpty(malformed)
+  const malformed = Array.filter(origins, (origin) => !isRelatedOrigin(origin));
+  return Array.isReadonlyArrayNonEmpty(malformed)
     ? Effect.die(
         new WebAuthnConfigError({
           message: `WebAuthn relatedOrigins must be https origins without a path: ${malformed.join(", ")}`,
@@ -953,8 +954,8 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
     );
   }
   const attestationRoots = Result.flatMap(
-    Result.all(Arr.map(attestationTrust?.roots ?? [], (root) => derItems(root, "CERTIFICATE"))),
-    (items) => Result.all(Arr.map(Arr.flatten(items), readCertificate)),
+    Result.all(Array.map(attestationTrust?.roots ?? [], (root) => derItems(root, "CERTIFICATE"))),
+    (items) => Result.all(Array.map(Array.flatten(items), readCertificate)),
   );
   if (Result.isFailure(attestationRoots)) {
     return yield* Effect.die(
@@ -965,12 +966,12 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
   }
   const metadata = Option.fromNullishOr(attestationTrust?.metadata);
   // Each model's roots, read once; a root that does not parse anchors nothing.
-  const models = Arr.map(
+  const models = Array.map(
     Option.match(metadata, { onNone: () => [], onSome: (blob) => blob.entries }),
     (entry) => ({
       entry,
-      roots: Arr.getSomes(
-        Arr.map(entry.attestationRootCertificates, (der) =>
+      roots: Array.getSomes(
+        Array.map(entry.attestationRootCertificates, (der) =>
           Result.getSuccess(readCertificate(der)),
         ),
       ),
@@ -984,10 +985,12 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
   const modelOf = (aaguid: string) =>
     aaguid === ZERO_AAGUID
       ? Option.none()
-      : Arr.findFirst(models, (model) => Option.exists(model.entry.aaguid, (id) => id === aaguid));
+      : Array.findFirst(models, (model) =>
+          Option.exists(model.entry.aaguid, (id) => id === aaguid),
+        );
 
   const isCompromised = (model: (typeof models)[number]) =>
-    Option.exists(model.entry.status, (status) => Arr.contains(COMPROMISED_STATUSES, status));
+    Option.exists(model.entry.status, (status) => Array.contains(COMPROMISED_STATUSES, status));
 
   const signedBy = profileSignedBy(profile, yield* Effect.context<Signature.Signature>());
   const clockToleranceMs = attestationTrust?.clockToleranceMs ?? 60_000;
@@ -1024,7 +1027,7 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
       credentialSpki,
       aaguid: credential.authenticatorAAGUID,
       allowsAlgorithm: (algorithm) =>
-        Arr.contains(CryptoProfile.COSE_ALGORITHMS[profile], algorithm),
+        Array.contains(CryptoProfile.COSE_ALGORITHMS[profile], algorithm),
     }).pipe(
       Effect.provideService(Signature.Signature, signature),
       Effect.provideService(Digest.Digest, digest),
@@ -1038,8 +1041,8 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
     // certificate's key identifier.
     const model = Option.orElse(modelOf(formatAaguid(credential.authenticatorAAGUID)), () =>
       Option.flatMap(leaf.extensions.subjectKeyIdentifier, (keyId) =>
-        Arr.findFirst(models, (candidate) =>
-          Arr.contains(candidate.entry.attestationCertificateKeyIdentifiers, keyId),
+        Array.findFirst(models, (candidate) =>
+          Array.contains(candidate.entry.attestationCertificateKeyIdentifiers, keyId),
         ),
       ),
     );
@@ -1061,6 +1064,7 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
       maxPathLength: ATTESTATION_MAX_PATH_LENGTH,
       signedBy,
     });
+
     return {
       format,
       trust: anchored ? "anchored" : "unanchored",
@@ -1099,11 +1103,11 @@ export const make = (
     const onCounterRegression = config.onCounterRegression ?? WEBAUTHN_DEFAULTS.onCounterRegression;
     const residentKey = config.residentKey ?? WEBAUTHN_DEFAULTS.residentKey;
     const policy = config.authenticatorPolicy ?? {};
-    const malformedAaguids = Arr.filter(
+    const malformedAaguids = Array.filter(
       [...(policy.allowedAaguids ?? []), ...(policy.deniedAaguids ?? [])],
       (aaguid) => !AAGUID_PATTERN.test(aaguid),
     );
-    if (Arr.isReadonlyArrayNonEmpty(malformedAaguids)) {
+    if (Array.isReadonlyArrayNonEmpty(malformedAaguids)) {
       return yield* Effect.die(
         new WebAuthnConfigError({
           message: `WebAuthn authenticatorPolicy names AAGUIDs that are not lowercase hyphenated UUIDs: ${malformedAaguids.join(", ")}`,
@@ -1123,7 +1127,7 @@ export const make = (
     const signature = yield* Signature.Signature;
     const acceptedAlgorithms = yield* acceptedCoseAlgorithms(config);
     const offeredAlgorithms = yield* offeredCoseAlgorithms(config);
-    if (!Arr.isReadonlyArrayNonEmpty(offeredAlgorithms)) {
+    if (!Array.isReadonlyArrayNonEmpty(offeredAlgorithms)) {
       return yield* Effect.die(
         new WebAuthnConfigError({
           message: `No passkey algorithm is left to offer: the ${yield* CryptoProfile.CryptoProfile} crypto profile, postQuantum and algorithms together allow none this runtime verifies`,
@@ -1158,10 +1162,10 @@ export const make = (
     /** The user's credentials, as descriptors for the ceremony options. */
     const descriptorsOf = (userId: string) =>
       Effect.map(credentialStore.listByUserId(userId), (credentials) =>
-        credentials.map((c): PublicKeyCredentialDescriptor =>
-          c.transports === undefined
-            ? { type: "public-key", id: c.id }
-            : { type: "public-key", id: c.id, transports: c.transports },
+        credentials.map((credential): PublicKeyCredentialDescriptor =>
+          credential.transports === undefined
+            ? { type: "public-key", id: credential.id }
+            : { type: "public-key", id: credential.id, transports: credential.transports },
         ),
       );
 
@@ -1193,7 +1197,7 @@ export const make = (
             Effect.andThen(Obs.recordWebAuthnCounterRegression),
           );
 
-    const origins = Arr.appendAll(Arr.ensure(config.expectedOrigin), relatedOrigins);
+    const origins = Array.appendAll(Array.ensure(config.expectedOrigin), relatedOrigins);
 
     /**
      * The stored challenge, once it is known to be live and issued for
@@ -1219,6 +1223,7 @@ export const make = (
         yield* challengeStore.delete(challenge);
         return yield* new Errors.ChallengeExpiredError({ message: "Challenge has expired" });
       }
+
       return stored;
     });
 
@@ -1235,6 +1240,7 @@ export const make = (
       if (Option.isNone(spent) || spent.value.ceremony !== ceremony) {
         return yield* new Errors.ChallengeNotFoundError({ message: "Challenge not found" });
       }
+
       return spent.value;
     });
 
@@ -1282,6 +1288,7 @@ export const make = (
         identifier: { type: "user", value: credential.userId },
         userId: credential.userId,
       });
+
       return credential;
     });
 
@@ -1303,6 +1310,7 @@ export const make = (
         });
       }
       yield* counterRegressed(current.value, reported);
+
       return current.value;
     });
 
@@ -1321,13 +1329,14 @@ export const make = (
       if (!compareUint8Arrays(clientData.challenge, challenge)) {
         return yield* verificationError("Challenge mismatch");
       }
-      if (!Arr.contains(origins, clientData.origin)) {
+      if (!Array.contains(origins, clientData.origin)) {
         return yield* verificationError(`Invalid origin: ${clientData.origin}`);
       }
       // A ceremony run inside a cross-origin iframe is never expected here.
       if (clientData.crossOrigin) {
         return yield* verificationError("Cross-origin ceremonies are not accepted");
       }
+
       return clientData;
     });
 
@@ -1363,12 +1372,13 @@ export const make = (
       const admitted = Option.match(aaguid, {
         onNone: () => allowed === undefined,
         onSome: (id) =>
-          (allowed === undefined || Arr.contains(allowed, id)) &&
-          !Arr.contains(policy.deniedAaguids ?? [], id),
+          (allowed === undefined || Array.contains(allowed, id)) &&
+          !Array.contains(policy.deniedAaguids ?? [], id),
       });
       if (!admitted) {
         return yield* verificationError("This authenticator is not accepted");
       }
+
       return undefined;
     });
 
@@ -1421,9 +1431,9 @@ export const make = (
       const unrequested = Option.match(authenticatorData.extensions, {
         onNone: () => [],
         onSome: (outputs) =>
-          Arr.filter([...outputs.keys()], (key) => !Arr.contains(allowedExtensions, key)),
+          Array.filter([...outputs.keys()], (key) => !Array.contains(allowedExtensions, key)),
       });
-      if (Arr.isReadonlyArrayNonEmpty(unrequested)) {
+      if (Array.isReadonlyArrayNonEmpty(unrequested)) {
         return yield* verificationError(
           `Unrequested authenticator extension output: ${unrequested.join(", ")}`,
         );
@@ -1438,6 +1448,7 @@ export const make = (
           "Backup state set on a credential that is not backup eligible",
         );
       }
+
       const flags: AuthenticatorFlags = {
         userVerified: authenticatorData.userVerified,
         backupEligible: authenticatorData.backupEligible,
@@ -1469,7 +1480,7 @@ export const make = (
       );
       // Only an algorithm this service offered: an authenticator must pick
       // one of `pubKeyCredParams`.
-      if (!Arr.some(offeredAlgorithms, (offered) => offered === algorithm)) {
+      if (!Array.some(offeredAlgorithms, (offered) => offered === algorithm)) {
         return yield* verificationError(
           `Unsupported algorithm: ${algorithm}. Supported: ${offeredNames}.`,
         );
@@ -1477,6 +1488,7 @@ export const make = (
       const publicKey = yield* serializePublicKey(attested.publicKey, algorithm).pipe(
         Effect.mapError(invalidKey),
       );
+
       return {
         id: base64UrlEncode(attested.id),
         algorithm,
@@ -1691,7 +1703,7 @@ export const make = (
 
             // A passkey of an algorithm the service no longer accepts (the
             // crypto profile or the allow-list) does not sign in.
-            if (!Arr.contains(acceptedAlgorithms, credential.algorithm)) {
+            if (!Array.contains(acceptedAlgorithms, credential.algorithm)) {
               return yield* verificationError(
                 `Unsupported algorithm: ${credential.algorithm}. Supported: ${offeredNames}.`,
               );
@@ -2068,8 +2080,8 @@ function verifySignature(
 /**
  * Helper to compare two Uint8Arrays using timing-safe comparison
  */
-function compareUint8Arrays(a: Uint8Array, b: Uint8Array): boolean {
-  return timingSafeEqualBytes(a, b);
+function compareUint8Arrays(left: Uint8Array, right: Uint8Array): boolean {
+  return timingSafeEqualBytes(left, right);
 }
 
 /**

@@ -5,7 +5,7 @@
  */
 
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -102,7 +102,7 @@ const seed = (rows: ReadonlyArray<OrmTable.Insert<typeof users>>) =>
     const db = yield* (yield* OrmDatabase).client;
     yield* db.deleteFrom(sessions).all();
     yield* db.deleteFrom(users).all();
-    yield* Arr.match(rows, {
+    yield* Array.match(rows, {
       onEmpty: () => Effect.void,
       onNonEmpty: (seeded) => db.insert(users).values(seeded).asEffect(),
     });

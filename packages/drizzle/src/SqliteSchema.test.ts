@@ -20,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { assert, afterEach, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -87,7 +87,7 @@ const withDatabase = async <A>(
 ): Promise<A> => {
   const client = new Database(":memory:");
   const migrateAndUse = async (): Promise<A> => {
-    Arr.forEach(migrationStatements(names), (statement) => {
+    Array.forEach(migrationStatements(names), (statement) => {
       client.exec(statement);
     });
     const log = makeQueryLog();
@@ -252,6 +252,7 @@ describe("SQLite / SessionStore", () => {
             const store = yield* Auth.SessionStore.SessionStore;
             yield* store.create(makeSession({ attributes }));
             yield* store.create(makeSession({ id: "session-2", attributes: {} }));
+
             return {
               rich: yield* store.get("session-1"),
               empty: yield* store.get("session-2"),
@@ -322,6 +323,7 @@ describe("SQLite / UserStore", () => {
             yield* seedUser(db, activeTables, { id: "bare" });
 
             const store = yield* Auth.UserStore.UserStore;
+
             return {
               full: yield* store.get("full"),
               bare: yield* store.get("bare"),
@@ -489,6 +491,7 @@ describe("SQLite / IdentifierStore", () => {
             const store = yield* Auth.Identifier.IdentifierStore;
             yield* store.create(identifier());
             const verified = yield* store.setVerified("identifier-1", at(9000));
+
             return {
               verified,
               reloaded: yield* store.getByValue("email", "ada@example.com"),
@@ -734,7 +737,7 @@ describe("SQLite / IdentifierStore contract", () => {
 
   beforeEach(() => {
     client = new Database(":memory:");
-    Arr.forEach(migrationStatements(), (statement) => {
+    Array.forEach(migrationStatements(), (statement) => {
       client.exec(statement);
     });
     db = drizzle({ client });

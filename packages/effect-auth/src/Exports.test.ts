@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { describe, expect, it } from "vite-plus/test";
 
 const read = (file: string) => readFile(path.resolve(import.meta.dirname, file), "utf8");
@@ -35,12 +35,12 @@ describe("the export layout", () => {
     const statements = index.match(/^export .*$/gm) ?? [];
     const namespaces = [...index.matchAll(/^export \* as (\w+) from "\.\/([\w/]+)\.ts";$/gm)];
     expect(namespaces.length).toBe(statements.length);
-    const expected = R.fromEntries(
-      Arr.map(namespaces, ([, name, file]) => [`./${name}`, `./dist/${file}.js`] as const),
+    const expected = Record.fromEntries(
+      Array.map(namespaces, ([, name, file]) => [`./${name}`, `./dist/${file}.js`] as const),
     );
-    const actual = R.fromEntries(
-      Arr.filterMap(R.toEntries(manifest.exports), ([key, entry]) =>
-        key === "." || Arr.contains(LOWERCASE, key)
+    const actual = Record.fromEntries(
+      Array.filterMap(Record.toEntries(manifest.exports), ([key, entry]) =>
+        key === "." || Array.contains(LOWERCASE, key)
           ? Result.failVoid
           : Result.succeed([key, entry.import] as const),
       ),

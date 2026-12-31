@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as Hooks from "./Hooks.ts";
@@ -253,7 +253,7 @@ export const isAdmin = (user: Types.User, config: AdminConfig = {}): boolean => 
     return true;
   }
   const role = user.attributes["role"];
-  return P.isString(role) && adminRoles.includes(role);
+  return Predicate.isString(role) && adminRoles.includes(role);
 };
 
 // Lives in `UserStanding.ts`, which `ApiKey.ts` reads without a cycle.
@@ -490,6 +490,7 @@ const secondFactorCheck = (config: AdminConfig) =>
         }),
       );
     }
+
     const multiFactor = store.value;
     return Option.some((user: Types.User) =>
       Effect.map(
@@ -538,13 +539,14 @@ export const make = (
         return yield* new AdminError({ message: "Forbidden: administrator privileges required" });
       }
       const revalidateBy = actor.attributes[ROLE_REVALIDATE_BY_ATTRIBUTE];
-      if (P.isNumber(revalidateBy) && revalidateBy <= (yield* Clock.currentTimeMillis)) {
+      if (Predicate.isNumber(revalidateBy) && revalidateBy <= (yield* Clock.currentTimeMillis)) {
         return yield* new AdminError({
           message: "Your administrator role is due for revalidation by another administrator",
           code: Errors.ErrorCode.ROLE_REVALIDATION_REQUIRED,
         });
       }
       const enrolled = Option.isNone(hasSecondFactor) || (yield* hasSecondFactor.value(actor));
+
       return enrolled
         ? undefined
         : yield* new AdminError({
@@ -654,6 +656,7 @@ export const make = (
         if (wasAdmin && !isAdmin(updated, config)) {
           yield* sessionManager.invalidateUserSessions(userId);
         }
+
         return updated;
       }),
 
@@ -677,7 +680,7 @@ export const make = (
           return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
         }
         const role = foundUser.value.attributes["role"];
-        if (!(P.isString(role) && (config.adminRoles ?? ["admin"]).includes(role))) {
+        if (!(Predicate.isString(role) && (config.adminRoles ?? ["admin"]).includes(role))) {
           return yield* new AdminError({ message: "Only an administrator role is revalidated" });
         }
         return yield* userOrNotFound(userId)(
@@ -707,6 +710,7 @@ export const make = (
         );
         // A session another method issued would outlive the mark.
         if (enabled) yield* sessionManager.invalidateUserSessions(userId);
+
         return updated;
       }),
 
@@ -832,6 +836,7 @@ export const make = (
           sessionId: issued.session.id,
           expiresAt: issued.session.expiresAt,
         });
+
         return issued;
       }),
 
@@ -840,7 +845,7 @@ export const make = (
         token: string,
       ) {
         const impersonatorId = session.attributes["impersonatedBy"];
-        if (!P.isString(impersonatorId)) {
+        if (!Predicate.isString(impersonatorId)) {
           return yield* new AdminError({ message: "This session is not an impersonation" });
         }
         if (!(yield* matchesToken(token, session.id))) {
@@ -871,7 +876,7 @@ export const make = (
         // `attributes.role` — it is checked against the configured roles.
         const role = attributes["role"];
         if (role !== undefined) {
-          if (!P.isString(role)) {
+          if (!Predicate.isString(role)) {
             return yield* new AdminError({ message: "role must be a string" });
           }
           yield* requireRole(role);

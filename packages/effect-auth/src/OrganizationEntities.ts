@@ -62,7 +62,7 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type * as Errors from "./Errors.ts";
 import { MemberStore, OrganizationStore, TeamStore, isActiveMember } from "./Organization.ts";
@@ -105,11 +105,17 @@ export const roleRef = (organizationId: string, role: string): Entity.EntityRef 
  * (the `Map.set` semantics the breadth-first walk relies on).
  */
 const byKey = (entities: ReadonlyArray<Entity.Entity>): ReadonlyArray<Entity.Entity> =>
-  Arr.map(
-    Arr.dedupeWith(entities, (a, b) => Entity.refKey(a.ref) === Entity.refKey(b.ref)),
+  Array.map(
+    Array.dedupeWith(
+      entities,
+      (left, right) => Entity.refKey(left.ref) === Entity.refKey(right.ref),
+    ),
     (first) =>
       Option.getOrElse(
-        Arr.findLast(entities, (entity) => Entity.refKey(entity.ref) === Entity.refKey(first.ref)),
+        Array.findLast(
+          entities,
+          (entity) => Entity.refKey(entity.ref) === Entity.refKey(first.ref),
+        ),
         () => first,
       ),
   );
@@ -174,7 +180,7 @@ export const organizationEntityResolver = (
     Effect.gen(function* () {
       const allMemberships = yield* stores.members.listMembersByUser(userId);
       const memberships = allMemberships.filter(isActiveMember);
-      const membershipParents = Arr.flatMap(memberships, (membership) => [
+      const membershipParents = Array.flatMap(memberships, (membership) => [
         organizationRef(membership.organizationId),
         roleRef(membership.organizationId, membership.role),
       ]);
@@ -183,8 +189,9 @@ export const organizationEntityResolver = (
         (membership) => stores.teams.listTeamsForMember(membership.organizationId, userId),
         { concurrency: 1 },
       );
-      const teamParents = Arr.flatMap(teamsPerOrganization, (teams) =>
-        Arr.map(teams, (team) => teamRef(team.id)),
+
+      const teamParents = Array.flatMap(teamsPerOrganization, (teams) =>
+        Array.map(teams, (team) => teamRef(team.id)),
       );
       return Entity.entity(userRef(userId), { parents: [...membershipParents, ...teamParents] });
     });
@@ -208,16 +215,18 @@ export const organizationEntityResolver = (
     seen: HashSet.HashSet<string>,
     resolved: ReadonlyArray<Entity.Entity>,
   ): Effect.Effect<ReadonlyArray<Entity.Entity>, Errors.AuthError> => {
-    if (Arr.isReadonlyArrayEmpty(frontier)) return Effect.succeed(resolved);
-    const pending = Arr.filter(
-      Arr.dedupeWith(frontier, (a, b) => Entity.refKey(a) === Entity.refKey(b)),
+    if (Array.isReadonlyArrayEmpty(frontier)) return Effect.succeed(resolved);
+    const pending = Array.filter(
+      Array.dedupeWith(frontier, (left, right) => Entity.refKey(left) === Entity.refKey(right)),
       (ref) => !HashSet.has(seen, Entity.refKey(ref)),
     );
-    const nextSeen = Arr.reduce(pending, seen, (acc, ref) => HashSet.add(acc, Entity.refKey(ref)));
+    const nextSeen = Array.reduce(pending, seen, (acc, ref) =>
+      HashSet.add(acc, Entity.refKey(ref)),
+    );
     return Effect.flatMap(Effect.forEach(pending, resolveOne, { concurrency: 1 }), (entities) => {
-      const found = Arr.getSomes(entities);
+      const found = Array.getSomes(entities);
       return walk(
-        Arr.flatMap(found, (entity) => entity.parents),
+        Array.flatMap(found, (entity) => entity.parents),
         nextSeen,
         [...resolved, ...found],
       );

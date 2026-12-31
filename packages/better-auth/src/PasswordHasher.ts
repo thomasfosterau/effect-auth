@@ -53,6 +53,7 @@ export const betterAuthHasher = (): typeof Auth.Password.PasswordHasher.Service 
         try: () => hashPassword(password),
         catch: (cause) => hashingError("BetterAuth scrypt hashing failed", cause),
       });
+
       return { hash, algorithm: ALGORITHM };
     }),
   verify: (password, stored) =>

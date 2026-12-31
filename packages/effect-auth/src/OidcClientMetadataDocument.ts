@@ -7,7 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type * as Types from "./Types.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -88,9 +88,12 @@ export const cacheLifetime = (
   options: { readonly defaultMaxAge: Duration.Duration; readonly maxAge: Duration.Duration },
 ): Duration.Duration => {
   if (Option.isNone(cacheControl)) return Duration.min(options.defaultMaxAge, options.maxAge);
-  const directives = cacheControl.value.split(",").map((d) => Str.toLowerCase(Str.trim(d)));
-  if (directives.some((d) => d === "no-store" || d === "no-cache")) return Duration.zero;
-  const maxAge = directives.find((d) => d.startsWith("max-age="));
+  const directives = cacheControl.value
+    .split(",")
+    .map((part) => String.toLowerCase(String.trim(part)));
+  if (directives.some((directive) => directive === "no-store" || directive === "no-cache"))
+    return Duration.zero;
+  const maxAge = directives.find((directive) => directive.startsWith("max-age="));
   const seconds = maxAge === undefined ? Number.NaN : Number(maxAge.slice("max-age=".length));
   const lifetime =
     Number.isSafeInteger(seconds) && seconds >= 0
@@ -101,7 +104,7 @@ export const cacheLifetime = (
 
 const isHttpsUrl = (value: string): boolean =>
   Option.exists(
-    Option.liftThrowable((v: string) => new URL(v))(value),
+    Option.liftThrowable((text: string) => new URL(text))(value),
     (url) => url.protocol === "https:",
   );
 
@@ -120,8 +123,8 @@ const checkResponse = (
   response: OutboundHttp.Response,
 ): Effect.Effect<void, MetadataDocumentError> => {
   if (response.status !== 200) return Effect.fail(refuse(`Answered ${response.status}`));
-  const essence = Str.toLowerCase(
-    Str.trim((response.headers["content-type"] ?? "").split(";")[0] ?? ""),
+  const essence = String.toLowerCase(
+    String.trim((response.headers["content-type"] ?? "").split(";")[0] ?? ""),
   );
   return essence === "application/json"
     ? Effect.void
@@ -141,7 +144,7 @@ const checkDocument = (
   }
   const method = document.token_endpoint_auth_method ?? "none";
   return Effect.fromOption(
-    Option.fromUndefinedOr(SECRETLESS_AUTH_METHODS.find((m) => m === method)),
+    Option.fromUndefinedOr(SECRETLESS_AUTH_METHODS.find((message) => message === method)),
     () => refuse(`Unsupported token_endpoint_auth_method: ${method}`),
   );
 };
@@ -187,6 +190,7 @@ export const fetchDocument = (
       Effect.mapError(() => refuse("Not a client metadata document")),
     );
     const authMethod = yield* checkDocument(document, clientId);
+
     return {
       clientId,
       redirectUris: document.redirect_uris,

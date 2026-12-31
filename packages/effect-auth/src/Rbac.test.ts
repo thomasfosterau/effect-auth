@@ -2,9 +2,9 @@ import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Rbac from "./Rbac.ts";
 import * as Authorizer from "./Authorizer.ts";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
@@ -48,10 +48,10 @@ describe("RBAC as policy-kernel sugar", () => {
       const built = Rbac.policies(config);
 
       expect(built).toHaveLength(3);
-      expect(built.every((policy) => P.isTagged(policy, "DeclarativePolicy"))).toBe(true);
+      expect(built.every((policy) => Predicate.isTagged(policy, "DeclarativePolicy"))).toBe(true);
       expect(built.every((policy) => policy.effect === "permit")).toBe(true);
       expect(
-        Arr.sort(
+        Array.sort(
           built.map((policy) => policy.id),
           Order.String,
         ),
@@ -59,7 +59,7 @@ describe("RBAC as policy-kernel sugar", () => {
     });
 
     it("scopes a permission to its role, action and resource type", () => {
-      const viewer = Rbac.policies(config).find((p) => p.id === "rbac:viewer:posts:read");
+      const viewer = Rbac.policies(config).find((policy) => policy.id === "rbac:viewer:posts:read");
       assert(viewer !== undefined, "the viewer policy is generated");
 
       expect(viewer.principal).toEqual(Policy.inScope(Rbac.roleRef("viewer")));
@@ -68,7 +68,7 @@ describe("RBAC as policy-kernel sugar", () => {
     });
 
     it('maps "*" wildcards to unscoped slots', () => {
-      const admin = Rbac.policies(config).find((p) => p.id === "rbac:admin:*:*");
+      const admin = Rbac.policies(config).find((policy) => policy.id === "rbac:admin:*:*");
       assert(admin !== undefined, "the admin policy is generated");
 
       expect(admin.action).toEqual(Policy.any);
@@ -181,8 +181,12 @@ describe("RBAC as policy-kernel sugar", () => {
     it("declares every non-wildcard resource type and action", () => {
       const declared = Rbac.model(config);
 
-      expect(Arr.sort(R.keys(declared.entities), Order.String)).toEqual(["Role", "User", "posts"]);
-      expect(Arr.sort(R.keys(declared.actions), Order.String)).toEqual(["read", "update"]);
+      expect(Array.sort(Record.keys(declared.entities), Order.String)).toEqual([
+        "Role",
+        "User",
+        "posts",
+      ]);
+      expect(Array.sort(Record.keys(declared.actions), Order.String)).toEqual(["read", "update"]);
       expect(declared.actions["read"]).toEqual({
         appliesTo: { principal: ["User"], resource: ["posts"] },
       });
@@ -272,7 +276,7 @@ describe("RBAC as policy-kernel sugar", () => {
 
         expect(decision.outcomes).toHaveLength(3);
         expect(
-          Arr.sort(
+          Array.sort(
             decision.outcomes.map((outcome) => outcome.result),
             Order.String,
           ),
@@ -286,6 +290,7 @@ describe("RBAC as policy-kernel sugar", () => {
       Effect.gen(function* () {
         const program = Effect.gen(function* () {
           const authorizer = yield* Authorizer.Authorizer;
+
           return {
             editorCanRead: yield* authorizer.check({
               action: "read",

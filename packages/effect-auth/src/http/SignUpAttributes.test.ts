@@ -7,7 +7,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { isAdmin } from "../Admin.ts";
 import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/fixture.ts";
@@ -95,7 +95,7 @@ describe("POST /users attributes", () => {
   it("never keeps the role, ban, SCIM or anonymous keys, even when signUpAttributes names them", async () => {
     const { answered, stored } = await signUpWith(
       { ...PROTECTED, plan: "pro" },
-      { signUpAttributes: [...R.keys(PROTECTED), "plan"] },
+      { signUpAttributes: [...Record.keys(PROTECTED), "plan"] },
     );
 
     expect(answered).toEqual({ plan: "pro" });
@@ -124,6 +124,6 @@ describe("POST /users attributes", () => {
       { signUpAttributes: ["bio"] },
     );
 
-    expect(R.keys(stored.attributes)).toEqual(["bio"]);
+    expect(Record.keys(stored.attributes)).toEqual(["bio"]);
   });
 });

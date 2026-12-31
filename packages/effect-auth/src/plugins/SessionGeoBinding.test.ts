@@ -4,7 +4,7 @@
  * `SessionGeoBindingPlugin` refuses the session from another country.
  */
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Schema from "effect/Schema";
@@ -59,7 +59,7 @@ describe("session client context", () => {
   it("records the browser family and country, never the raw user agent", async () => {
     const { server, current } = await signedUpFrom("au", false);
 
-    const [stored] = Arr.fromIterable(MutableHashMap.values(server.sessions));
+    const [stored] = Array.fromIterable(MutableHashMap.values(server.sessions));
     expect(stored?.attributes["clientContext"]).toEqual({
       userAgent: "Firefox on macOS",
       country: "AU",

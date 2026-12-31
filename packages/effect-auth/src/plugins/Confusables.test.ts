@@ -201,6 +201,7 @@ describe("ConfusablesPlugin", () => {
         const refused = yield* Effect.exit(service.signUp({ email: SPOOF, password: PASSWORD }));
         const held = yield* lookupIdentifier(yield* IdentifierStore, "email", SPOOF);
         const ok = yield* service.signUp({ email: "paypal@example.com", password: PASSWORD });
+
         return { refused, held, ok };
       }).pipe(Effect.provide(layer));
       expect(isConfusableRefusal(outcome.refused)).toBe(true);
@@ -221,6 +222,7 @@ describe("ConfusablesPlugin", () => {
         expect(Option.isNone(yield* lookupIdentifier(yield* IdentifierStore, "email", SPOOF))).toBe(
           true,
         );
+
         return verified;
       }).pipe(Effect.provide(layer));
       expect(isConfusableRefusal(exit)).toBe(true);
@@ -239,6 +241,7 @@ describe("ConfusablesPlugin", () => {
         expect(Option.isNone(yield* lookupIdentifier(yield* IdentifierStore, "email", SPOOF))).toBe(
           true,
         );
+
         return signedIn;
       }).pipe(Effect.provide(layer));
       expect(isConfusableRefusal(exit)).toBe(true);
@@ -305,6 +308,7 @@ describe("ConfusablesPlugin", () => {
         yield* (yield* AccountManagementService).requestEmailChange(user.id, "ADA@example.org", {
           currentPassword: PASSWORD,
         });
+
         return user.id;
       }).pipe(Effect.provide(layer));
       expect(seen).toEqual([

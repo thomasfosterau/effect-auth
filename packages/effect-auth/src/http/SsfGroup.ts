@@ -41,6 +41,7 @@ const requireStreamReceiver = Effect.fn("requireStreamReceiver")(function* (
   if (Option.isNone(receiver)) {
     return yield* new S.Unauthorized({ message: "Missing or unknown receiver token" });
   }
+
   return { transmitter, receiver: receiver.value };
 });
 

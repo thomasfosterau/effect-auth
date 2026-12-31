@@ -165,12 +165,15 @@ const serve = async () => {
     ),
     { stdio: "ignore" },
   );
-  const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (i, o) => {
-    listener(i, o).catch((error: unknown) => {
-      console.error("fedcm-browser:", error);
-      o.writeHead(500).end();
-    });
-  });
+  const server = createServer(
+    { key: readFileSync(key), cert: readFileSync(cert) },
+    (item, options) => {
+      listener(item, options).catch((error: unknown) => {
+        console.error("fedcm-browser:", error);
+        options.writeHead(500).end();
+      });
+    },
+  );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return server;
 };

@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as HttpServer from "./HttpServer.ts";
 import * as HttpSubpath from "./index.ts";
@@ -130,7 +130,7 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
       trustedProxy: ClientIP.cloudflare,
     });
     const statuses: Array<number> = [];
-    await inSequence(Arr.range(1, 11), async () => {
+    await inSequence(Array.range(1, 11), async () => {
       const res = await handler(
         authRequest(
           "password",
@@ -162,8 +162,8 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
         ip: string,
         count: number,
       ): Promise<ReadonlyArray<number>> =>
-        Arr.reduce(
-          Arr.range(1, count),
+        Array.reduce(
+          Array.range(1, count),
           Promise.resolve<ReadonlyArray<number>>([]),
           async (previous) => [
             ...(await previous),
@@ -207,13 +207,13 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
   it("builds with ipRateLimit: false and neither a RateLimiter nor an address source, and limits nothing", async () => {
     const { handler } = HttpServer.make({ services: makeFixture().services, ipRateLimit: false });
     const statuses: Array<number> = [];
-    await inSequence(Arr.range(1, 12), async () => {
+    await inSequence(Array.range(1, 12), async () => {
       const res = await handler(
         authRequest("password", { email: "nobody@example.com", password: PW }),
       );
       statuses.push(res.status);
     });
-    expect(statuses).toEqual(Arr.replicate(401, 12));
+    expect(statuses).toEqual(Array.replicate(401, 12));
   });
 
   it(
@@ -223,10 +223,10 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
       const handler = ipLimitedHandler();
       const outcomes: Array<string> = [];
       await inSequence(
-        LIMITED_ENDPOINTS.map((endpoint, e) => ({ endpoint, ip: `198.20.0.${e}` })),
+        LIMITED_ENDPOINTS.map((endpoint, index) => ({ endpoint, ip: `198.20.0.${index}` })),
         async ({ endpoint: [method, path, max], ip }) => {
           const allowed: Array<number> = [];
-          await inSequence(Arr.range(1, max), async () => {
+          await inSequence(Array.range(1, max), async () => {
             allowed.push((await handler(fromAddress(method, path, ip))).status);
           });
           const refused = await handler(fromAddress(method, path, ip));
@@ -284,7 +284,7 @@ describe("rate limits need a RateLimiter when make is called", () => {
     );
     const sid = await signUp(handler, "device-unlimited@example.com");
     // An unknown code is a 400 every time: no limiter, by explicit choice.
-    await Arr.reduce(Arr.range(1, 12), Promise.resolve(), async (previous) => {
+    await Array.reduce(Array.range(1, 12), Promise.resolve(), async (previous) => {
       await previous;
       const res = await handler(deviceDecisionRequest("BCDF-GHJK", "denied", asCookie(sid)));
       expect(res.status).toBe(400);
@@ -295,11 +295,11 @@ describe("rate limits need a RateLimiter when make is called", () => {
     const handler = handlerFor(makeFixture(), { features: true });
     const sid = await signUp(handler, "device-guesser@example.com");
     // Each guess names a different code: the bucket is the caller's, not the code's.
-    await Arr.reduce(Arr.range(1, 10), Promise.resolve(), async (previous, n) => {
+    await Array.reduce(Array.range(1, 10), Promise.resolve(), async (previous, count) => {
       await previous;
-      const guess = `BCDF-${String(n).padStart(4, "0")}`;
+      const guess = `BCDF-${String(count).padStart(4, "0")}`;
       const res = await handler(
-        n % 2 === 0
+        count % 2 === 0
           ? deviceLookupRequest(guess, asCookie(sid))
           : deviceDecisionRequest(guess, "denied", asCookie(sid)),
       );
@@ -495,7 +495,7 @@ describe("IPRateLimitPlugin needs a client-address source under make", () => {
 
 /** A thrown or rejected value, checked to be the `Error` every refusal here is. */
 const thrownError = <A>(thrown: A): A & Error => {
-  assert(P.isError(thrown), "expected an Error");
+  assert(Predicate.isError(thrown), "expected an Error");
   return thrown;
 };
 
@@ -650,7 +650,7 @@ describe("make builds services synchronously, up to their exit", () => {
     // provideMerge builds on the build's own fiber, which make runs to its exit
     // however many operations that takes, as Effect.runSync does.
     const long = Layer.effectDiscard(
-      Effect.forEach(Array.from({ length: 3000 }), () => Effect.void, {
+      Effect.forEach(globalThis.Array.from({ length: 3000 }), () => Effect.void, {
         concurrency: 1,
         discard: true,
       }),
@@ -737,6 +737,7 @@ describe("make builds services synchronously, up to their exit", () => {
       Hooks,
       Effect.gen(function* () {
         const hooks = yield* Hooks;
+
         return Object.defineProperty(
           { ...hooks },
           Symbol.for("@thomasfosterau/effect-auth/Hooks/clientAddressKeyed"),
@@ -964,7 +965,7 @@ describe("makeAsync builds services fully before it resolves", () => {
         Layer.mergeAll(
           makeFixture().services,
           Layer.effectDiscard(
-            Effect.forEach(Array.from({ length: 3000 }), () => Effect.void, {
+            Effect.forEach(globalThis.Array.from({ length: 3000 }), () => Effect.void, {
               concurrency: 1,
               discard: true,
             }),
@@ -994,7 +995,7 @@ describe("makeAsync builds services fully before it resolves", () => {
     ],
   ];
 
-  Arr.forEach(asynchronous, ([composition, services]) => {
+  Array.forEach(asynchronous, ([composition, services]) => {
     it.effect(
       `rejects RateLimiterConfigError for ${composition}, where make takes the fallback`,
       () =>
@@ -1182,6 +1183,7 @@ describe("makeAsync builds services fully before it resolves", () => {
         Hooks,
         Effect.gen(function* () {
           const hooks = yield* Hooks;
+
           return Object.defineProperty(
             { ...hooks },
             Symbol.for("@thomasfosterau/effect-auth/Hooks/clientAddressKeyed"),
@@ -1479,7 +1481,7 @@ describe("make with strict", () => {
     ],
   ];
 
-  Arr.forEach(pending, ([composition, services]) => {
+  Array.forEach(pending, ([composition, services]) => {
     it.effect(
       `throws ServicesBuildPendingError for ${composition}, and takes the fallback without it`,
       () =>
@@ -1815,7 +1817,7 @@ describe("make with strict", () => {
   });
 
   it("is ignored by makeAsync, which waits for the build", async () => {
-    await Arr.reduce(pending, Promise.resolve(), async (previous, [, services]) => {
+    await Array.reduce(pending, Promise.resolve(), async (previous, [, services]) => {
       await previous;
       const { handler, dispose } = await HttpServer.makeAsync({
         ipRateLimit: false,

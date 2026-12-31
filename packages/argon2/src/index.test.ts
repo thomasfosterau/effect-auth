@@ -2,7 +2,7 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { SecureRandom } from "effect/crypto";
 import { ARGON2ID } from "./Common.ts";
 import * as Argon2 from "./index.ts";
@@ -131,7 +131,7 @@ describe("PHC parameter parsing on verify", () => {
       "$argon2id$v=16$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaA",
       "$argon2id$v=19$m=abc,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaA",
     ];
-    await Arr.reduce(cases, Promise.resolve(), async (previous, invalid) => {
+    await Array.reduce(cases, Promise.resolve(), async (previous, invalid) => {
       await previous;
       const err = await Effect.runPromise(run(Effect.flip(hasher.verify("whatever", invalid))));
       expect(err.message).toMatch(/Invalid Argon2 hash/);
@@ -183,6 +183,7 @@ describe("layer", () => {
           Effect.gen(function* () {
             const hasher = yield* Password.PasswordHasher;
             const { hash, algorithm } = yield* hasher.hash("through-the-layer");
+
             return { algorithm, verified: yield* hasher.verify("through-the-layer", hash) };
           }),
           Argon2.Argon2.argon2HasherLayer(cheap),
@@ -219,7 +220,7 @@ describe("layer", () => {
 });
 
 const hex = (bytes: Uint8Array) =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  globalThis.Array.from(bytes, (index) => index.toString(16).padStart(2, "0")).join("");
 
 /** A `pbkdf2-sha256$iterations$salt$key` hash in core effect-auth's format, via Web Crypto. */
 const legacyPbkdf2Hash = async (password: string, iterations: number): Promise<string> => {

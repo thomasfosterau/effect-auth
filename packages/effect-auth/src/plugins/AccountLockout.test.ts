@@ -5,7 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { Hooks, type AuthenticateAttempt, type HookError } from "../Hooks.ts";
 import {
@@ -60,11 +60,11 @@ const makeHarness = (
     Layer.provide(Layer.succeed(AccountLockoutStore)(store)),
   );
 
-  const drive = <A, E>(f: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>) =>
+  const drive = <A, E>(transform: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const hooks = yield* Hooks;
-        return yield* f(hooks);
+        return yield* transform(hooks);
       }).pipe(Effect.provide(layer)),
     );
 
@@ -72,7 +72,9 @@ const makeHarness = (
     records,
     attempt: (attempt) => drive((hooks) => hooks.beforeAuthenticate(attempt)),
     attemptResult: (attempt) =>
-      drive((hooks) => Effect.catch(hooks.beforeAuthenticate(attempt), (e) => Effect.succeed(e))),
+      drive((hooks) =>
+        Effect.catch(hooks.beforeAuthenticate(attempt), (hookError) => Effect.succeed(hookError)),
+      ),
     sessionIssued: (userId, attributes) =>
       drive((hooks) => hooks.afterCreateSession(session(userId, attributes))),
     failures: (key) => Option.map(MutableHashMap.get(records, key), (record) => record.failures),
@@ -86,7 +88,7 @@ describe("AccountLockoutPlugin", () => {
       const inner = memoryAccountLockoutStore(records);
       // Reads that yield, as a database round trip does: every attempt of the
       // burst reads the counter before any of them registers.
-      const h = makeHarness(
+      const harness = makeHarness(
         { maxAttempts: 3, lockoutDuration: 60_000 },
         {
           ...inner,
@@ -94,7 +96,11 @@ describe("AccountLockoutPlugin", () => {
         },
       );
       const results = yield* Effect.promise(() =>
-        Promise.all(Array.from({ length: 10 }, () => h.attemptResult(byEmail("user@example.com")))),
+        Promise.all(
+          globalThis.Array.from({ length: 10 }, () =>
+            harness.attemptResult(byEmail("user@example.com")),
+          ),
+        ),
       );
       expect(results.filter((result) => result instanceof AccountLockedError)).toHaveLength(7);
     }),
@@ -102,26 +108,30 @@ describe("AccountLockoutPlugin", () => {
 
   it.effect("locks the handle after maxAttempts attempts", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
+      const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
 
       // The first three attempts pass through the hook (the credential check
       // happens downstream); the counter climbs to the limit.
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
 
       // The next attempt is short-circuited while locked.
-      const blocked = yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com")));
+      const blocked = yield* Effect.promise(() =>
+        harness.attemptResult(byEmail("user@example.com")),
+      );
       expect(blocked).toBeInstanceOf(AccountLockedError);
     }),
   );
 
   it.effect("reports the time left on the lock as a Duration", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
+      const harness = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
 
-      const blocked = yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com")));
+      const blocked = yield* Effect.promise(() =>
+        harness.attemptResult(byEmail("user@example.com")),
+      );
       assert(blocked instanceof AccountLockedError, "the handle is locked");
       assert(blocked.retryAfter !== undefined, "the lock reports its remaining time");
       expect(Duration.toMillis(blocked.retryAfter)).toBeGreaterThan(0);
@@ -131,27 +141,29 @@ describe("AccountLockoutPlugin", () => {
 
   it.effect("unlocks once the lockout window elapses", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com")));
+      const harness = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com")));
       expect(
-        yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com"))),
+        yield* Effect.promise(() => harness.attemptResult(byEmail("user@example.com"))),
       ).toBeInstanceOf(AccountLockedError);
 
       // Simulate the window elapsing by moving the lock into the past.
       const key = "lockout:email:user@example.com";
-      const rec = Option.getOrUndefined(MutableHashMap.get(h.records, key));
+      const rec = Option.getOrUndefined(MutableHashMap.get(harness.records, key));
       assert(rec !== undefined, "the lock is recorded");
 
-      MutableHashMap.set(h.records, key, {
+      MutableHashMap.set(harness.records, key, {
         ...rec,
         lockedUntil: DateTime.toEpochMillis(yield* DateTime.now) - 1,
       });
 
       // Now allowed again (counter reset to a fresh streak).
-      const allowed = yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com")));
+      const allowed = yield* Effect.promise(() =>
+        harness.attemptResult(byEmail("user@example.com")),
+      );
       expect(allowed).not.toBeInstanceOf(AccountLockedError);
-      expect(h.failures(key)).toEqual(Option.some(1));
+      expect(harness.failures(key)).toEqual(Option.some(1));
     }),
   );
 
@@ -159,27 +171,27 @@ describe("AccountLockoutPlugin", () => {
     "keys a resolved handle on the user, so every handle of one account shares one count",
     () =>
       Effect.gen(function* () {
-        const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
-        yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
+        const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
+        yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
         yield* Effect.promise(() =>
-          h.attempt({
+          harness.attempt({
             method: "username",
             identifier: { type: "username", value: "ada" },
             userId: "u1",
           }),
         );
         yield* Effect.promise(() =>
-          h.attempt({
+          harness.attempt({
             method: "username",
             identifier: { type: "username", value: "ada" },
             userId: "u1",
           }),
         );
-        expect(h.failures("lockout:user:u1")).toEqual(Option.some(3));
+        expect(harness.failures("lockout:user:u1")).toEqual(Option.some(3));
 
         // Switching handles buys no fresh attempts.
         const blocked = yield* Effect.promise(() =>
-          h.attemptResult({
+          harness.attemptResult({
             method: "username",
             identifier: { type: "username", value: "ada" },
             userId: "u1",
@@ -191,33 +203,33 @@ describe("AccountLockoutPlugin", () => {
 
   it.effect("neither counts nor refuses a passkey attempt, even on a locked account", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
+      const harness = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
       const passkey: AuthenticateAttempt = {
         method: "passkey",
         identifier: { type: "user", value: "u1" },
         userId: "u1",
       };
-      const attempts = Array.from({ length: 5 }, () => passkey);
+      const attempts = globalThis.Array.from({ length: 5 }, () => passkey);
       expect(
         yield* Effect.promise(() =>
-          Promise.all(attempts.map((attempt) => h.attemptResult(attempt))),
+          Promise.all(attempts.map((attempt) => harness.attemptResult(attempt))),
         ),
       ).toEqual(attempts);
-      expect(h.failures("lockout:user:u1")).toEqual(Option.none());
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.none());
 
       // Lock the account with passwords; a passkey still gets through.
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
       expect(
-        yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com", "u1"))),
+        yield* Effect.promise(() => harness.attemptResult(byEmail("user@example.com", "u1"))),
       ).toBeInstanceOf(AccountLockedError);
-      expect(yield* Effect.promise(() => h.attemptResult(passkey))).toEqual(passkey);
+      expect(yield* Effect.promise(() => harness.attemptResult(passkey))).toEqual(passkey);
     }),
   );
 
   it.effect("neither counts nor refuses a possession proof (one-time code, magic link)", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
+      const harness = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
       const proofs: ReadonlyArray<AuthenticateAttempt> = [
         {
           method: "email-otp",
@@ -233,73 +245,75 @@ describe("AccountLockoutPlugin", () => {
       ];
       // Not counted: a run of them never locks the account.
       yield* Effect.promise(() =>
-        Promise.all([...proofs, ...proofs].map((proof) => h.attempt(proof))),
+        Promise.all([...proofs, ...proofs].map((proof) => harness.attempt(proof))),
       );
-      expect(h.failures("lockout:user:u1")).toEqual(Option.none());
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.none());
 
       // Not refused: with the account locked by password attempts, each still passes.
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
       expect(
-        yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com", "u1"))),
+        yield* Effect.promise(() => harness.attemptResult(byEmail("user@example.com", "u1"))),
       ).toBeInstanceOf(AccountLockedError);
       expect(
-        yield* Effect.promise(() => Promise.all(proofs.map((proof) => h.attemptResult(proof)))),
+        yield* Effect.promise(() =>
+          Promise.all(proofs.map((proof) => harness.attemptResult(proof))),
+        ),
       ).toEqual(proofs);
       // ...and the lock on the password methods stands: two attempts, and the
       // refused third that set it (the lock is counted, not read).
-      expect(h.failures("lockout:user:u1")).toEqual(Option.some(3));
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.some(3));
     }),
   );
 
   it.effect("lets an unkeyed attempt through without counting it", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
+      const harness = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
       const unkeyed: AuthenticateAttempt = { method: "second-factor" };
-      expect(yield* Effect.promise(() => h.attemptResult(unkeyed))).toEqual(unkeyed);
-      expect(yield* Effect.promise(() => h.attemptResult({ method: "passkey" }))).toEqual({
+      expect(yield* Effect.promise(() => harness.attemptResult(unkeyed))).toEqual(unkeyed);
+      expect(yield* Effect.promise(() => harness.attemptResult({ method: "passkey" }))).toEqual({
         method: "passkey",
       });
-      expect(MutableHashMap.size(h.records)).toBe(0);
+      expect(MutableHashMap.size(harness.records)).toBe(0);
     }),
   );
 
   it.effect("an impersonation session leaves the target's counts standing", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      yield* Effect.promise(() => h.sessionIssued("u1", { impersonatedBy: "admin-1" }));
-      expect(h.failures("lockout:user:u1")).toEqual(Option.some(2));
+      const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.sessionIssued("u1", { impersonatedBy: "admin-1" }));
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.some(2));
 
       // A session the user earned clears them.
-      yield* Effect.promise(() => h.sessionIssued("u1"));
-      expect(h.failures("lockout:user:u1")).toEqual(Option.none());
+      yield* Effect.promise(() => harness.sessionIssued("u1"));
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.none());
     }),
   );
 
   it.effect("resets the counts only when a session is issued for the user", () =>
     Effect.gen(function* () {
-      const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
+      const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
       yield* Effect.promise(() =>
-        h.attempt({
+        harness.attempt({
           method: "second-factor",
           identifier: { type: "user", value: "u1" },
           userId: "u1",
         }),
       );
-      expect(h.failures("lockout:user:u1")).toEqual(Option.some(2));
-      expect(h.failures("lockout:second-factor:user:u1")).toEqual(Option.some(1));
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.some(2));
+      expect(harness.failures("lockout:second-factor:user:u1")).toEqual(Option.some(1));
 
-      yield* Effect.promise(() => h.sessionIssued("u1"));
-      expect(MutableHashMap.has(h.records, "lockout:user:u1")).toBe(false);
-      expect(MutableHashMap.has(h.records, "lockout:second-factor:user:u1")).toBe(false);
+      yield* Effect.promise(() => harness.sessionIssued("u1"));
+      expect(MutableHashMap.has(harness.records, "lockout:user:u1")).toBe(false);
+      expect(MutableHashMap.has(harness.records, "lockout:second-factor:user:u1")).toBe(false);
 
       // A fresh streak starts from zero, so the account is nowhere near locked.
-      yield* Effect.promise(() => h.attempt(byEmail("user@example.com", "u1")));
-      expect(h.failures("lockout:user:u1")).toEqual(Option.some(1));
+      yield* Effect.promise(() => harness.attempt(byEmail("user@example.com", "u1")));
+      expect(harness.failures("lockout:user:u1")).toEqual(Option.some(1));
     }),
   );
 
@@ -307,7 +321,7 @@ describe("AccountLockoutPlugin", () => {
     "counts second-factor redemptions per user across challenges, apart from first-factor attempts",
     () =>
       Effect.gen(function* () {
-        const h = makeHarness({
+        const harness = makeHarness({
           maxAttempts: 5,
           maxSecondFactorAttempts: 2,
           lockoutDuration: 60_000,
@@ -317,16 +331,16 @@ describe("AccountLockoutPlugin", () => {
           identifier: { type: "user", value: "u1" },
           userId: "u1",
         };
-        yield* Effect.promise(() => h.attempt(secondFactor));
-        yield* Effect.promise(() => h.attempt(secondFactor));
+        yield* Effect.promise(() => harness.attempt(secondFactor));
+        yield* Effect.promise(() => harness.attempt(secondFactor));
 
-        const blocked = yield* Effect.promise(() => h.attemptResult(secondFactor));
+        const blocked = yield* Effect.promise(() => harness.attemptResult(secondFactor));
         assert(blocked instanceof AccountLockedError, "second-factor redemption is locked");
         expect(blocked.message).toMatch(/Second-factor/);
 
         // The first factor has a count of its own and stays open.
         expect(
-          yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com", "u1"))),
+          yield* Effect.promise(() => harness.attemptResult(byEmail("user@example.com", "u1"))),
         ).not.toBeInstanceOf(AccountLockedError);
       }),
   );
@@ -342,7 +356,9 @@ describe("AccountLockoutPlugin", () => {
       };
 
       yield* Effect.all(
-        Array.from({ length: 25 }, () => store.registerAttempt("lockout:burst", options)),
+        globalThis.Array.from({ length: 25 }, () =>
+          store.registerAttempt("lockout:burst", options),
+        ),
         { concurrency: "unbounded" },
       );
 
@@ -376,10 +392,10 @@ describe("AccountLockoutPlugin", () => {
         ...memoryAccountLockoutStore(records),
         delete: () => Effect.fail(new AuthError({ message: "store down" })),
       };
-      const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, flaky);
+      const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, flaky);
 
       // The tap swallows the store error; the new session flows on.
-      const result = yield* Effect.promise(() => h.sessionIssued("u1"));
+      const result = yield* Effect.promise(() => harness.sessionIssued("u1"));
       expect(result.userId).toBe("u1");
     }),
   );
@@ -391,9 +407,11 @@ describe("AccountLockoutPlugin", () => {
         registerAttempt: () => Effect.fail(new AuthError({ message: "store down" })),
         delete: () => Effect.void,
       };
-      const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, broken);
+      const harness = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, broken);
 
-      const result = yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com")));
+      const result = yield* Effect.promise(() =>
+        harness.attemptResult(byEmail("user@example.com")),
+      );
       expect(result).toBeInstanceOf(AuthError);
     }),
   );
@@ -405,12 +423,14 @@ describe("AccountLockoutPlugin", () => {
         registerAttempt: () => Effect.fail(new AuthError({ message: "store down" })),
         delete: () => Effect.void,
       };
-      const h = makeHarness(
+      const harness = makeHarness(
         { maxAttempts: 3, lockoutDuration: 60_000, onStoreError: "fail-open" },
         broken,
       );
 
-      const result = yield* Effect.promise(() => h.attemptResult(byEmail("user@example.com")));
+      const result = yield* Effect.promise(() =>
+        harness.attemptResult(byEmail("user@example.com")),
+      );
       expect(result).not.toBeInstanceOf(AuthError);
       expect(result).toEqual(byEmail("user@example.com"));
     }),
@@ -425,8 +445,8 @@ describe("memoryAccountLockoutStore", () => {
     const store = memoryAccountLockoutStore(records);
     const attemptEach = (prefix: string, count: number, now: number) =>
       Effect.forEach(
-        Arr.range(0, count - 1),
-        (i) => store.registerAttempt(`${prefix}-${i}`, options(now)),
+        Array.range(0, count - 1),
+        (index) => store.registerAttempt(`${prefix}-${index}`, options(now)),
         { concurrency: 1, discard: true },
       );
     Effect.runSync(

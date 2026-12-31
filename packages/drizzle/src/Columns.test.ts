@@ -21,9 +21,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -172,7 +172,7 @@ let client: PGlite;
 
 beforeAll(async () => {
   client = await migratedPglite();
-  await Arr.reduce(appMigration, Promise.resolve(), async (previous, statement) => {
+  await Array.reduce(appMigration, Promise.resolve(), async (previous, statement) => {
     await previous;
     await client.exec(statement);
   });
@@ -263,7 +263,7 @@ const mappingRejects = () => [
 
 describe("stores over an application's own schema", () => {
   it("rejects a mapping whose columns do not read back as the store needs", () => {
-    expect(P.isFunction(mappingRejects)).toBe(true);
+    expect(Predicate.isFunction(mappingRejects)).toBe(true);
   });
 
   it.effect("reads a user out of uuid-keyed columns under the application's names", () =>
@@ -319,6 +319,7 @@ describe("stores over an application's own schema", () => {
             );
 
             yield* store.delete("digest-1");
+
             return {
               read,
               listed,
@@ -356,6 +357,7 @@ describe("stores over an application's own schema", () => {
             const verified = yield* store.setVerified(identifierId, at(10_000));
             const listed = yield* store.listByUser(userId);
             const missing = yield* store.getByValue("username", "ada");
+
             return { byValue, verified, listed, missing };
           }),
         ),
@@ -462,7 +464,7 @@ describe("defineSchema's promoted attributes", () => {
   });
 
   it("accepts an attribute promoted onto a column of its own", () => {
-    expect(R.keys(withPromoted({ role: "role" }).users.promoted)).toEqual(["role"]);
+    expect(Record.keys(withPromoted({ role: "role" }).users.promoted)).toEqual(["role"]);
   });
 
   it("refuses an unknown promoted column at runtime", () => {

@@ -9,7 +9,7 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { LifetimeConfigError } from "./Errors.ts";
 
 interface LifetimeOptions {
@@ -21,7 +21,7 @@ interface LifetimeOptions {
 
 /** A duration as a configuration error prints it. */
 export const describeDuration = (input?: Duration.Input): string =>
-  P.isString(input) || P.isNumber(input) || P.isBigInt(input)
+  Predicate.isString(input) || Predicate.isNumber(input) || Predicate.isBigInt(input)
     ? String(input)
     : input === undefined
       ? "nothing"
@@ -31,7 +31,7 @@ export const describeDuration = (input?: Duration.Input): string =>
 
 /** A finite `Duration.Input` in milliseconds; `None` for `NaN`, an infinite or an unparsable one. */
 export const decodeMillis = (input: Duration.Input): Option.Option<number> =>
-  P.isNumber(input) && !Number.isFinite(input)
+  Predicate.isNumber(input) && !Number.isFinite(input)
     ? Option.none()
     : Option.filter(Duration.fromInput(input), Duration.isFinite).pipe(
         Option.map(Duration.toMillis),

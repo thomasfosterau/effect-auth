@@ -9,14 +9,14 @@
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
 import * as Cipher from "./Cipher.ts";
@@ -101,7 +101,7 @@ export const weakSecretProblem = (name: string, secret: string): Option.Option<s
       `${name} must be at least ${MIN_ROOT_SECRET_BYTES} bytes; generate one with \`openssl rand -hex 32\``,
     );
   }
-  if (Arr.dedupe(Arr.fromIterable(secret)).length < MIN_DISTINCT_CHARACTERS) {
+  if (Array.dedupe(Array.fromIterable(secret)).length < MIN_DISTINCT_CHARACTERS) {
     return Option.some(
       `${name} must not be one character repeated; generate one with \`openssl rand -hex 32\``,
     );
@@ -273,6 +273,7 @@ export class RootSecret extends Context.Service<
       Effect.gen(function* () {
         const secret = yield* Config.Redacted(ROOT_SECRET_ENV);
         const previous = yield* optionalSecret(PREVIOUS_ROOT_SECRETS_ENV);
+
         return RootSecret.layer(
           secret,
           Option.getOrUndefined(Option.map(previous, (list) => ({ previous: splitSecrets(list) }))),
@@ -283,9 +284,9 @@ export class RootSecret extends Context.Service<
 
 /** A comma-separated list of secrets, each trimmed, the empty entries dropped. */
 const splitSecrets = (list: Redacted.Redacted): ReadonlyArray<Redacted.Redacted> =>
-  Arr.filterMap(Str.split(Redacted.value(list), ","), (entry) => {
-    const trimmed = Str.trim(entry);
-    return Str.isNonEmpty(trimmed) ? Result.succeed(Redacted.make(trimmed)) : Result.failVoid;
+  Array.filterMap(String.split(Redacted.value(list), ","), (entry) => {
+    const trimmed = String.trim(entry);
+    return String.isNonEmpty(trimmed) ? Result.succeed(Redacted.make(trimmed)) : Result.failVoid;
   });
 
 /** Each purpose's key under `secret`, derived on first use and kept. */
@@ -300,14 +301,14 @@ const purposeKeys = (secret: string, suite: KeySuite) =>
         ),
       { concurrency: "unbounded" },
     ),
-    R.fromEntries,
+    Record.fromEntries,
   );
 
 type PurposeKeys = Readonly<Record<string, Effect.Effect<Uint8Array>>>;
 
 const keyAt = (keys: PurposeKeys, purpose: Purpose): Effect.Effect<Uint8Array> =>
   Effect.suspend(() =>
-    Option.getOrElse(R.get(keys, purpose), () =>
+    Option.getOrElse(Record.get(keys, purpose), () =>
       Effect.die(`The root secret has no key for ${purpose}`),
     ),
   );
@@ -315,7 +316,7 @@ const keyAt = (keys: PurposeKeys, purpose: Purpose): Effect.Effect<Uint8Array> =
 /** Each set's key for a purpose, in order. */
 const each = (sets: ReadonlyArray<PurposeKeys>) => (purpose: Purpose) =>
   Effect.all(
-    Arr.map(sets, (set) => keyAt(set, purpose)),
+    Array.map(sets, (set) => keyAt(set, purpose)),
     { concurrency: "unbounded" },
   );
 
@@ -326,10 +327,10 @@ const make = (
   Effect.gen(function* () {
     const weak = weakSecretProblem(ROOT_SECRET_ENV, secret);
     if (Option.isSome(weak)) return yield* new RootSecretError({ message: weak.value });
-    const previous = Arr.map(options?.previous ?? [], (entry) =>
+    const previous = Array.map(options?.previous ?? [], (entry) =>
       Redacted.isRedacted(entry) ? Redacted.value(entry) : entry,
     );
-    const problem = Arr.findFirst(previous, (entry) =>
+    const problem = Array.findFirst(previous, (entry) =>
       weakSecretProblem(PREVIOUS_ROOT_SECRETS_ENV, entry),
     );
     if (Option.isSome(problem)) return yield* new RootSecretError({ message: problem.value });
@@ -343,6 +344,7 @@ const make = (
       (entry) => purposeKeys(entry, "sha384"),
       { concurrency: 1 },
     );
+
     return RootSecret.of({
       key: (purpose) => keyAt(keys, purpose),
       previousKeys: each(previousKeys),
@@ -402,7 +404,7 @@ export interface KeySetOptions {
 export const keySets = (
   purpose: Purpose,
   options?: KeySetOptions,
-): Effect.Effect<Arr.NonEmptyReadonlyArray<SuiteKeys>, never, RootSecret> =>
+): Effect.Effect<Array.NonEmptyReadonlyArray<SuiteKeys>, never, RootSecret> =>
   Effect.gen(function* () {
     const rootSecret = yield* RootSecret;
     const sha256: SuiteKeys = {
@@ -419,6 +421,7 @@ export const keySets = (
       return options?.readAll === true && Option.isSome(sha384) ? [sha256, sha384.value] : [sha256];
     }
     if (Option.isNone(sha384)) return yield* refuseSha384(purpose);
+
     return [sha384.value, sha256];
   });
 
@@ -433,7 +436,7 @@ export const overrideKeySets = (
   secret: string,
   purpose: Purpose,
   options?: KeySetOptions,
-): Effect.Effect<Arr.NonEmptyReadonlyArray<SuiteKeys>, never, Kdf.Kdf> =>
+): Effect.Effect<Array.NonEmptyReadonlyArray<SuiteKeys>, never, Kdf.Kdf> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Kdf.Kdf>();
     const keys = (suite: KeySuite): Effect.Effect<SuiteKeys> =>
@@ -445,13 +448,14 @@ export const overrideKeySets = (
     if (keySuite(yield* CryptoProfile.CryptoProfile) === "sha384") {
       return [yield* keys("sha384"), sha256];
     }
+
     return options?.readAll === true ? [sha256, yield* keys("sha384")] : [sha256];
   });
 
 /** The keys of one set, its current key first. */
 const keysOf = (set: SuiteKeys) =>
   Effect.map(Effect.all([set.key, set.previousKeys], { concurrency: 1 }), ([current, previous]) =>
-    Arr.map(Arr.prepend(previous, current), (key) => ({ suite: set.suite, key })),
+    Array.map(Array.prepend(previous, current), (key) => ({ suite: set.suite, key })),
   );
 
 /**
@@ -459,11 +463,12 @@ const keysOf = (set: SuiteKeys) =>
  *
  * @since 0.13.0
  */
-export const everyKey = ([head, ...tail]: Arr.NonEmptyReadonlyArray<SuiteKeys>) =>
+export const everyKey = ([head, ...tail]: Array.NonEmptyReadonlyArray<SuiteKeys>) =>
   Effect.gen(function* () {
     const first = yield* keysOf(head);
     const rest = yield* Effect.forEach(tail, keysOf, { concurrency: 1 });
-    return Arr.appendAll(first, Arr.flatten(rest));
+
+    return Array.appendAll(first, Array.flatten(rest));
   });
 
 /** The HMAC of `suite` under `bytes`, the key imported on first use. */
@@ -474,7 +479,7 @@ const macUnder = (
 ): Effect.Effect<(data: Uint8Array) => Effect.Effect<Uint8Array>> =>
   Effect.map(
     Effect.cached(Effect.orDie(Effect.flatMap(bytes, (raw) => Mac.key(macAlgorithm[suite], raw)))),
-    (key) => (data) => Effect.orDie(Effect.flatMap(key, (k) => mac.sign(k, data))),
+    (key) => (data) => Effect.orDie(Effect.flatMap(key, (value) => mac.sign(value, data))),
   );
 
 /** The HMAC the profile writes with, under the current key for `purpose`, imported on first use. */
@@ -487,6 +492,7 @@ const macWith = (
 > =>
   Effect.gen(function* () {
     const [first] = yield* keySets(purpose);
+
     return { suite: first.suite, sign: yield* macUnder(yield* Mac.Mac, first.suite, first.key) };
   });
 
@@ -503,7 +509,7 @@ interface SuiteMac {
 const macsWith = (
   purpose: Purpose,
 ): Effect.Effect<
-  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<SuiteMac>>,
+  (data: Uint8Array) => Effect.Effect<Array.NonEmptyReadonlyArray<SuiteMac>>,
   never,
   RootSecret | Mac.Mac
 > =>
@@ -515,7 +521,7 @@ const macsWith = (
     const rest = yield* Effect.cached(
       Effect.flatMap(everyKey(sets), (all) =>
         Effect.forEach(
-          Arr.drop(all, 1),
+          Array.drop(all, 1),
           (entry) =>
             Effect.map(macUnder(mac, entry.suite, Effect.succeed(entry.key)), (sign) => ({
               suite: entry.suite,
@@ -525,6 +531,7 @@ const macsWith = (
         ),
       ),
     );
+
     return (data) =>
       Effect.gen(function* () {
         const others = yield* Effect.forEach(
@@ -532,7 +539,8 @@ const macsWith = (
           (entry) => Effect.map(entry.sign(data), (digest) => ({ suite: entry.suite, digest })),
           { concurrency: "unbounded" },
         );
-        return Arr.prepend(others, { suite: first.suite, digest: yield* current(data) });
+
+        return Array.prepend(others, { suite: first.suite, digest: yield* current(data) });
       });
   });
 
@@ -543,7 +551,7 @@ const macsWith = (
  * any (`DeviceBoundSession.ts`).
  */
 export const deviceBoundSessionMacs: Effect.Effect<
-  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+  (data: Uint8Array) => Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>>,
   never,
   RootSecret | Mac.Mac
 > = Effect.map(
@@ -551,7 +559,7 @@ export const deviceBoundSessionMacs: Effect.Effect<
   (macs) => (data) =>
     Effect.map(
       macs(data),
-      Arr.map((mac) => mac.digest),
+      Array.map((mac) => mac.digest),
     ),
 );
 
@@ -606,12 +614,12 @@ export const networkHasher: Effect.Effect<
  * HMAC-SHA256 ones after the HMAC-SHA384 ones. A comparison checks them all.
  */
 export const pepperCandidates: Effect.Effect<
-  (secret: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>,
+  (secret: string) => Effect.Effect<Array.NonEmptyReadonlyArray<string>>,
   never,
   RootSecret | Mac.Mac
 > = Effect.map(
   macsWith("otp-pepper"),
-  (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Arr.map(pepperText)),
+  (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Array.map(pepperText)),
 );
 
 /**
@@ -622,12 +630,12 @@ export const pepperCandidates: Effect.Effect<
  * @since 0.21.0
  */
 export const credentialSubjectDigests: Effect.Effect<
-  (subject: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>,
+  (subject: string) => Effect.Effect<Array.NonEmptyReadonlyArray<string>>,
   never,
   RootSecret | Mac.Mac
 > = Effect.map(
   macsWith("digital-credential-subject"),
-  (sign) => (subject: string) => Effect.map(sign(encoder.encode(subject)), Arr.map(pepperText)),
+  (sign) => (subject: string) => Effect.map(sign(encoder.encode(subject)), Array.map(pepperText)),
 );
 
 /** One password pepper key: its public id, its suite and the HMAC under it. */
@@ -667,11 +675,12 @@ const pepperKeysUnder = Effect.fn("RootSecret.passwordPepperKeys")(function* (
     Effect.gen(function* () {
       const all = yield* everyKey(sets);
       const previous = yield* Effect.forEach(
-        Arr.drop(all, 1),
+        Array.drop(all, 1),
         (entry) => Effect.flatten(pepperKey(mac, entry.suite, Effect.succeed(entry.key))),
         { concurrency: 1 },
       );
-      return Arr.prepend(previous, yield* current);
+
+      return Array.prepend(previous, yield* current);
     }),
   );
 });
@@ -683,7 +692,7 @@ const pepperKeysUnder = Effect.fn("RootSecret.passwordPepperKeys")(function* (
  * so a stored hash names the key it was peppered under without revealing it.
  */
 export const passwordPepperKeys: Effect.Effect<
-  Effect.Effect<Arr.NonEmptyReadonlyArray<PasswordPepperKey>>,
+  Effect.Effect<Array.NonEmptyReadonlyArray<PasswordPepperKey>>,
   never,
   RootSecret | Mac.Mac
 > = Mac.Mac.use(pepperKeysUnder);
@@ -701,7 +710,7 @@ export const pepperMatcher: Effect.Effect<
   pepperCandidates,
   (candidates) => (secret: string, digest: string) =>
     Effect.map(candidates(secret), (all) =>
-      Arr.reduce(all, false, (matched, candidate) =>
+      Array.reduce(all, false, (matched, candidate) =>
         constantTimeHashEqual(digest, candidate) ? true : matched,
       ),
     ),

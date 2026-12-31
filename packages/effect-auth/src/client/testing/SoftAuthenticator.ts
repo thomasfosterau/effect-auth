@@ -3,7 +3,7 @@
  * in memory, for driving the passkey calls without a browser. Its
  * attestations are `none`-format and its keys never leave the process.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
@@ -72,7 +72,7 @@ const cborText = (text: string): ReadonlyArray<number> => {
 };
 
 const concat = (...parts: ReadonlyArray<ArrayLike<number>>): Uint8Array<ArrayBuffer> =>
-  Uint8Array.from(Arr.flatMap(parts, (part) => Array.from(part)));
+  Uint8Array.from(Array.flatMap(parts, (part) => globalThis.Array.from(part)));
 
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> =>
   new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
@@ -130,11 +130,11 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
     if (!publicKey.pubKeyCredParams.some((param) => param.alg === ED25519)) {
       throw refusal("NotSupportedError", "The authenticator signs only with Ed25519");
     }
-    const excluded = Arr.map(publicKey.excludeCredentials ?? [], (d) =>
-      Base64Url.encode(bytesOf(d.id)),
+    const excluded = Array.map(publicKey.excludeCredentials ?? [], (credentialDescriptor) =>
+      Base64Url.encode(bytesOf(credentialDescriptor.id)),
     );
     if (
-      held.some((credential) => credential.rpId === rpId && Arr.contains(excluded, credential.id))
+      held.some((credential) => credential.rpId === rpId && Array.contains(excluded, credential.id))
     ) {
       throw refusal(
         "InvalidStateError",
@@ -145,9 +145,9 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
       "sign",
       "verify",
     ]);
-    const x = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", keys.publicKey));
+    const bytes = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", keys.publicKey));
     // A COSE_Key map: kty 1 (OKP), alg -8 (EdDSA), crv 6 (Ed25519), x.
-    const cose = concat([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21], cborBytes(x));
+    const cose = concat([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21], cborBytes(bytes));
     issued += 1;
     const rawId = concat(new TextEncoder().encode("soft-passkey-"), counterBytes(issued));
     const authenticatorData = concat(
@@ -192,11 +192,13 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
 
   const get: PasskeyCredentials["get"] = async ({ publicKey }) => {
     const rpId = publicKey.rpId ?? defaultRpId;
-    const allowed = (publicKey.allowCredentials ?? []).map((d) => Base64Url.encode(bytesOf(d.id)));
+    const allowed = (publicKey.allowCredentials ?? []).map((credentialDescriptor) =>
+      Base64Url.encode(bytesOf(credentialDescriptor.id)),
+    );
     const credential = held.find(
       (candidate) =>
         candidate.rpId === rpId &&
-        (Arr.isReadonlyArrayEmpty(allowed) || allowed.includes(candidate.id)),
+        (Array.isReadonlyArrayEmpty(allowed) || allowed.includes(candidate.id)),
     );
     if (credential === undefined) {
       throw refusal("NotAllowedError", "The authenticator holds no passkey for this site");

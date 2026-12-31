@@ -9,7 +9,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -73,7 +73,7 @@ export const make = (
   passwords: ReadonlyArray<Redacted.Redacted>,
 ): Effect.Effect<Sealer, CookiePasswordError, Aead.Aead | Kdf.Kdf | SecureRandom.SecureRandom> =>
   Effect.gen(function* () {
-    if (!Arr.isReadonlyArrayNonEmpty(passwords)) {
+    if (!Array.isReadonlyArrayNonEmpty(passwords)) {
       return yield* new CookiePasswordError({ message: "A cookie password is required" });
     }
     const kdf = yield* Kdf.Kdf;
@@ -99,6 +99,7 @@ export const make = (
             Aead.aes256Gcm,
             yield* derive(kdf, password, "effect-auth-workos/session-cookie/v1"),
           ).pipe(Effect.orDie);
+
           return { id, key };
         }),
       { concurrency: 1 },
@@ -111,6 +112,7 @@ export const make = (
         const sealed = yield* aead
           .encrypt(sealing.key, encoder.encode(plaintext), { nonce, aad: AAD })
           .pipe(Effect.orDie);
+
         const out = new Uint8Array(NONCE_LENGTH + sealed.length);
         out.set(nonce, 0);
         out.set(sealed.subarray(sealed.length - TAG_LENGTH), NONCE_LENGTH);
@@ -136,6 +138,7 @@ export const make = (
         joined.set(ciphertext, 0);
         joined.set(tag, ciphertext.length);
         const opened = yield* Effect.option(aead.decrypt(key.key, joined, { nonce, aad: AAD }));
+
         return Option.flatMap(opened, (plain) =>
           Result.getSuccess(Result.try(() => decoder.decode(plain))),
         );

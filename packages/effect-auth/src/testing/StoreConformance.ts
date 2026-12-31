@@ -12,10 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -179,11 +179,11 @@ class Mismatch extends Schema.TaggedError<Mismatch, { readonly brand: unique sym
 const canonical = (value: unknown): unknown => {
   if (Option.isOption(value)) return Option.match(value, { onNone: () => null, onSome: canonical });
   if (DateTime.isDateTime(value)) return { $date: DateTime.toEpochMillis(value) };
-  if (Array.isArray(value)) return value.map(canonical);
-  if (P.isObject(value)) {
-    return R.fromEntries(
-      Arr.sort(
-        R.toEntries(value).filter(([, field]) => field !== undefined),
+  if (globalThis.Array.isArray(value)) return value.map(canonical);
+  if (Predicate.isObject(value)) {
+    return Record.fromEntries(
+      Array.sort(
+        Record.toEntries(value).filter(([, field]) => field !== undefined),
         Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key),
       ).map(([key, field]) => [key, canonical(field)]),
     );
@@ -224,7 +224,9 @@ const expectFailure = <A, E, R>(
     }
     const error = Exit.findErrorOption(exit);
     const actual =
-      Option.isSome(error) && P.isObjectOrArray(error.value) && P.hasProperty(error.value, "_tag")
+      Option.isSome(error) &&
+      Predicate.isObjectOrArray(error.value) &&
+      Predicate.hasProperty(error.value, "_tag")
         ? String(error.value._tag)
         : "a defect";
     return expectThat(`${what}: expected ${tag}, failed with ${actual}`, actual === tag);
@@ -310,7 +312,7 @@ const withinLimit = <E2, R2>(
   );
 
 const sessionIds = (sessions: ReadonlyArray<Types.Session>): ReadonlyArray<string> =>
-  Arr.sort(
+  Array.sort(
     sessions.map((session) => session.id),
     Order.String,
   );
@@ -425,11 +427,11 @@ export const sessionStoreConformance = <E = never, R = never>(
           const outcomes = yield* Effect.forEach(["a", "b", "c", "d"], bind, {
             concurrency: "unbounded",
           });
-          yield* expectEqual("writes that landed", Arr.getSomes(outcomes).length, 1);
+          yield* expectEqual("writes that landed", Array.getSomes(outcomes).length, 1);
           yield* expectEqual(
             "get after the writes",
             yield* store.get(session.id),
-            Option.flatten(Arr.findFirst(outcomes, Option.isSome)),
+            Option.flatten(Array.findFirst(outcomes, Option.isSome)),
           );
         }),
     },
@@ -440,7 +442,7 @@ export const sessionStoreConformance = <E = never, R = never>(
           const store = yield* SessionStore;
           const session = makeSession(yield* newUser());
           yield* store.create(session);
-          const keys = Arr.makeBy(8, (index) => `key${index}`);
+          const keys = Array.makeBy(8, (index) => `key${index}`);
           yield* Effect.forEach(
             keys,
             (key, index) => store.setAttributes(session.id, { set: { [key]: index } }),
@@ -450,7 +452,7 @@ export const sessionStoreConformance = <E = never, R = never>(
             ...session,
             attributes: {
               ...session.attributes,
-              ...R.fromEntries(keys.map((key, index) => [key, index])),
+              ...Record.fromEntries(keys.map((key, index) => [key, index])),
             },
           });
         }),
@@ -590,10 +592,10 @@ export const sessionStoreConformance = <E = never, R = never>(
               now: instant(),
             };
             const outcomes = yield* Effect.all(
-              Arr.makeBy(8, (index) => createWithinLimit(makeSession(userId, index), limit)),
+              Array.makeBy(8, (index) => createWithinLimit(makeSession(userId, index), limit)),
               { concurrency: "unbounded" },
             );
-            yield* expectEqual("issued", Arr.getSomes(outcomes).length, 3);
+            yield* expectEqual("issued", Array.getSomes(outcomes).length, 3);
             yield* expectEqual("held", (yield* store.listByUserId(userId)).length, 3);
           }),
         ),
@@ -758,6 +760,7 @@ export const userServiceStoreConformance = <E = never, R = never>(
         attributes,
       };
       yield* options.seedUser(user);
+
       return user;
     });
   return suite<E, R, UserServiceStore>("UserServiceStore", undefined, [
@@ -812,18 +815,21 @@ export const userServiceStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const store = yield* UserServiceStore;
           const user = yield* seeded({ role: "member" });
-          const keys = Arr.makeBy(8, (i) => `key${i}`);
+          const keys = Array.makeBy(8, (index) => `key${index}`);
           yield* Effect.forEach(
             keys,
-            (key, i) =>
-              store.updateAttributes(user.id, { set: { [key]: i }, updatedAt: instant(i) }),
+            (key, index) =>
+              store.updateAttributes(user.id, { set: { [key]: index }, updatedAt: instant(index) }),
             { concurrency: "unbounded", discard: true },
           );
           const stored = yield* store.get(user.id);
           yield* expectEqual(
             "attributes after concurrent writes",
             Option.map(stored, (found) => found.attributes),
-            Option.some({ role: "member", ...R.fromEntries(keys.map((key, i) => [key, i])) }),
+            Option.some({
+              role: "member",
+              ...Record.fromEntries(keys.map((key, index) => [key, index])),
+            }),
           );
         }),
     },
@@ -908,7 +914,7 @@ export const identifierStoreConformance = <E = never, R = never>(
           yield* expectEqual("getByValue", identity(found), identity(claim));
           yield* expectEqual(
             "getByValue's id",
-            Option.map(found, (i) => i.id),
+            Option.map(found, (item) => item.id),
             created.id,
           );
           yield* expectEqual(
@@ -1008,7 +1014,7 @@ export const identifierStoreConformance = <E = never, R = never>(
           const verified = yield* store.setVerified(created.id, instant(1000));
           yield* expectEqual(
             "setVerified",
-            Option.map(verified, (i) => i.verified),
+            Option.map(verified, (item) => item.verified),
             true,
           );
           yield* expectEqual(
@@ -1081,7 +1087,7 @@ export const identifierStoreConformance = <E = never, R = never>(
           const replaced = yield* store.replace(from, to);
           yield* expectEqual(
             "replace",
-            Option.map(replaced, (i) => [i.userId, i.value, i.verified]),
+            Option.map(replaced, (item) => [item.userId, item.value, item.verified]),
             [userId, to.value, true],
           );
           yield* expectEqual("listByUser after replace", values(yield* store.listByUser(userId)), [
@@ -1184,7 +1190,7 @@ export const identifierStoreConformance = <E = never, R = never>(
             [store.replace(current, email(userId)), store.replace(current, email(userId))],
             { concurrency: "unbounded" },
           );
-          const won = Arr.filter(answers, Option.isSome).length;
+          const won = Array.filter(answers, Option.isSome).length;
           yield* expectThat(`at most one replace succeeds, got ${won}`, won <= 1);
           yield* expectEqual("values the user holds", (yield* store.listByUser(userId)).length, 1);
         }),
@@ -1278,7 +1284,7 @@ const makeApiKey = (userId: string, full = false): ApiKey.ApiKey =>
 const apiKeyRacers = 8;
 
 const keyIds = (keys: ReadonlyArray<ApiKey.ApiKey>): ReadonlyArray<string> =>
-  Arr.sort(
+  Array.sort(
     keys.map((key) => key.id),
     Order.String,
   );
@@ -1559,10 +1565,10 @@ export const apiKeyStoreConformance = <E = never, R = never>(
           yield* store.create(key);
           const usedAt = instant(2000);
           const spends = yield* Effect.all(
-            Arr.makeBy(apiKeyRacers, () => store.recordUse(key.id, { usedAt })),
+            Array.makeBy(apiKeyRacers, () => store.recordUse(key.id, { usedAt })),
             { concurrency: "unbounded" },
           );
-          yield* expectEqual("successful concurrent spends", Arr.getSomes(spends).length, 3);
+          yield* expectEqual("successful concurrent spends", Array.getSomes(spends).length, 3);
           yield* expectEqual(
             "remaining after them",
             Option.map(yield* store.get(key.id), (found) => found.remaining),
@@ -1645,13 +1651,13 @@ export const pendingMultiFactorStoreConformance = <E = never, R = never>(
           const pending = makePending(yield* newUser());
           yield* store.create(pending);
           const counts = yield* Effect.all(
-            Arr.makeBy(attemptRacers, () => store.recordFailedAttempt(pending.token)),
+            Array.makeBy(attemptRacers, () => store.recordFailedAttempt(pending.token)),
             { concurrency: "unbounded" },
           );
           yield* expectEqual(
             "the counts, sorted",
-            Arr.sort(counts, Order.Number),
-            Arr.makeBy(attemptRacers, (i) => i + 1),
+            Array.sort(counts, Order.Number),
+            Array.makeBy(attemptRacers, (index) => index + 1),
           );
         }),
     },
@@ -1733,7 +1739,7 @@ const challengeBytes = (): Uint8Array => new TextEncoder().encode(uuid());
 const challengeView = (found: Option.Option<WebAuthnChallenge> | WebAuthnChallenge) =>
   Option.match(Option.isOption(found) ? found : Option.some(found), {
     onNone: () => null,
-    onSome: (challenge) => ({ ...challenge, challenge: Arr.fromIterable(challenge.challenge) }),
+    onSome: (challenge) => ({ ...challenge, challenge: Array.fromIterable(challenge.challenge) }),
   });
 
 /**
@@ -1908,13 +1914,13 @@ export const otpSecondFactorStoreConformance = <E = never, R = never>(
           const record = makeOtpSecondFactor(yield* newUser());
           yield* store.create(record);
           const counts = yield* Effect.all(
-            Arr.makeBy(attemptRacers, () => store.incrementAttempts(record.pendingToken)),
+            Array.makeBy(attemptRacers, () => store.incrementAttempts(record.pendingToken)),
             { concurrency: "unbounded" },
           );
           yield* expectEqual(
             "the counts, sorted",
-            Arr.sort(counts.map(Option.getOrElse(() => 0)), Order.Number),
-            Arr.makeBy(attemptRacers, (i) => i + 1),
+            Array.sort(counts.map(Option.getOrElse(() => 0)), Order.Number),
+            Array.makeBy(attemptRacers, (index) => index + 1),
           );
         }),
     },
@@ -2019,6 +2025,7 @@ const newMembership = <E, R>(newUser: () => Effect.Effect<string, E, R>) =>
     const organization = yield* store.organizations.createOrganization(makeOrganization());
     const member = makeMember(organization.id, yield* newUser());
     yield* expectEqual("createMember", yield* store.members.createMember(member), member);
+
     return { store, organization, member };
   });
 
@@ -2036,6 +2043,7 @@ const newTeam = () =>
       updatedAt: now,
     };
     yield* store.teams.createTeam(team);
+
     return { store, organization, team };
   });
 
@@ -2048,7 +2056,7 @@ const makeTeamMember = (teamId: string, userId: string): TeamMember => ({
 
 /** Records in id order, so a case compares a list whose order the contract leaves open. */
 const byId = <A extends { readonly id: string }>(records: ReadonlyArray<A>): ReadonlyArray<A> =>
-  Arr.sort(
+  Array.sort(
     records,
     Order.mapInput(Order.String, (record: A) => record.id),
   );
@@ -2097,6 +2105,7 @@ const populatedOrganization = (userId: string) =>
     });
     const teamMember = yield* store.teams.addTeamMember(makeTeamMember(team.id, userId));
     const orgRole = yield* store.orgRoles.upsertOrgRole(makeOrgRole(organization.id, "auditor"));
+
     return { organization, member, invitation, team, teamMember, orgRole };
   });
 
@@ -2880,13 +2889,13 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
           const address = spec.newAddress();
           yield* store.upsert(spec.makeRecord(address, purpose));
           const counts = yield* Effect.all(
-            Arr.makeBy(attemptRacers, () => store.incrementAttempts(address, purpose)),
+            Array.makeBy(attemptRacers, () => store.incrementAttempts(address, purpose)),
             { concurrency: "unbounded" },
           );
           yield* expectEqual(
             "the counts, sorted",
-            Arr.sort(counts.map(Option.getOrElse(() => 0)), Order.Number),
-            Arr.makeBy(attemptRacers, (i) => i + 1),
+            Array.sort(counts.map(Option.getOrElse(() => 0)), Order.Number),
+            Array.makeBy(attemptRacers, (index) => index + 1),
           );
         }),
     },
@@ -3090,10 +3099,10 @@ const consumeCases = <I, S, A, E, R>(store: Effect.Effect<S, never, I>, spec: Si
         const record = spec.make(yield* newUser());
         yield* spec.write(service, record);
         const results = yield* Effect.all(
-          Arr.makeBy(consumeRacers, () => spec.consume(service, spec.key(record))),
+          Array.makeBy(consumeRacers, () => spec.consume(service, spec.key(record))),
           { concurrency: "unbounded" },
         );
-        const winners = Arr.getSomes(results);
+        const winners = Array.getSomes(results);
         yield* expectEqual(`callers that received the ${spec.record}`, winners.length, 1);
         yield* expectEqual(`the ${spec.record} the winner received`, winners[0], record);
       }),
@@ -3377,8 +3386,8 @@ export const credentialStoreConformance = <E = never, R = never>(
           const listed = yield* store.listByUserId(userId);
           yield* expectEqual(
             "listByUserId",
-            Arr.sort(listed, passkeyById),
-            Arr.sort([full, bare], passkeyById),
+            Array.sort(listed, passkeyById),
+            Array.sort([full, bare], passkeyById),
           );
           yield* expectEqual("get of an unknown id", yield* store.get(digest()), null);
         }),
@@ -3574,7 +3583,7 @@ export const multiFactorStoreConformance = <E = never, R = never>(
           const record = makeEnrolment(yield* newUser());
           yield* store.upsert(record);
           const results = yield* Effect.all(
-            Arr.makeBy(consumeRacers, () => store.useTotpCounter(record.userId, 42)),
+            Array.makeBy(consumeRacers, () => store.useTotpCounter(record.userId, 42)),
             { concurrency: "unbounded" },
           );
           yield* expectEqual("accepted uses", results.filter((used) => used).length, 1);
@@ -3623,10 +3632,10 @@ export const multiFactorStoreConformance = <E = never, R = never>(
           yield* store.upsert(record);
           const results = yield* Effect.all(
             [
-              ...Arr.makeBy(consumeRacers / 2, () =>
+              ...Array.makeBy(consumeRacers / 2, () =>
                 store.useBackupCode(record.userId, first ?? ""),
               ),
-              ...Arr.makeBy(consumeRacers / 2, () =>
+              ...Array.makeBy(consumeRacers / 2, () =>
                 store.useBackupCode(record.userId, second ?? ""),
               ),
             ],
@@ -4022,7 +4031,7 @@ const makeSessionClient = (userId: string, sessionId = digest()): OidcSessionCli
 
 /** The `sid`s of `clients`, in an order two reads can be compared by. */
 const sidsOf = (clients: ReadonlyArray<OidcSessionClient>) =>
-  Arr.sort(
+  Array.sort(
     clients.map(({ sid }) => sid),
     Order.String,
   );
@@ -4036,6 +4045,7 @@ const recordedSessions = <E, R>(newUser: () => Effect.Effect<string, E, R>) =>
     const second = makeSessionClient(userId, first.sessionId);
     const other = makeSessionClient(userId);
     yield* Effect.forEach([first, second, other], store.record, { concurrency: 1 });
+
     return { first, other, second, store };
   });
 
@@ -4608,16 +4618,16 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           const record = yield* writtenDeviceRequest();
           const userId = yield* newUser();
           const results = yield* Effect.all(
-            Arr.makeBy(deviceRacers, (i) =>
+            Array.makeBy(deviceRacers, (index) =>
               store.settle(
                 record.userCode,
-                { status: i % 2 === 0 ? "approved" : "denied", userId },
+                { status: index % 2 === 0 ? "approved" : "denied", userId },
                 instant(),
               ),
             ),
             { concurrency: "unbounded" },
           );
-          const winners = Arr.getSomes(results);
+          const winners = Array.getSomes(results);
           yield* expectEqual("settles that landed", winners.length, 1);
           yield* expectEqual(
             "the stored request",
@@ -4721,10 +4731,10 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
           yield* store.settle(record.userCode, approval, instant());
           const results = yield* Effect.all(
-            Arr.makeBy(deviceRacers, () => store.claimApproval(record.deviceCode)),
+            Array.makeBy(deviceRacers, () => store.claimApproval(record.deviceCode)),
             { concurrency: "unbounded" },
           );
-          const winners = Arr.getSomes(results);
+          const winners = Array.getSomes(results);
           yield* expectEqual("callers that received the request", winners.length, 1);
           yield* expectEqual(
             "the request the winner received",
@@ -4760,6 +4770,7 @@ const bucket: TokenBucketConfig = { capacity: 3, refillInterval: "1 minute" };
 const takeAt = Effect.fn(function* (key: string, offset: number) {
   const store = yield* RateLimitStore;
   const take = yield* store.takeToken(key, bucket, DateTime.toEpochMillis(instant(offset)));
+
   return take.granted;
 });
 
@@ -4784,7 +4795,7 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const key = uuid();
           const minute = 60 * 1000;
-          const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (i) => takeAt(key, i), {
+          const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (index) => takeAt(key, index), {
             concurrency: 1,
           });
           yield* expectEqual("a burst on a new bucket", burst, [true, true, true, false, false]);
@@ -4793,7 +4804,7 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
           yield* expectEqual("no second token yet", yield* takeAt(key, minute + 1), false);
           yield* expectEqual(
             "a full bucket again, long after",
-            yield* Effect.forEach([0, 1, 2, 3], (i) => takeAt(key, 10 * minute + i), {
+            yield* Effect.forEach([0, 1, 2, 3], (index) => takeAt(key, 10 * minute + index), {
               concurrency: 1,
             }),
             [true, true, true, false],
@@ -4807,7 +4818,7 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
           const store = yield* RateLimitStore;
           const key = uuid();
           const other = uuid();
-          yield* Effect.forEach([0, 1, 2], (i) => takeAt(key, i), { concurrency: 1 });
+          yield* Effect.forEach([0, 1, 2], (index) => takeAt(key, index), { concurrency: 1 });
           yield* expectEqual("another bucket", yield* takeAt(other, 3), true);
           yield* expectEqual("the key's window entry", yield* store.get(key), null);
           yield* store.increment(key, 60);
@@ -4820,12 +4831,12 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const key = uuid();
           const granted = yield* Effect.all(
-            Arr.makeBy(bucket.capacity + 5, () => takeAt(key, 0)),
+            Array.makeBy(bucket.capacity + 5, () => takeAt(key, 0)),
             { concurrency: "unbounded" },
           );
           yield* expectEqual(
             "takes granted",
-            Arr.filter(granted, (g) => g).length,
+            Array.filter(granted, (flag) => flag).length,
             bucket.capacity,
           );
         }),
@@ -4920,11 +4931,15 @@ export const auditStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const store = yield* AuditStore;
           const sequence = yield* nextAuditSequence;
-          const racers = Arr.makeBy(auditRacers, () => makeAuditRecord(sequence, digest()));
+          const racers = Array.makeBy(auditRacers, () => makeAuditRecord(sequence, digest()));
           const landed = yield* Effect.forEach(racers, (record) => store.append(record), {
             concurrency: "unbounded",
           });
-          yield* expectEqual("appends that landed", Arr.filter(landed, (wrote) => wrote).length, 1);
+          yield* expectEqual(
+            "appends that landed",
+            Array.filter(landed, (wrote) => wrote).length,
+            1,
+          );
           const winner = racers[landed.indexOf(true)];
           yield* expectEqual("the stored record", yield* store.records(sequence - 1, 10), [winner]);
         }),
@@ -5134,12 +5149,12 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
           const store = yield* DualAuthorizationStore;
           const request = yield* writtenHeldRequest();
           const results = yield* Effect.all(
-            Arr.makeBy(dualRacers, (i) =>
+            Array.makeBy(dualRacers, (index) =>
               store.settle(
                 request.id,
                 {
-                  status: i % 2 === 0 ? "executed" : "rejected",
-                  decidedBy: { type: "User", id: `racer-${i}` },
+                  status: index % 2 === 0 ? "executed" : "rejected",
+                  decidedBy: { type: "User", id: `racer-${index}` },
                   decidedAt: instant(1000),
                 },
                 instant(1000),
@@ -5147,7 +5162,7 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             ),
             { concurrency: "unbounded" },
           );
-          const winners = Arr.getSomes(results);
+          const winners = Array.getSomes(results);
           yield* expectEqual("settles that landed", winners.length, 1);
           yield* expectEqual("the stored request", yield* store.get(request.id), winners[0]);
         }),
@@ -5160,13 +5175,15 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
           const request = yield* writtenHeldRequest();
           const same = approvalBy();
           const repeated = yield* Effect.all(
-            Arr.makeBy(dualRacers, () => store.addApproval(request.id, same, instant(1000))),
+            Array.makeBy(dualRacers, () => store.addApproval(request.id, same, instant(1000))),
             { concurrency: "unbounded" },
           );
-          yield* expectEqual("repeated approvals that landed", Arr.getSomes(repeated).length, 1);
-          const distinct = Arr.makeBy(dualRacers, (i) => approvalBy(2000 + i));
+          yield* expectEqual("repeated approvals that landed", Array.getSomes(repeated).length, 1);
+          const distinct = Array.makeBy(dualRacers, (index) => approvalBy(2000 + index));
           yield* Effect.all(
-            Arr.map(distinct, (approval) => store.addApproval(request.id, approval, instant(3000))),
+            Array.map(distinct, (approval) =>
+              store.addApproval(request.id, approval, instant(3000)),
+            ),
             { concurrency: "unbounded" },
           );
           const stored = yield* store.get(request.id);
@@ -5209,13 +5226,13 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             createdAt: instant(offset - dualLifetime),
             expiresAt: base,
           });
-          const ids = Arr.map(
+          const ids = Array.map(
             yield* store.listPending(instant(offset + 1)),
             (request) => request.id,
           );
           yield* expectEqual(
             "listed",
-            Arr.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),
+            Array.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),
             [older.id, newer.id],
           );
         }),
@@ -5275,11 +5292,11 @@ export const ssoSessionStoreConformance = <E = never, R = never>(
           yield* expectEqual("by both", yield* store.find(providerId, { subject, sid }), [link]);
           yield* expectEqual(
             "by subject",
-            Arr.sort(
+            Array.sort(
               (yield* store.find(providerId, { subject })).map(({ id }) => id),
               Order.String,
             ),
-            Arr.sort([link.id, sibling.id], Order.String),
+            Array.sort([link.id, sibling.id], Order.String),
           );
           yield* expectEqual(
             "a subject with another session's sid",
@@ -5320,7 +5337,7 @@ export const ssoSessionStoreConformance = <E = never, R = never>(
           const taken = yield* Effect.all([store.take(link.id), store.take(link.id)], {
             concurrency: "unbounded",
           });
-          yield* expectEqual("the takes", Arr.getSomes(taken), [link]);
+          yield* expectEqual("the takes", Array.getSomes(taken), [link]);
           yield* expectEqual("a later take", yield* store.take(link.id), null);
         }),
     },
@@ -5383,7 +5400,7 @@ const allIdle = (
   Effect.flatMap(
     store.listIdle(after === undefined ? { before, limit } : { before, limit, after }),
     (page) =>
-      Option.match(Arr.last(page), {
+      Option.match(Array.last(page), {
         onNone: () => Effect.succeed([page]),
         onSome: (last) =>
           page.length < limit
@@ -5428,7 +5445,9 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           const store = yield* AccountActivityStore;
           const userId = yield* newUser();
           yield* Effect.all(
-            Arr.makeBy(8, (index) => store.recordSignIn(userId, instant(1000 * ((index * 5) % 8)))),
+            Array.makeBy(8, (index) =>
+              store.recordSignIn(userId, instant(1000 * ((index * 5) % 8))),
+            ),
             { concurrency: "unbounded", discard: true },
           );
           yield* expectEqual("kept", yield* store.lastSignIn(userId), instant(7000));
@@ -5460,9 +5479,9 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           const signedInLate = yield* newUser();
           yield* store.recordSignIn(signedInEarly, instant(1000));
           yield* store.recordSignIn(signedInLate, instant(9000));
-          const mine = Arr.make(neverSignedIn, signedInEarly, signedInLate);
+          const mine = Array.make(neverSignedIn, signedInEarly, signedInLate);
           const pages = yield* allIdle(store, instant(5000), 2);
-          const listed = Arr.flatten(pages);
+          const listed = Array.flatten(pages);
           const ids = listed.map((idle) => idle.userId);
           yield* expectThat(
             "every page holds at most `limit` accounts",
@@ -5471,12 +5490,12 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           yield* expectEqual(
             "ascending ids, each once",
             ids,
-            Arr.dedupe(Arr.sort(ids, Order.String)),
+            Array.dedupe(Array.sort(ids, Order.String)),
           );
           yield* expectEqual(
             "the suite's idle users",
             listed.filter((idle) => mine.includes(idle.userId)),
-            Arr.sort(
+            Array.sort(
               [
                 { userId: neverSignedIn, lastSignInAt: Option.none() },
                 { userId: signedInEarly, lastSignInAt: Option.some(instant(1000)) },
@@ -5486,7 +5505,7 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           );
           const afterMine = yield* store.listIdle({
             before: instant(5000),
-            after: Arr.lastNonEmpty(Arr.sort(mine, Order.String)),
+            after: Array.lastNonEmpty(Array.sort(mine, Order.String)),
             limit: 10,
           });
           yield* expectEqual(
@@ -5583,13 +5602,13 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
           const burst = yield* Effect.forEach([1, 2, 3, 4], () => create(2), {
             concurrency: "unbounded",
           });
-          yield* expectEqual("two of a burst", Arr.getSomes(burst).length, 2);
-          const held = Arr.map(yield* store.listByReceiver(receiverId), (stream) => stream.id);
+          yield* expectEqual("two of a burst", Array.getSomes(burst).length, 2);
+          const held = Array.map(yield* store.listByReceiver(receiverId), (stream) => stream.id);
           yield* expectEqual(
             "the streams kept",
-            Arr.sort(held, Order.String),
-            Arr.sort(
-              Arr.map(Arr.getSomes(burst), (stream) => stream.id),
+            Array.sort(held, Order.String),
+            Array.sort(
+              Array.map(Array.getSomes(burst), (stream) => stream.id),
               Order.String,
             ),
           );
@@ -5642,14 +5661,14 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
             newer,
           ]);
           const mine = HashSet.make(newer.id, older.id, disabled.id, paused.id);
-          const active = Arr.map(yield* store.listActive, (stream) => stream.id);
+          const active = Array.map(yield* store.listActive, (stream) => stream.id);
           yield* expectEqual(
             "listActive",
-            Arr.sort(
-              Arr.filter(active, (id) => HashSet.has(mine, id)),
+            Array.sort(
+              Array.filter(active, (id) => HashSet.has(mine, id)),
               Order.String,
             ),
-            Arr.sort([newer.id, older.id, paused.id], Order.String),
+            Array.sort([newer.id, older.id, paused.id], Order.String),
           );
         }),
     },
@@ -5759,19 +5778,19 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
           const stream = yield* storeStream(store, makeStream());
           const base = -20_000_000;
           yield* Effect.forEach(
-            Arr.range(1, 6),
-            (n) => store.enqueue(makePendingSet(stream.id, base + n)),
+            Array.range(1, 6),
+            (count) => store.enqueue(makePendingSet(stream.id, base + count)),
             { concurrency: 1, discard: true },
           );
           const claims = yield* Effect.forEach(
-            Arr.range(1, 4),
+            Array.range(1, 4),
             () =>
               store.claimDue({ now: instant(base + 10), leaseUntil: instant(base + 99), limit: 6 }),
             { concurrency: "unbounded" },
           );
-          const taken = Arr.map(Arr.flatten(claims), (set) => set.id);
+          const taken = Array.map(Array.flatten(claims), (set) => set.id);
           yield* expectEqual("SETs claimed", taken.length, 6);
-          yield* expectEqual("distinct SETs", Arr.dedupe(taken).length, 6);
+          yield* expectEqual("distinct SETs", Array.dedupe(taken).length, 6);
           yield* store.delete(stream.id);
         }),
     },
@@ -5829,7 +5848,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
           const isPending = (streamId: string) =>
             Effect.map(
               store.claimDue({ now: instant(base), leaseUntil: instant(base), limit: 100 }),
-              Arr.some((set) => set.streamId === streamId),
+              Array.some((set) => set.streamId === streamId),
             );
           yield* store.delete(gone.id);
           yield* store.delete(uuid());

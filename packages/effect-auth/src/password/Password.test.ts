@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { PasswordHasher } from "./Password.ts";
 import { scryptHasher } from "./Scrypt.ts";
 import * as Password from "./Password.ts";
@@ -161,10 +161,14 @@ describe("PasswordHasher", () => {
       // the default count").
       const CURRENT_ITERATIONS = 2000;
       const OLD_ITERATIONS = 1000;
-      const h = Password.pbkdf2Hasher({ iterations: CURRENT_ITERATIONS });
-      const current = yield* h.hash("pw");
+      const pbkdf2HasherResult = Password.pbkdf2Hasher({ iterations: CURRENT_ITERATIONS });
+      const current = yield* pbkdf2HasherResult.hash("pw");
       expect(current.hash.startsWith(`pbkdf2-sha256$${CURRENT_ITERATIONS}$`)).toBe(true);
-      expect(h.needsRehash !== undefined ? yield* h.needsRehash(current.hash) : false).toBe(false);
+      expect(
+        pbkdf2HasherResult.needsRehash !== undefined
+          ? yield* pbkdf2HasherResult.needsRehash(current.hash)
+          : false,
+      ).toBe(false);
 
       // Simulate a hash produced with old params (fewer iterations, 64-byte key).
       const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -182,10 +186,14 @@ describe("PasswordHasher", () => {
       );
       const oldKey = Buffer.from(bits);
       const oldHash = `pbkdf2-sha256$${OLD_ITERATIONS}$${Buffer.from(salt).toString("hex")}$${oldKey.toString("hex")}`;
-      expect(h.needsRehash !== undefined ? yield* h.needsRehash(oldHash) : false).toBe(true);
+      expect(
+        pbkdf2HasherResult.needsRehash !== undefined
+          ? yield* pbkdf2HasherResult.needsRehash(oldHash)
+          : false,
+      ).toBe(true);
 
       // Old hash must still verify correctly (uses stored key length).
-      const valid = yield* h.verify("pw", oldHash);
+      const valid = yield* pbkdf2HasherResult.verify("pw", oldHash);
       expect(valid).toBe(true);
     }),
   );
@@ -297,8 +305,8 @@ describe("ScryptHasher", () => {
 
 // A stored hash with the given N, r and p. The salt and key are placeholders:
 // verify must refuse the parameters before it derives anything.
-const stored = (N: string, r: string, p: string) =>
-  `scrypt$${N}$${r}$${p}$${"00".repeat(16)}$${"00".repeat(64)}`;
+const stored = (text: string, raw: string, path: string) =>
+  `scrypt$${text}$${raw}$${path}$${"00".repeat(16)}$${"00".repeat(64)}`;
 
 describe("scrypt stored parameter limits", () => {
   // Sets that would make an unguarded verify run a huge KDF (p = 1000000,
@@ -354,7 +362,7 @@ describe("scrypt stored parameter limits", () => {
   );
 
   it("verifies its own hashes across valid configurations", async () => {
-    await Arr.reduce(
+    await Array.reduce(
       [
         { cost: 1024 },
         { cost: 1024, blockSize: 1 },
@@ -401,7 +409,7 @@ describe("scrypt stored parameter limits", () => {
       const nr = hasher.needsRehash;
       yield* Effect.forEach(
         refused,
-        ([, hash]) => Effect.map(nr(hash), (r) => expect(r).toBe(true)),
+        ([, hash]) => Effect.map(nr(hash), (flag) => expect(flag).toBe(true)),
         { concurrency: 1 },
       );
     }),
@@ -520,6 +528,7 @@ const overlapping = () => {
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
+
       counts.inFlight -= 1;
       return value;
     });
@@ -537,8 +546,9 @@ describe("withConcurrency", () => {
       const { counts, hasher } = overlapping();
       const bounded = Password.withConcurrency(hasher, 2);
       yield* Effect.forEach(
-        Arr.range(1, 10),
-        (i) => (i % 2 === 0 ? bounded.verify("pw", "test$pw") : Effect.asVoid(bounded.hash("pw"))),
+        Array.range(1, 10),
+        (index) =>
+          index % 2 === 0 ? bounded.verify("pw", "test$pw") : Effect.asVoid(bounded.hash("pw")),
         { concurrency: "unbounded", discard: true },
       );
       expect(counts.peak).toBe(2);
@@ -551,7 +561,7 @@ describe("withConcurrency", () => {
       const { counts, hasher } = overlapping();
       const bounded = Password.withConcurrency(Password.normalizingHasher(hasher), 3);
       yield* Effect.forEach(
-        Arr.range(1, 10),
+        Array.range(1, 10),
         () => Password.checkPassword(bounded, "pw", "test$pw"),
         {
           concurrency: "unbounded",
@@ -565,7 +575,7 @@ describe("withConcurrency", () => {
   it.effect("lets every call through unbounded without it", () =>
     Effect.gen(function* () {
       const { counts, hasher } = overlapping();
-      yield* Effect.forEach(Arr.range(1, 10), () => hasher.verify("pw", "test$pw"), {
+      yield* Effect.forEach(Array.range(1, 10), () => hasher.verify("pw", "test$pw"), {
         concurrency: "unbounded",
         discard: true,
       });
@@ -597,6 +607,7 @@ describe("pbkdf2Hasher over SHA-512", () => {
     Effect.gen(function* () {
       const { hash, sameKind, otherKind, wrong } = yield* Effect.gen(function* () {
         const hashed = yield* sha512.hash("correct horse battery staple");
+
         return {
           hash: hashed.hash,
           sameKind: yield* sha512.verify("correct horse battery staple", hashed.hash),

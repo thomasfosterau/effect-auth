@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { PasswordHasher, pbkdf2Hasher } from "./Password.ts";
 
@@ -100,7 +100,7 @@ describe("pbkdf2 iterations option", () => {
   );
 
   it("accepts 1 and Node's largest count, 2^31 - 1", async () => {
-    await Arr.reduce([1, 2 ** 31 - 1], Promise.resolve(), async (previous, iterations) => {
+    await Array.reduce([1, 2 ** 31 - 1], Promise.resolve(), async (previous, iterations) => {
       await previous;
       derive.mockClear();
       const { hash } = await Effect.runPromise(pbkdf2Hasher({ iterations }).hash("pw"));
@@ -218,7 +218,7 @@ describe("pbkdf2 stored iteration limit", () => {
       // The cap is max(5,000,000, the configured count) only for a usable
       // configured count; for any other value it stays at 5,000,000.
       const hasher = pbkdf2Hasher({ iterations });
-      await Arr.reduce(
+      await Array.reduce(
         ["5000001", String(2 ** 31 - 1), "3000000000"],
         Promise.resolve(),
         async (previous, count) => {

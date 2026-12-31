@@ -13,9 +13,9 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { integer as pgInteger, pgTable, text as pgText } from "drizzle-orm/pg-core";
 import { drizzle as pgDrizzle } from "drizzle-orm/pglite";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -33,9 +33,9 @@ interface CorpusRow {
   readonly releasableTo: ReadonlyArray<string> | null;
 }
 
-const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap([null, 1, 3], (classification) =>
-  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
-    Arr.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
+const corpus: ReadonlyArray<CorpusRow> = Array.flatMap([null, 1, 3], (classification) =>
+  Array.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
+    Array.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
       id: `${String(classification)}/${encodeJson(compartments)}/${encodeJson(releasableTo)}`,
       classification,
       compartments,
@@ -109,16 +109,16 @@ const compiled = (viewer: Auth.Entity.Entity): Auth.ReadScope.ReadScope => {
     action: read,
     slice: Entity.slice([viewer]),
   });
-  assert(P.isTagged(result, "Exact"));
+  assert(Predicate.isTagged(result, "Exact"));
   return result.scope;
 };
 
-const sorted = (ids: ReadonlyArray<string>) => Arr.sort(ids, Order.String);
+const sorted = (ids: ReadonlyArray<string>) => Array.sort(ids, Order.String);
 
 const kernel = (viewer: Auth.Entity.Entity) =>
   sorted(
-    Arr.map(
-      Arr.filter(corpus, (row) => {
+    Array.map(
+      Array.filter(corpus, (row) => {
         const attributes: Record<string, Auth.Entity.AttributeValue> = {};
         if (row.classification !== null) attributes["classification"] = row.classification;
         if (row.compartments !== null) attributes["compartments"] = row.compartments;
@@ -160,7 +160,7 @@ beforeAll(async () => {
   await pglite.exec(
     "CREATE TABLE documents (id TEXT PRIMARY KEY, classification INTEGER, compartments TEXT, releasable_to TEXT)",
   );
-  const rows = Arr.map(corpus, (row) => ({
+  const rows = Array.map(corpus, (row) => ({
     id: row.id,
     classification: row.classification,
     compartments: json(row.compartments),
@@ -192,7 +192,7 @@ describe("readScopeFilter over array columns", () => {
       },
     })(compiled(viewer));
     const rows = await pgDb.select({ id: pgDocuments.id }).from(pgDocuments).where(where);
-    expect(sorted(Arr.map(rows, (row) => row.id))).toEqual(kernel(viewer));
+    expect(sorted(Array.map(rows, (row) => row.id))).toEqual(kernel(viewer));
   });
 
   it.each(viewerCases)("lists what the kernel allows on SQLite, for %s", (_, viewer) => {
@@ -209,7 +209,7 @@ describe("readScopeFilter over array columns", () => {
       .from(sqliteDocuments)
       .where(where)
       .all();
-    expect(sorted(Arr.map(rows, (row) => row.id))).toEqual(kernel(viewer));
+    expect(sorted(Array.map(rows, (row) => row.id))).toEqual(kernel(viewer));
   });
 
   it("renders MySQL's array tests through JSON_CONTAINS and JSON_OVERLAPS", () => {
@@ -225,7 +225,7 @@ describe("readScopeFilter over array columns", () => {
           _tag: "ArrayOp",
           op,
           attribute: "compartments",
-          values: Arr.map(values, ReadScope.text),
+          values: Array.map(values, ReadScope.text),
         },
       });
       assert(where !== undefined);
@@ -245,7 +245,7 @@ describe("readScopeFilter over array columns", () => {
 
   it("lists nothing when a scope reads a column the binding lacks", () => {
     const where = readScopeFilter({ dialect: "sqlite", columns: {} })(
-      compiled(Arr.getUnsafe(viewers, 0)),
+      compiled(Array.getUnsafe(viewers, 0)),
     );
     expect(sqliteDb.select().from(sqliteDocuments).where(where).all()).toEqual([]);
   });

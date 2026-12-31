@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { UsernameService, UsernameError, type UsernameConfig } from "./Username.ts";
 import {
@@ -49,7 +49,7 @@ let seq = 0;
 const identifierStore = memoryIdentifierStore(identifierRecords);
 
 const findIdentifier = (type: IdentifierType, value: string): Option.Option<Identifier> =>
-  Arr.findFirst(
+  Array.findFirst(
     MutableHashMap.values(identifierRecords),
     (record) => record.type === type && record.value === value,
   );
@@ -94,13 +94,15 @@ const sessionStore: typeof SessionStore.Service = {
   delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
   deleteByUserId: (userId) =>
     Effect.sync(() => {
-      MutableHashMap.forEach(sessions, (s, id) => {
-        if (s.userId === userId) MutableHashMap.remove(sessions, id);
+      MutableHashMap.forEach(sessions, (session, id) => {
+        if (session.userId === userId) MutableHashMap.remove(sessions, id);
       });
     }),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+      Array.fromIterable(MutableHashMap.values(sessions)).filter(
+        (value) => value.userId === userId,
+      ),
     ),
 };
 
@@ -150,7 +152,7 @@ type UsernameDeps =
   | Hooks;
 
 const run = <A, E>(
-  f: (svc: typeof UsernameService.Service) => Effect.Effect<A, E, UsernameDeps>,
+  transform: (svc: typeof UsernameService.Service) => Effect.Effect<A, E, UsernameDeps>,
   opts?: { config?: UsernameConfig; gate?: typeof SecondFactorGate.Service },
 ) => {
   // UsernameService.layer needs IdentifierStore | UserStore | EmailPasswordService |
@@ -163,7 +165,7 @@ const run = <A, E>(
   return Effect.runPromise(
     Effect.gen(function* () {
       const svc = yield* UsernameService;
-      return yield* f(svc);
+      return yield* transform(svc);
     }).pipe(Effect.provide(layer)),
   );
 };
@@ -422,7 +424,7 @@ describe("UsernameService", () => {
 
   it.effect("updates a username with uniqueness enforced", () =>
     Effect.gen(function* () {
-      const a = yield* Effect.promise(() =>
+      const authResult = yield* Effect.promise(() =>
         run((svc) =>
           svc.signUp({
             username: "frank",
@@ -443,14 +445,14 @@ describe("UsernameService", () => {
 
       // Taking another user's username fails.
       const clash = yield* Effect.promise(() =>
-        run((svc) => Effect.flip(svc.updateUsername(a.user.id, "grace"))),
+        run((svc) => Effect.flip(svc.updateUsername(authResult.user.id, "grace"))),
       );
       expect(clash).toBeInstanceOf(UsernameError);
 
       // Changing to a free username succeeds and drops the old identifier.
-      yield* Effect.promise(() => run((svc) => svc.updateUsername(a.user.id, "franklin")));
+      yield* Effect.promise(() => run((svc) => svc.updateUsername(authResult.user.id, "franklin")));
       expect(Option.map(findIdentifier("username", "franklin"), (found) => found.userId)).toEqual(
-        Option.some(a.user.id),
+        Option.some(authResult.user.id),
       );
       expect(findIdentifier("username", "frank")).toEqual(Option.none());
     }),
@@ -469,11 +471,11 @@ const claimEmail = (userId: string, email: string): void => {
 };
 
 /**
- * Run `f` against a `UsernameService` over an `EmailPasswordService` with
+ * Run `transform` against a `UsernameService` over an `EmailPasswordService` with
  * `antiEnumeration`, its store and hasher replaceable.
  */
 const runAntiEnumeration = <A, E>(
-  f: (svc: typeof UsernameService.Service) => Effect.Effect<A, E, UsernameDeps>,
+  transform: (svc: typeof UsernameService.Service) => Effect.Effect<A, E, UsernameDeps>,
   opts: {
     readonly store?: typeof EmailPasswordStore.Service;
     readonly identifiers?: typeof IdentifierStore.Service;
@@ -514,7 +516,7 @@ const runAntiEnumeration = <A, E>(
   return Effect.runPromise(
     Effect.gen(function* () {
       const svc = yield* UsernameService;
-      return yield* f(svc);
+      return yield* transform(svc);
     }).pipe(
       Effect.provide(Layer.mergeAll(UsernameService.layer().pipe(Layer.provide(deps)), deps)),
     ),
@@ -523,8 +525,8 @@ const runAntiEnumeration = <A, E>(
 
 // The same answer: same fields, no session, the submitted address.
 const summary = (result: AuthResult) => ({
-  keys: Arr.sort(Struct.keys(result), Order.String),
-  userKeys: Arr.sort(Struct.keys(result.user), Order.String),
+  keys: Array.sort(Struct.keys(result), Order.String),
+  userKeys: Array.sort(Struct.keys(result.user), Order.String),
   session: result.session,
   method: result.method,
 });
@@ -647,7 +649,7 @@ describe("UsernameService under anti-enumeration", () => {
       );
       expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
       expect(
-        Arr.fromIterable(MutableHashMap.values(identifierRecords)).filter(
+        Array.fromIterable(MutableHashMap.values(identifierRecords)).filter(
           (identifier) => identifier.userId === owner.id,
         ),
       ).toEqual([expect.objectContaining({ type: "email", value: VICTIM })]);

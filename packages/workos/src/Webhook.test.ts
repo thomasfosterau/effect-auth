@@ -48,9 +48,9 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const body = (event: string, data: Schema.Json) =>
   encodeJson({ id: "event_1", event, data, created_at: "2026-01-01T00:00:00.000Z" });
 
-const sign = (raw: string, t: number, key = "whsec_test") =>
-  Effect.map(Auth.Cipher.hmac("sha256", key, `${t}.${raw}`), (mac) =>
-    Option.some(`t=${t}, v1=${Hex.encode(mac)}`),
+const sign = (raw: string, target: number, key = "whsec_test") =>
+  Effect.map(Auth.Cipher.hmac("sha256", key, `${target}.${raw}`), (mac) =>
+    Option.some(`t=${target}, v1=${Hex.encode(mac)}`),
   );
 
 const run = <A, E>(program: Effect.Effect<A, E, Auth.PlatformCrypto.Services | RevokedSessions>) =>

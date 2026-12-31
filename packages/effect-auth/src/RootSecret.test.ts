@@ -7,7 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { Hex } from "effect/encoding";
 import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -94,7 +94,7 @@ describe("RootSecret", () => {
     );
     expect(derived.map(([key]) => key)).toEqual(derived.map(([, expected]) => expected));
     const hexes = derived.map(([key]) => Hex.encode(key ?? new Uint8Array(0)));
-    expect(Arr.dedupe(hexes)).toHaveLength(purposes.length);
+    expect(Array.dedupe(hexes)).toHaveLength(purposes.length);
   });
 
   it.effect("reads the secret from AUTH_SECRET, which is required", () =>

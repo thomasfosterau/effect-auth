@@ -6,7 +6,7 @@
  * @since 0.20.0
  * @module sso-session
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -111,8 +111,8 @@ export const memorySsoSessionStore = (
       }),
     find: (providerId, query) =>
       Effect.map(DateTime.now, (now) =>
-        Arr.filter(
-          Arr.fromIterable(MutableHashMap.values(records)),
+        Array.filter(
+          Array.fromIterable(MutableHashMap.values(records)),
           (session) =>
             session.providerId === providerId && matches(session, query) && live(now)(session),
         ),
@@ -125,8 +125,8 @@ export const memorySsoSessionStore = (
       }),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        const held = Arr.filter(
-          Arr.fromIterable(MutableHashMap.values(records)),
+        const held = Array.filter(
+          Array.fromIterable(MutableHashMap.values(records)),
           (session) => session.userId === userId,
         );
         held.forEach((session) => MutableHashMap.remove(records, session.id));

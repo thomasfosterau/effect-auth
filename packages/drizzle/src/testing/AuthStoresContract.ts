@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -174,6 +174,7 @@ const emailPasswordCases = (label: string, run: Run): void => {
           const store = yield* Auth.Email.EmailPasswordStore;
           const users = yield* Auth.UserStore.UserStore;
           const created = yield* store.createUser({ name: "Ada", attributes: { team: "core" } });
+
           return {
             created,
             read: yield* users.get(created.user.id),
@@ -201,6 +202,7 @@ const emailPasswordCases = (label: string, run: Run): void => {
           yield* store.clearPasswordHash(user.id);
           // Writes to a missing user are no-ops.
           yield* store.setPasswordHash(uuid(), "hash-3");
+
           return {
             first,
             second,
@@ -241,6 +243,7 @@ const emailPasswordCases = (label: string, run: Run): void => {
           const stored = yield* Auth.SessionStore.SessionStore.use((store) =>
             store.get(signedIn.session?.id ?? ""),
           );
+
           return {
             signedUp: signedUp.user.id,
             validated: validated.user.id,
@@ -268,6 +271,7 @@ const userServiceCases = (label: string, run: Run): void => {
             store.createUser({ name: "Ada", attributes: { team: "core" } }),
           );
           const store = yield* Auth.User.UserServiceStore;
+
           return {
             user,
             read: yield* store.get(user.id),
@@ -300,6 +304,7 @@ const userServiceCases = (label: string, run: Run): void => {
           // Absent fields are cleared, not kept.
           const { name: _name, image: _image, ...bare } = renamed;
           yield* store.update({ ...bare, attributes: {} });
+
           return { renamed, first, cleared: yield* store.get(user.id) };
         }),
       );
@@ -327,6 +332,7 @@ const userServiceCases = (label: string, run: Run): void => {
       const result = await run(
         Effect.gen(function* () {
           const store = yield* Auth.User.UserServiceStore;
+
           return { returned: yield* store.update(ghost), read: yield* store.get(ghost.id) };
         }),
       );
@@ -345,6 +351,7 @@ const userServiceCases = (label: string, run: Run): void => {
           const store = yield* Auth.User.UserServiceStore;
           yield* store.delete(user.id);
           yield* store.delete(uuid());
+
           return { deleted: yield* store.get(user.id), other: yield* store.get(other.id) };
         }),
       );
@@ -373,6 +380,7 @@ const userServiceCases = (label: string, run: Run): void => {
           const read = yield* service.getUser(user.id);
           yield* service.deleteUser(user.id);
           const gone = yield* Effect.flip(service.getUser(user.id));
+
           return { renamed, tagged, read, gone: gone._tag };
         }).pipe(Effect.provide(Auth.User.UserService.layer().pipe(Layer.provide(accountDeletion)))),
       );
@@ -398,6 +406,7 @@ const rateLimitCases = (label: string, run: Run): void => {
             yield* store.increment(key, 60),
             yield* store.increment(key, 60),
           ];
+
           return { missing, counts, entry: yield* store.get(key) };
         }),
       );
@@ -414,14 +423,16 @@ const rateLimitCases = (label: string, run: Run): void => {
         Effect.gen(function* () {
           const store = yield* Auth.RateLimit.RateLimitStore;
           return yield* Effect.all(
-            Arr.makeBy(8, () => store.increment(key, 60)),
+            Array.makeBy(8, () => store.increment(key, 60)),
             { concurrency: "unbounded" },
           );
         }),
       );
-      expect(Arr.sort(counts, (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0))).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8,
-      ]);
+      expect(
+        Array.sort(counts, (left: number, right: number) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     });
 
     it("re-opens an expired window at 1 and drops its block; set round-trips", async () => {
@@ -443,6 +454,7 @@ const rateLimitCases = (label: string, run: Run): void => {
           };
           yield* store.set(open, { key: open, count: 2, resetAt: millis(10 ** 12) }, 60);
           yield* store.set(open, blocked, 60);
+
           return {
             reopened: yield* store.increment(expired, 60),
             after: yield* store.get(expired),
@@ -465,6 +477,7 @@ const rateLimitCases = (label: string, run: Run): void => {
           yield* store.increment(key, 60);
           yield* store.delete(key);
           yield* store.delete(uuid());
+
           return { gone: yield* store.get(key), restarted: yield* store.increment(key, 60) };
         }),
       );
@@ -500,6 +513,7 @@ const rateLimitCases = (label: string, run: Run): void => {
           yield* purge();
           const first = yield* read;
           yield* purge();
+
           return { first, second: yield* read };
         }).pipe(Effect.provide(TestClock.layer())),
       );
@@ -517,12 +531,15 @@ const rateLimitCases = (label: string, run: Run): void => {
       // The same fixed instant as the case above, so only this case's spent
       // rows are spent at it.
       const now = millis(0);
-      const spent = Array.from({ length: 5 }, (_, i): Auth.RateLimit.RateLimitEntry => ({
-        key: `ip:${uuid()}`,
-        count: 1,
-        resetAt: now - 60_000,
-        ...presentKeys({ blockedUntil: i % 2 === 0 ? undefined : now - 1 }),
-      }));
+      const spent = globalThis.Array.from(
+        { length: 5 },
+        (_, index): Auth.RateLimit.RateLimitEntry => ({
+          key: `ip:${uuid()}`,
+          count: 1,
+          resetAt: now - 60_000,
+          ...presentKeys({ blockedUntil: index % 2 === 0 ? undefined : now - 1 }),
+        }),
+      );
       const kept: ReadonlyArray<Auth.RateLimit.RateLimitEntry> = [
         { key: `ip:${uuid()}`, count: 2, resetAt: now + 60_000 },
         { key: `ip:${uuid()}`, count: 9, resetAt: now - 60_000, blockedUntil: now + 60_000 },
@@ -549,6 +566,7 @@ const rateLimitCases = (label: string, run: Run): void => {
           const left = yield* Effect.forEach(all, (entry) => store.get(entry.key), {
             concurrency: 1,
           });
+
           return { ticks, left };
         }).pipe(Effect.provide(TestClock.layer())),
       );
@@ -581,6 +599,7 @@ const organizationCases = (label: string, run: Run): void => {
             createdAt: utcAt(5_000),
             updatedAt: utcAt(5_000),
           });
+
           return { replaced, roles: yield* orgRoles.listOrgRoles(organizationId) };
         }),
       );
@@ -629,6 +648,7 @@ const organizationCases = (label: string, run: Run): void => {
           yield* store.create(claim("pending"));
           const verified = yield* store.create(claim("verified"));
           const second = yield* Effect.exit(store.create(claim("verified")));
+
           return {
             second: second._tag,
             found: yield* store.getVerifiedByDomain(domain),
@@ -656,6 +676,7 @@ const tokenCases = (label: string, run: Run): void => {
         Effect.gen(function* () {
           const verifications = yield* Auth.Email.EmailVerificationStore;
           const resets = yield* Auth.Password.PasswordResetStore;
+
           return {
             created: yield* verifications.create(verification),
             verification: yield* verifications.get(verification.token),
@@ -687,6 +708,7 @@ const tokenCases = (label: string, run: Run): void => {
           // A reset request clears the user's pending resets, never their verification.
           yield* resets.delete(verification.token);
           yield* resets.deleteByUserId(userId);
+
           return {
             ...crossed,
             verification: yield* verifications.get(verification.token),
@@ -719,6 +741,7 @@ const tokenCases = (label: string, run: Run): void => {
           const afterDelete = yield* store.get(second.token);
           yield* store.deleteByUserId(userId);
           yield* store.deleteByUserId(uuid());
+
           return {
             afterDelete,
             first: yield* store.get(first.token),
@@ -751,6 +774,7 @@ const tokenCases = (label: string, run: Run): void => {
             discard: true,
           });
           yield* resets.create(reset);
+
           return {
             latest: yield* store.getLatestByUserId(userId),
             none: yield* store.getLatestByUserId(uuid()),

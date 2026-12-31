@@ -35,7 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type ColumnKey,
@@ -221,7 +221,7 @@ export const make = (
         if (type !== "email") return Effect.succeedNone;
         return query("identifier.getByValue", (db) =>
           db.select(selection).from(table).where(eq(column.email, value)).limit(1).execute(),
-        ).pipe(Effect.map((rows) => Option.flatMap(Arr.head(rows), toIdentifier)));
+        ).pipe(Effect.map((rows) => Option.flatMap(Array.head(rows), toIdentifier)));
       },
 
       listByUser: (userId) =>
@@ -231,7 +231,7 @@ export const make = (
             .from(table)
             .where(and(eq(column.id, userId), holdsEmail()))
             .execute(),
-        ).pipe(Effect.map((rows) => Arr.getSomes(rows.map(toIdentifier)))),
+        ).pipe(Effect.map((rows) => Array.getSomes(rows.map(toIdentifier)))),
 
       create: (identifier) => {
         if (identifier.type !== "email") {
@@ -280,6 +280,7 @@ export const make = (
               message: "the user's email changed while it was being claimed",
             });
           }
+
           return claimed.value;
         });
       },
@@ -315,6 +316,7 @@ export const make = (
           );
 
           const stored = yield* readUser(from.userId, "identifier.replace.read");
+
           return Option.filter(
             Option.flatMap(stored, toIdentifier),
             (replaced) => replaced.value === to.value,
@@ -342,7 +344,7 @@ export const make = (
               .execute(),
           );
 
-          return Option.flatMap(Arr.head(rows), toIdentifier);
+          return Option.flatMap(Array.head(rows), toIdentifier);
         }),
 
       // An email identifier's id is its user's id, so deleting one and deleting

@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Etag, HttpPlatform, HttpRouter } from "effect/http";
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
@@ -90,10 +90,12 @@ const Api = HttpApi.make("Api").add(
 const serve = (service: typeof SessionService.Service, bearerMode?: "opt-in") => {
   const group = HttpApiBuilder.group(Api, "account", (handlers) =>
     handlers
-      .handle("account", () => Effect.map(CurrentUser, (u) => ({ id: u.id, keys: Struct.keys(u) })))
+      .handle("account", () =>
+        Effect.map(CurrentUser, (input) => ({ id: input.id, keys: Struct.keys(input) })),
+      )
       .handle("maybe", () =>
         Effect.map(MaybeCurrentSession, (maybe) => ({
-          keys: Option.match(maybe, { onNone: () => [], onSome: R.keys }),
+          keys: Option.match(maybe, { onNone: () => [], onSome: Record.keys }),
         })),
       ),
   );
@@ -120,7 +122,7 @@ const serve = (service: typeof SessionService.Service, bearerMode?: "opt-in") =>
 
 const cookieOf = (response: Response): Option.Option<string> =>
   Option.map(
-    Arr.findFirst(response.headers.getSetCookie(), (line) => line.startsWith("conduit_session=")),
+    Array.findFirst(response.headers.getSetCookie(), (line) => line.startsWith("conduit_session=")),
     (line) => (line.split(";")[0] ?? "").slice("conduit_session=".length),
   );
 

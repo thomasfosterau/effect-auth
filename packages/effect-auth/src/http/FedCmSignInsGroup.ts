@@ -50,6 +50,7 @@ export const fedCmSignInsGroupLayer = HttpApiBuilder.group(AuthApi, "fedcm-sign-
       // The nonce is this caller's alone: a cached answer would hand it to the next one.
       yield* noStore;
       const nonce = yield* Effect.catch(fedCm.createNonce, internalServerError);
+
       const providers = fedCm.providers.map(Struct.omit(["issuer", "jwksEndpoint"]));
       return Handlers.data(R.FedCmSignIn.make({ id: nonce, attributes: { providers } }));
     }).pipe(JsonApiErrors.mapHttpErrors),

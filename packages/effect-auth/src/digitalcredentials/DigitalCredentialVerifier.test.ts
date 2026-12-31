@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -97,6 +97,7 @@ const setup = (
     const begun = yield* verifier.begin("age", TEST);
     const [openid4vp, iso] = begun.requests;
     if (iso === undefined) return yield* Effect.die("the request offers no ISO protocol");
+
     return { issuer, verifier, begun, openid4vp, iso };
   });
 
@@ -241,7 +242,7 @@ describe("the request", () => {
     run(
       Effect.gen(function* () {
         const { verifier, openid4vp } = yield* setup();
-        const again = Arr.headNonEmpty((yield* verifier.begin("age", TEST)).requests);
+        const again = Array.headNonEmpty((yield* verifier.begin("age", TEST)).requests);
         expect(again.data["nonce"]).not.toBe(openid4vp.data["nonce"]);
         expect(again.data["client_metadata"]).not.toEqual(openid4vp.data["client_metadata"]);
       }),
@@ -327,7 +328,7 @@ describe("the response", () => {
         const { verifier, begun, issuer } = yield* setup();
         const other = yield* verifier.begin("age", TEST);
         const card = yield* issueSdJwt(issuer, { claims: CARD });
-        const theirs = Arr.headNonEmpty(other.requests);
+        const theirs = Array.headNonEmpty(other.requests);
         const presented = presentSdJwt(card, theirs, { ...SHOWN, now: TEST_EPOCH });
         expect(
           yield* reasonOf(
@@ -624,7 +625,7 @@ const problem = (
   });
 
 const issuers = (
-  list: (issuer: TestIssuer) => Arr.NonEmptyReadonlyArray<DigitalCredentials.SdJwtVcIssuer>,
+  list: (issuer: TestIssuer) => Array.NonEmptyReadonlyArray<DigitalCredentials.SdJwtVcIssuer>,
 ) =>
   problem((config, issuer) => ({
     ...config,

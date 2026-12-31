@@ -167,6 +167,7 @@ describe("EmailPasswordStore on an application's own users table", () => {
           const member = yield* store.createUser({ name: "Ada" });
           const admin = yield* store.createUser({ name: "Grace", attributes: { role: "admin" } });
           yield* store.setPasswordHash(admin.user.id, "hash");
+
           return {
             member: member.user,
             admin: yield* users.get(admin.user.id),
@@ -231,6 +232,7 @@ describe("UserServiceStore on an application's own users table", () => {
             const promoted = yield* store.get(user.id);
             // A promoted attribute the user no longer has clears its column.
             yield* store.update({ ...user, attributes: { role: "member" } });
+
             return { id: user.id, promoted, cleared: yield* store.get(user.id) };
           }),
         );
@@ -261,6 +263,7 @@ describe("UserServiceStore on an application's own users table", () => {
           const error = yield* Effect.flip(
             store.update({ ...user, name: "Grace", attributes: { role: "admin", team: "core" } }),
           );
+
           return { error, read: yield* store.get(user.id) };
         }),
       );

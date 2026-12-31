@@ -11,8 +11,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -71,11 +71,11 @@ let db: PgliteDatabase;
 beforeAll(async () => {
   client = await migratedPglite();
   await client.exec(
-    `DROP TABLE ${R.values(defaultTables)
+    `DROP TABLE ${Record.values(defaultTables)
       .map((table) => getTableName(table))
       .join(", ")}`,
   );
-  await Arr.reduce(migrationStatements(names), Promise.resolve(), async (previous, statement) => {
+  await Array.reduce(migrationStatements(names), Promise.resolve(), async (previous, statement) => {
     await previous;
     await client.exec(statement);
   });
@@ -89,7 +89,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await truncate(
     client,
-    R.values(customTables).map((table) => getTableName(table)),
+    Record.values(customTables).map((table) => getTableName(table)),
   );
 });
 

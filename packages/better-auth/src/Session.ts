@@ -11,10 +11,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   adapterCall,
@@ -89,6 +89,7 @@ export class BetterAuthSessions extends Context.Service<
     BetterAuthSessions,
     Effect.gen(function* () {
       const { api, context } = yield* BetterAuthInstance;
+
       const config = credentialConfig(context);
       return {
         credentialConfig: config,
@@ -100,6 +101,7 @@ export class BetterAuthSessions extends Context.Service<
           if (response === null) return { session: Option.none(), setCookie };
           const user = toUser(response.user);
           const standing = yield* Effect.result(requireGoodStanding(user));
+
           if (Result.isFailure(standing)) return { session: Option.none(), setCookie };
           const presence = Auth.SessionResolution.detectCredential(
             Auth.SessionResolution.fromRequest(request),
@@ -176,7 +178,7 @@ export const sessionServiceLayer: Layer.Layer<
     const { context } = yield* BetterAuthInstance;
     const internal = context.internalAdapter;
     const writable = HashSet.fromIterable(
-      Arr.filter(
+      Array.filter(
         columnsOf(context, "session"),
         (key) => !HashSet.has(PROTECTED_SESSION_COLUMNS, key),
       ),
@@ -185,7 +187,8 @@ export const sessionServiceLayer: Layer.Layer<
     const liveSessions = Effect.fn("SessionService.listSessions")(function* (userId: string) {
       const sessions = yield* adapterCall("listSessions", () => internal.listSessions(userId));
       const now = yield* Clock.currentTimeMillis;
-      return Arr.filter(sessions, (session) => session.expiresAt.getTime() > now);
+
+      return Array.filter(sessions, (session) => session.expiresAt.getTime() > now);
     });
 
     return {
@@ -209,6 +212,7 @@ export const sessionServiceLayer: Layer.Layer<
         }
         const user = toUser(found.user);
         yield* requireGoodStanding(user);
+
         return { session, user };
       }),
 
@@ -218,16 +222,17 @@ export const sessionServiceLayer: Layer.Layer<
       invalidateUserSessions: (userId: string) =>
         Effect.asVoid(adapterCall("deleteUserSessions", () => internal.deleteUserSessions(userId))),
 
-      listSessions: (userId: string) => Effect.map(liveSessions(userId), Arr.map(toSession)),
+      listSessions: (userId: string) => Effect.map(liveSessions(userId), Array.map(toSession)),
 
       revokeSessionById: Effect.fn("SessionService.revokeSessionById")(function* (
         userId: string,
         storedSessionId: string,
       ) {
         const sessions = yield* adapterCall("listSessions", () => internal.listSessions(userId));
-        const match = Arr.findFirst(sessions, (session) => session.id === storedSessionId);
+        const match = Array.findFirst(sessions, (session) => session.id === storedSessionId);
         if (Option.isNone(match)) return false;
         yield* adapterCall("deleteSession", () => internal.deleteSession(match.value.token));
+
         return true;
       }),
 
@@ -236,10 +241,10 @@ export const sessionServiceLayer: Layer.Layer<
         keepSessionId: string,
       ) {
         const sessions = yield* adapterCall("listSessions", () => internal.listSessions(userId));
-        const others = Arr.filterMap(sessions, (session) =>
+        const others = Array.filterMap(sessions, (session) =>
           session.id === keepSessionId ? Result.failVoid : Result.succeed(session.token),
         );
-        if (Arr.isArrayNonEmpty(others)) {
+        if (Array.isArrayNonEmpty(others)) {
           yield* adapterCall("deleteSessions", () => internal.deleteSessions(others));
         }
       }),
@@ -248,7 +253,10 @@ export const sessionServiceLayer: Layer.Layer<
         storedSessionId: string,
         attributes: Auth.Types.Attributes,
       ) {
-        const refused = Arr.findFirst(R.keys(attributes), (key) => !HashSet.has(writable, key));
+        const refused = Array.findFirst(
+          Record.keys(attributes),
+          (key) => !HashSet.has(writable, key),
+        );
         if (Option.isSome(refused)) {
           return yield* new Auth.Errors.AuthError({
             message: `"${refused.value}" is not a session column BetterAuth declares, or is one it owns`,
@@ -275,6 +283,7 @@ export const sessionServiceLayer: Layer.Layer<
             sessionId: storedSessionId,
           });
         }
+
         return toSession(updated);
       }),
     };

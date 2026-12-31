@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { bigintColumns, decodeBigintColumns } from "./Int8.ts";
 import { schemaStatements } from "./Schema.ts";
 
 /** Each column the DDL declares, with its declared type, across every table. */
 const declaredColumns = schemaStatements.flatMap((statement) =>
-  Array.from(statement.matchAll(/^\s*([a-z_]+)\s+([A-Z]+)\b/gm), ([, name = "", type = ""]) => ({
-    name,
-    type,
-  })),
+  globalThis.Array.from(
+    statement.matchAll(/^\s*([a-z_]+)\s+([A-Z]+)\b/gm),
+    ([, name = "", type = ""]) => ({
+      name,
+      type,
+    }),
+  ),
 );
 
 const decode = <A extends object>(row: A) =>
@@ -20,7 +23,7 @@ const millis = 1_767_225_660_000;
 
 describe("bigintColumns", () => {
   it("is every column the DDL declares BIGINT, and no such name has another type anywhere", () => {
-    const bigint = Arr.dedupe(
+    const bigint = Array.dedupe(
       declaredColumns.filter((column) => column.type === "BIGINT").map((column) => column.name),
     );
     expect([...bigintColumns].toSorted()).toEqual(bigint.toSorted());

@@ -3,12 +3,12 @@
  * accounts it offers and the ID token it carries to the client
  * (https://w3c-fedid.github.io/FedCM/). Internal to `OidcProvider.ts`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { definedKeys } from "./DefinedKeys.ts";
 import type { AuthError, ImpersonationForbiddenError } from "./Errors.ts";
@@ -147,7 +147,7 @@ interface Consent {
 }
 
 /** The fields the browser discloses: the scope that covers each, and the claims it releases. */
-const FIELDS: R.ReadonlyRecord<
+const FIELDS: Record.ReadonlyRecord<
   string,
   { readonly scope: string; readonly claims: ReadonlyArray<string> }
 > = {
@@ -157,20 +157,20 @@ const FIELDS: R.ReadonlyRecord<
 };
 
 /** The fields a `navigator.credentials.get()` that names none asks for. */
-export const DEFAULT_FIELDS: ReadonlyArray<string> = R.keys(FIELDS);
+export const DEFAULT_FIELDS: ReadonlyArray<string> = Record.keys(FIELDS);
 
 const claimsOf = (fields: ReadonlyArray<string>): ReadonlyArray<string> =>
-  Arr.flatMap(fields, (field) =>
-    Option.match(R.get(FIELDS, field), { onNone: () => [], onSome: ({ claims }) => claims }),
+  Array.flatMap(fields, (field) =>
+    Option.match(Record.get(FIELDS, field), { onNone: () => [], onSome: ({ claims }) => claims }),
   );
 
 /** Whether `consent` already lets the client have `field`. */
 const covers = (consent: Option.Option<Consent>, field: string): boolean =>
   Option.exists(
-    Option.all({ consent, known: R.get(FIELDS, field) }),
+    Option.all({ consent, known: Record.get(FIELDS, field) }),
     ({ consent: given, known }) =>
       given.scopes.includes(known.scope) ||
-      Arr.every(known.claims, (claim) => (given.claims ?? []).includes(claim)),
+      Array.every(known.claims, (claim) => (given.claims ?? []).includes(claim)),
   );
 
 /** Why FedCM can't be served for this configuration, if it can't. */
@@ -205,7 +205,7 @@ export const make = <Client extends FedCmClient>(options: {
   /** The user as stored, unless they are gone, banned or deactivated. */
   readonly activeUser: (userId: string) => Effect.Effect<Option.Option<Types.User>, AuthError>;
   readonly identifiersOf: (userId: string) => Effect.Effect<ReadonlyArray<Identifier>, AuthError>;
-  readonly profileOf: (user: Types.User) => R.ReadonlyRecord<string, string | number>;
+  readonly profileOf: (user: Types.User) => Record.ReadonlyRecord<string, string | number>;
   readonly subjectFor: (client: Client, userId: string) => Effect.Effect<string, AuthError>;
   /** Whether the client's registration and the provider let it ask for `scope`. */
   readonly mayAsk: (client: Client, scope: string) => boolean;
@@ -237,7 +237,7 @@ export const make = <Client extends FedCmClient>(options: {
     Effect.map(
       activeClient(clientId),
       Option.filter((client) =>
-        Arr.some(client.redirectUris, (uri) => Option.contains(webOrigin(uri), origin)),
+        Array.some(client.redirectUris, (uri) => Option.contains(webOrigin(uri), origin)),
       ),
     );
 
@@ -260,16 +260,16 @@ export const make = <Client extends FedCmClient>(options: {
     Effect.gen(function* () {
       if (!consent.scopes.includes("openid")) return false;
       const missing = DEFAULT_FIELDS.filter((field) => !covers(Option.some(consent), field));
-      if (Arr.isReadonlyArrayEmpty(missing)) return true;
+      if (Array.isReadonlyArrayEmpty(missing)) return true;
       return Option.exists(yield* activeClient(consent.clientId), (client) =>
-        Arr.isReadonlyArrayEmpty(claimable(client, missing)),
+        Array.isReadonlyArrayEmpty(claimable(client, missing)),
       );
     });
 
   /** The fields among `fields` the client may ever have; the rest are left out, not refused. */
   const claimable = (client: Client, fields: ReadonlyArray<string>) =>
-    Arr.filter(Arr.dedupe(fields), (field) =>
-      Option.exists(R.get(FIELDS, field), ({ scope }) => mayAsk(client, scope)),
+    Array.filter(Array.dedupe(fields), (field) =>
+      Option.exists(Record.get(FIELDS, field), ({ scope }) => mayAsk(client, scope)),
     );
 
   /** Refuse what the user never agreed to share, and record what the prompt told them. */
@@ -290,7 +290,7 @@ export const make = <Client extends FedCmClient>(options: {
         const undisclosed = fields.filter(
           (field) => !covers(existing, field) && !request.disclosedFields.includes(field),
         );
-        if (!Arr.isReadonlyArrayEmpty(undisclosed)) {
+        if (!Array.isReadonlyArrayEmpty(undisclosed)) {
           return yield* refuse(
             "access_denied",
             `The user has not agreed to share: ${undisclosed.join(", ")}`,
@@ -300,19 +300,19 @@ export const make = <Client extends FedCmClient>(options: {
       const added = fields.filter(
         (field) => !covers(existing, field) && request.disclosedFields.includes(field),
       );
-      if (request.autoSelected || (known && Arr.isReadonlyArrayEmpty(added))) return undefined;
+      if (request.autoSelected || (known && Array.isReadonlyArrayEmpty(added))) return undefined;
       const now = yield* DateTime.now;
       const before = Option.getOrElse(existing, () => ({
-        scopes: Arr.empty<string>(),
-        claims: Arr.empty<string>(),
+        scopes: Array.empty<string>(),
+        claims: Array.empty<string>(),
         createdAt: now,
       }));
-      const claims = Arr.dedupe([...(before.claims ?? []), ...claimsOf(added)]);
+      const claims = Array.dedupe([...(before.claims ?? []), ...claimsOf(added)]);
       yield* consents.upsert({
         userId,
         clientId: client.clientId,
-        scopes: Arr.dedupe([...before.scopes, "openid"]),
-        ...(!Arr.isReadonlyArrayEmpty(claims) && { claims }),
+        scopes: Array.dedupe([...before.scopes, "openid"]),
+        ...(!Array.isReadonlyArrayEmpty(claims) && { claims }),
         ...Option.match(existing, {
           onNone: () => ({}),
           onSome: ({ resources }) => definedKeys({ resources }),
@@ -320,6 +320,7 @@ export const make = <Client extends FedCmClient>(options: {
         createdAt: before.createdAt,
         updatedAt: now,
       });
+
       return undefined;
     });
 
@@ -356,13 +357,14 @@ export const make = <Client extends FedCmClient>(options: {
       const profile = options.profileOf(user);
       const consented = yield* consents.listByUserId(user.id);
       const approved = yield* Effect.filter(consented, isApproved, { concurrency: 10 });
+
       const { given_name: givenName, name, picture } = profile;
       return {
         accounts: [
           {
             id: user.id,
             // The browser wants something to call the account by.
-            name: P.isString(name)
+            name: Predicate.isString(name)
               ? name
               : Option.getOrElse(email, () => identifiers[0]?.value ?? user.id),
             ...definedKeys({ given_name: givenName, picture }),
@@ -422,6 +424,7 @@ export const make = <Client extends FedCmClient>(options: {
         return yield* refuse("access_denied", "The account is not signed in");
       }
       yield* consents.delete(user.id, client.clientId);
+
       return user.id;
     }),
   };

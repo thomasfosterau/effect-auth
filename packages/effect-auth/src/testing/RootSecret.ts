@@ -37,6 +37,7 @@ export const testRootSecretLayer: Layer.Layer<RootSecret> = Layer.orDie(
             "@thomasfosterau/effect-auth/testing's public root secret refuses to build under NODE_ENV=production; provide RootSecret.layerConfig and real stores",
         });
       }
+
       return RootSecret.layer(testRootSecret);
     }),
   ),

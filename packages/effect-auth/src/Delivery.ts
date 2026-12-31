@@ -57,7 +57,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
 import * as EmailService from "@thomasfosterau/effect-connect/EmailService";
 import type * as ConnectErrors from "@thomasfosterau/effect-connect/Errors";
@@ -249,7 +249,7 @@ export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
   else if (token !== undefined) lines.push(`Your token: ${token}`);
   return {
     subject,
-    text: Arr.isReadonlyArrayNonEmpty(lines) ? lines.join("\n\n") : "Please continue in the app.",
+    text: Array.isReadonlyArrayNonEmpty(lines) ? lines.join("\n\n") : "Please continue in the app.",
   };
 };
 
@@ -543,6 +543,7 @@ export const emailCallbacks = (
         return yield* new Errors.AuthError({ message: "User has no email for second-factor OTP" });
       }
       yield* sender.send({ to: email.value, purpose: "second-factor-otp", params: { otp } });
+
       return undefined;
     }),
 });
@@ -573,6 +574,7 @@ export const smsCallbacks = (
         });
       }
       yield* sender.send({ to: phoneNumber.value, purpose: "second-factor-otp", params: { otp } });
+
       return undefined;
     }),
 });

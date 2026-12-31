@@ -56,6 +56,7 @@ export const buildRecipientSendGate = (
     const windowMs = yield* lifetime("recipientSendLimit.window", window);
     const limiter = yield* RateLimit.make;
     const hash = yield* tokenHasher;
+
     const config: RateLimit.RateLimitConfig = { maxRequests: max, window: windowMs };
     return (purpose: string, recipient: string) =>
       Effect.flatMap(hash(recipient), (digest) =>

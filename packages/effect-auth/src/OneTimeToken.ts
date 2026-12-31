@@ -156,6 +156,7 @@ export const make = (
               expiresAt: DateTime.add(now, { milliseconds: expiresIn }),
             };
             yield* store.create(record);
+
             return rawToken;
           }),
       ),
@@ -343,5 +344,6 @@ export const redeemOneTimeTokenForSession = (
       "one-time-token",
       options?.sessionAttributes,
     );
+
     return { ...result, ...issued };
   });

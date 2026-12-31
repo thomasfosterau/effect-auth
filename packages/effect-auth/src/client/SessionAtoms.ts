@@ -47,9 +47,9 @@
  * @module client/atoms
  */
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import type * as Http from "../http/index.ts";
 import { type AuthClient, AuthClientError } from "./Client.ts";
@@ -165,7 +165,7 @@ const toClientError = (cause: unknown): AuthClientError =>
     ? cause
     : new AuthClientError(
         0,
-        P.hasProperty(cause, "message") && P.isString(cause.message)
+        Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
           ? cause.message
           : String(cause),
       );
@@ -327,7 +327,7 @@ export const makeSessionAtoms = (
     return Option.some(
       Option.map(Option.flatten(AsyncResult.value(current)), (found) => found.session.id),
     );
-  }).pipe(Atom.withEquality(Eq.equals));
+  }).pipe(Atom.withEquality(Equal.equals));
 
   const sessions: Atom.Atom<SessionListResult> = Atom.make(
     (get): Effect.Effect<readonly Http.SessionView[], AuthClientError> =>

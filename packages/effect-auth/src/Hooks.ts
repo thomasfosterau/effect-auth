@@ -37,9 +37,9 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Duration from "effect/Duration";
 import { definedKeys } from "./DefinedKeys.ts";
 import { RateLimitError } from "./Errors.ts";
@@ -439,7 +439,7 @@ export const reportAuthenticationFailure =
           Effect.flatMap(Ref.get(attempted), (attempt) => {
             if (Option.isNone(attempt)) return Effect.void;
             const reason =
-              P.hasProperty(error, "_tag") && P.isString(error._tag)
+              Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag)
                 ? authenticationFailureReason(attempt.value.method, error._tag)
                 : Option.none();
             if (Option.isNone(reason)) return Effect.void;
@@ -1460,6 +1460,7 @@ export function makePlugin<R>(
     Effect.gen(function* () {
       const inner = yield* Hooks;
       const impls = Effect.isEffect(source) ? yield* source : source;
+
       return wrapHooks(inner, impls, options);
     }),
   );
@@ -1500,13 +1501,13 @@ export function makePlugin<R>(
 export const composePlugins = <RIn = never>(
   plugins: ReadonlyArray<Layer.Layer<Hooks, never, RIn | Hooks>>,
 ): Layer.Layer<Hooks, never, RIn | Hooks> =>
-  Arr.match(plugins, {
+  Array.match(plugins, {
     // Identity passthrough: requires Hooks, provides Hooks unchanged.
     onEmpty: () => Layer.effect(Hooks, Hooks),
     onNonEmpty: (nonEmpty) =>
-      Arr.reduce(
-        Arr.tailNonEmpty(nonEmpty),
-        Arr.headNonEmpty(nonEmpty),
+      Array.reduce(
+        Array.tailNonEmpty(nonEmpty),
+        Array.headNonEmpty(nonEmpty),
         (acc, plugin): Layer.Layer<Hooks, never, RIn | Hooks> => plugin.pipe(Layer.provide(acc)),
       ),
   });

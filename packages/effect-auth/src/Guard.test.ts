@@ -20,9 +20,9 @@ import * as Exit from "effect/Exit";
 import { expectFailTag } from "./testing/ResultAssertions.ts";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Authorizer from "./Authorizer.ts";
 import * as Entity from "./Entity.ts";
@@ -100,8 +100,8 @@ const tagOf = (exit: Exit.Exit<unknown, unknown>): string =>
 
 describe("requireRoleAtLeast", () => {
   it("admits every rung at or above the minimum and refuses the rest", () => {
-    Arr.forEach(Roles.rungs, (min, minIndex) => {
-      Arr.forEach(Roles.rungs, (held, heldIndex) => {
+    Array.forEach(Roles.rungs, (min, minIndex) => {
+      Array.forEach(Roles.rungs, (held, heldIndex) => {
         const exit = runGate(guards.requireRoleAtLeast(min), user(held));
         // At or above the minimum succeeds; below it fails with `Forbidden`.
         const admitted = heldIndex >= minIndex;
@@ -119,7 +119,7 @@ describe("requireRoleAtLeast", () => {
   });
 
   it("fails Unauthorized (not Forbidden) for an anonymous request, at every rung", () => {
-    Arr.forEach(Roles.rungs, (min) => {
+    Array.forEach(Roles.rungs, (min) => {
       expect(tagOf(runGate(guards.requireRoleAtLeast(min), anonymous))).toBe("Unauthorized");
     });
   });
@@ -136,9 +136,9 @@ describe("the named gates", () => {
     ["requireAdmin", requireAdmin, ["admin"]],
   ] as const;
 
-  Arr.forEach(cases, ([name, gate, admitted]) => {
+  Array.forEach(cases, ([name, gate, admitted]) => {
     it(`${name} admits exactly ${admitted.join(" / ")}`, () => {
-      Arr.forEach(Roles.rungs, (held) => {
+      Array.forEach(Roles.rungs, (held) => {
         expect(Exit.isSuccess(runGate(gate, user(held))), `${name} for ${held}`).toBe(
           admitted.some((rung) => rung === held),
         );
@@ -151,7 +151,7 @@ describe("the named gates", () => {
 
 describe("requireUser", () => {
   it("returns the viewer for every rung — no ladder comparison", () => {
-    Arr.forEach(Roles.rungs, (role) => {
+    Array.forEach(Roles.rungs, (role) => {
       const viewer = user(role);
       const exit = runGate(guards.requireUser, viewer);
       expect(Exit.isSuccess(exit) && exit.value).toBe(viewer);
@@ -195,7 +195,7 @@ describe("requireOwnerOrRole (the owned-material write gate)", () => {
 describe("the read-path predicates", () => {
   it("hasRoleAtLeast answers each axis, and false for anonymous (never fails)", () => {
     // canViewDeletedE / canViewPrivateE in the applications: moderator and above.
-    Arr.forEach([Axes.viewDeleted, Axes.viewPrivate], (axis) => {
+    Array.forEach([Axes.viewDeleted, Axes.viewPrivate], (axis) => {
       expect(run(guards.hasRoleAtLeast(axis), admin)).toBe(true);
       expect(run(guards.hasRoleAtLeast(axis), moderator)).toBe(true);
       expect(run(guards.hasRoleAtLeast(axis), contributor)).toBe(false);
@@ -207,7 +207,7 @@ describe("the read-path predicates", () => {
   it("isAdminViewer asks for the admin rung literally — no lower rung satisfies it", () => {
     const isAdminViewer = guards.hasRoleAtLeast("admin");
     expect(run(isAdminViewer, admin)).toBe(true);
-    Arr.forEach([moderator, contributor, member, anonymous], (viewer) => {
+    Array.forEach([moderator, contributor, member, anonymous], (viewer) => {
       expect(run(isAdminViewer, viewer)).toBe(false);
     });
   });
@@ -263,13 +263,13 @@ describe("guards and the policy kernel", () => {
   });
 
   it("each gate and its predicate agree on every viewer and every axis", () => {
-    Arr.forEach(R.values(Axes), (axis) => {
-      Arr.forEach(viewers, (viewer) => {
+    Array.forEach(Record.values(Axes), (axis) => {
+      Array.forEach(viewers, (viewer) => {
         const gateAdmits = Exit.isSuccess(runGate(guards.requireRoleAtLeast(axis), viewer));
         expect(run(guards.hasRoleAtLeast(axis), viewer)).toBe(gateAdmits);
         expect(guards.decideRole(viewing(viewer), axis)).toBe(gateAdmits);
       });
-      Arr.forEach(viewers, (viewer) => {
+      Array.forEach(viewers, (viewer) => {
         const gateAdmits = Exit.isSuccess(
           runGate(guards.requireOwnerOrRole(member.id, axis), viewer),
         );
@@ -282,8 +282,8 @@ describe("guards and the policy kernel", () => {
     const doc = Entity.entity(Entity.ref("Owned", "doc-1"), {
       attributes: { owner: Entity.entityValue(Entity.ref("User", member.id)) },
     });
-    Arr.forEach(R.values(Axes), (axis) => {
-      Arr.forEach(viewers, (viewer) => {
+    Array.forEach(Record.values(Axes), (axis) => {
+      Array.forEach(viewers, (viewer) => {
         if (Option.isOption(viewer)) return;
         expect(decideWithAuthorizer(viewer, guards.policies.roleAtLeast(axis), doc)).toBe(
           guards.decideRole(Option.some(viewer), axis),
@@ -383,7 +383,7 @@ describe("the viewer seam (SessionContext)", () => {
   });
 
   it("viewerLayer accepts the app's user or an Option of one", () => {
-    Arr.forEach([member, Option.some(member)], (given) => {
+    Array.forEach([member, Option.some(member)], (given) => {
       const layer = SessionContext.viewerLayer(CurrentViewer, given);
       expect(Effect.runSync(Effect.provide(guards.viewer, layer))).toEqual(Option.some(member));
     });

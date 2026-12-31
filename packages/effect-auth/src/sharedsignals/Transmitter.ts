@@ -3,7 +3,7 @@
  * (SSF 1.0 §8), the events sent on them, and their delivery by push (RFC
  * 8935) with retries, off the request that caused them.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -11,7 +11,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -354,7 +354,7 @@ const statusOf = (stream: SsfStream): SsfStatusView => ({
 /** The members a receiver sets besides `delivery`. */
 const readRest = (input: SsfStreamInput) => ({
   ...(input.events_requested !== undefined && {
-    eventsRequested: Arr.dedupe(input.events_requested),
+    eventsRequested: Array.dedupe(input.events_requested),
   }),
   ...(input.description !== undefined && { description: input.description }),
 });
@@ -382,10 +382,10 @@ const make = (
         }),
       );
     }
-    const receiverIds = Arr.map(config.receivers, (receiver) => receiver.id);
+    const receiverIds = Array.map(config.receivers, (receiver) => receiver.id);
     if (
-      Arr.dedupe(receiverIds).length !== receiverIds.length ||
-      Arr.some(config.receivers, (receiver) => Redacted.value(receiver.token).trim() === "")
+      Array.dedupe(receiverIds).length !== receiverIds.length ||
+      Array.some(config.receivers, (receiver) => Redacted.value(receiver.token).trim() === "")
     ) {
       return yield* Effect.die(
         new SsfConfigError({
@@ -468,9 +468,10 @@ const make = (
         "Shared Signals receiver refused a SET",
         response,
       ).pipe(annotated);
+
       const refusal = decodePushError(response.body);
       return response.status === 400 &&
-        Option.exists(refusal, ({ err }) => !Arr.contains(RETRIABLE_ERRORS, err))
+        Option.exists(refusal, ({ err }) => !Array.contains(RETRIABLE_ERRORS, err))
         ? ("dropped" satisfies Outcome)
         : yield* new DeliveryFailed({ message: `The receiver answered ${response.status}` });
     });
@@ -491,6 +492,7 @@ const make = (
         attempts: set.attempts + 1,
         nextAttemptAt: yield* later(backoff),
       });
+
       return "deferred" as const;
     });
 
@@ -503,11 +505,12 @@ const make = (
           attempts: set.attempts,
           nextAttemptAt: yield* later(LEASE_MS),
         });
+
         return held ? yield* attempt(set) : ("held" satisfies Outcome);
       }).pipe(
         Effect.retry({
           schedule: retry,
-          while: (error) => P.isTagged(error, "DeliveryFailed"),
+          while: (error) => Predicate.isTagged(error, "DeliveryFailed"),
         }),
         Effect.flatMap((outcome) => settle(set, outcome)),
         Effect.catchTag("DeliveryFailed", (cause) => defer(set, cause)),
@@ -534,8 +537,9 @@ const make = (
             ),
           { concurrency: FLUSH_CONCURRENCY },
         );
+
         const count = (outcome: Outcome | "deferred") =>
-          Arr.filter(outcomes, (each) => each === outcome).length;
+          Array.filter(outcomes, (each) => each === outcome).length;
         const total = {
           delivered: done.delivered + count("delivered"),
           deferred: done.deferred + count("deferred"),
@@ -560,7 +564,7 @@ const make = (
     const deliveredTo = (stream: SsfStream): ReadonlyArray<string> =>
       stream.eventsRequested === undefined
         ? eventsSupported
-        : Arr.intersection(eventsSupported, stream.eventsRequested);
+        : Array.intersection(eventsSupported, stream.eventsRequested);
 
     /** Store a SET on `stream` and, unless the stream is paused, start pushing it. */
     const enqueue = Effect.fnUntraced(function* (
@@ -611,13 +615,16 @@ const make = (
           acceptsEmail: () => true,
           byIssuerSubject: (iss, sub) =>
             iss === issuer
-              ? Effect.map(users.get(sub), (user) => Arr.map(Option.toArray(user), ({ id }) => id))
+              ? Effect.map(users.get(sub), (user) =>
+                  Array.map(Option.toArray(user), ({ id }) => id),
+                )
               : Effect.succeed([]),
           byOpaqueId: () => Effect.succeed([]),
         },
         named.value,
       );
-      return Option.map(Arr.head(found), (userId) => ({ userId, subject: named.value }));
+
+      return Option.map(Array.head(found), (userId) => ({ userId, subject: named.value }));
     });
 
     /**
@@ -632,6 +639,7 @@ const make = (
       }
       if (!row.value.included) return Option.none();
       const named = yield* userNamed(row.value.subject);
+
       return Option.some(
         Option.match(
           Option.filter(named, (found) => found.userId === userId),
@@ -664,9 +672,9 @@ const make = (
 
     /** Refuse an `iss` or `aud` that is not the stream's own. */
     const checkSupplied = (receiver: SsfStreamReceiver, input: SsfStreamInput) => {
-      const audiences = P.isString(input.aud) ? [input.aud] : (input.aud ?? []);
+      const audiences = Predicate.isString(input.aud) ? [input.aud] : (input.aud ?? []);
       return (input.iss === undefined || input.iss === issuer) &&
-        Arr.every(audiences, (aud) => aud === receiver.audience)
+        Array.every(audiences, (aud) => aud === receiver.audience)
         ? Effect.void
         : Effect.fail(invalid("iss and aud are set by the transmitter"));
     };
@@ -689,6 +697,7 @@ const make = (
       if (header !== undefined && !/^[\x20-\x7e]+$/.test(header)) {
         return yield* invalid("delivery.authorization_header is not a header value");
       }
+
       return {
         endpointUrl,
         ...(header !== undefined && {
@@ -718,15 +727,15 @@ const make = (
         event: Event.SecurityEvent,
         subject: SsfEmitSubject,
       ) {
-        if (!Arr.contains(eventsSupported, event._tag)) {
+        if (!Array.contains(eventsSupported, event._tag)) {
           return yield* Effect.logWarning(
             `[effect-auth] ${event._tag} is not in SsfTransmitterConfig.events, so no stream takes it`,
           );
         }
-        const streams = Arr.filter(yield* store.listActive, (stream) =>
-          Arr.contains(deliveredTo(stream), event._tag),
+        const streams = Array.filter(yield* store.listActive, (stream) =>
+          Array.contains(deliveredTo(stream), event._tag),
         );
-        if (Arr.isReadonlyArrayEmpty(streams)) return yield* Effect.void;
+        if (Array.isReadonlyArrayEmpty(streams)) return yield* Effect.void;
         // One transaction id for the SETs of one event (RFC 8417 §2.2).
         const txn = yield* random.uuidV4();
         return yield* Effect.forEach(
@@ -782,7 +791,7 @@ const make = (
               ),
             { concurrency: 1 },
           ),
-          Arr.head,
+          Array.head,
         ),
       ),
 
@@ -809,11 +818,12 @@ const make = (
             message: `A receiver may hold at most ${MAX_STREAMS_PER_RECEIVER} streams`,
           });
         }
+
         return configurationOf(created.value);
       }),
 
       listStreams: Effect.fn("SsfTransmitter.listStreams")((receiver: SsfStreamReceiver) =>
-        Effect.map(store.listByReceiver(receiver.id), Arr.map(configurationOf)),
+        Effect.map(store.listByReceiver(receiver.id), Array.map(configurationOf)),
       ),
 
       getStream: Effect.fn("SsfTransmitter.getStream")((receiver: SsfStreamReceiver, id: string) =>
@@ -823,6 +833,7 @@ const make = (
       updateStream: Effect.fn("SsfTransmitter.updateStream")(function* (receiver, id, input) {
         yield* checkSupplied(receiver, input);
         const stream = yield* ownStream(receiver, id);
+
         // A receiver is never shown the header, so one that sends its
         // configuration back without it keeps it, for the same endpoint only.
         const kept =
@@ -846,6 +857,7 @@ const make = (
       replaceStream: Effect.fn("SsfTransmitter.replaceStream")(function* (receiver, id, input) {
         yield* checkSupplied(receiver, input);
         const stream = yield* ownStream(receiver, id);
+
         return configurationOf(
           yield* save({
             ...Struct.omit(stream, ["authorizationHeader", "eventsRequested", "description"]),
@@ -881,6 +893,7 @@ const make = (
             ),
           );
         }
+
         return statusOf(saved);
       }),
 

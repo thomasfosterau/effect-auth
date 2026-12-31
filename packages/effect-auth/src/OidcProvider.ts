@@ -19,11 +19,11 @@ import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { HttpClient } from "effect/http";
@@ -1748,7 +1748,7 @@ const exchangeError = (refusal: Exchange.Refusal) => new OidcTokenError(refusal)
 const mayUseGrant = (client: OidcClient, grantType: string): boolean =>
   client.grantTypes?.includes(grantType) ?? !Exchange.isMachineGrant(grantType);
 
-const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(Str.isNonEmpty);
+const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(String.isNonEmpty);
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
 export const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
@@ -1782,6 +1782,7 @@ const pushedRequestsOf = (config: OidcProviderConfig) =>
         message: "Pushed authorization requests need an OidcPushedRequestStore",
       });
     }
+
     return Option.some({
       store: store.value,
       lifetimeMs,
@@ -1818,18 +1819,18 @@ const checkProfile = (
           ...facts,
           requirePKCE: config.requirePKCE ?? true,
           legacyResponseTypes: config.legacyResponseTypes ?? false,
-          clientsWithoutKeys: Arr.filter(clients, (client) => client.jwks === undefined).map(
+          clientsWithoutKeys: Array.filter(clients, (client) => client.jwks === undefined).map(
             (client) => client.clientId,
           ),
-          plainHttpRedirect: Arr.some(clients, (client) =>
-            Arr.some(
+          plainHttpRedirect: Array.some(clients, (client) =>
+            Array.some(
               client.redirectUris,
               (uri) => /^http:/i.test(uri) && !isAllowedRedirectUri(uri),
             ),
           ),
         })
       : [];
-  return Arr.isReadonlyArrayEmpty(problems)
+  return Array.isReadonlyArrayEmpty(problems)
     ? Effect.void
     : Effect.die(
         new OidcProviderConfigError({
@@ -1844,9 +1845,9 @@ const responseSupport = (config: OidcProviderConfig) => {
     legacy: config.legacyResponseTypes ?? false,
     formPost: config.formPostResponseMode ?? false,
   };
-  const beyond = Arr.findFirst(
+  const beyond = Array.findFirst(
     config.trustedClients ?? [],
-    (client) => !support.legacy && Arr.some(client.responseTypes ?? [], Responses.isLegacy),
+    (client) => !support.legacy && Array.some(client.responseTypes ?? [], Responses.isLegacy),
   );
   return Option.match(beyond, {
     onNone: () => Effect.succeed(support),
@@ -1868,6 +1869,7 @@ const pairwiseKeyOf = (pairwise: OidcProviderConfig["pairwiseSubjects"]) =>
         message: `pairwiseSubjects.secret must be at least ${MIN_PAIRWISE_SECRET_BYTES} bytes`,
       });
     }
+
     return Option.some(yield* hmacKey("sha384", secret));
   }).pipe(Effect.orDie);
 
@@ -1902,7 +1904,7 @@ const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, stri
 
 /** The scopes a grant needs consent for: its own, and those covering the claims it asked for. */
 const consentScopesOf = (grant: Pick<OidcAuthorizationCode, "scopes" | "claims">) =>
-  Arr.dedupe([
+  Array.dedupe([
     ...grant.scopes,
     ...Claims.scopesOfClaims([...(grant.claims?.idToken ?? []), ...(grant.claims?.userinfo ?? [])]),
   ]);
@@ -1993,7 +1995,7 @@ const isLoopbackHost = (hostname: string): boolean =>
 /** The scopes `consent` holds at `resource`. */
 const grantedAt = (consent: OidcConsent, resource: string): readonly string[] =>
   Option.match(
-    Arr.findFirst(consent.resources ?? [], (granted) => granted.resource === resource),
+    Array.findFirst(consent.resources ?? [], (granted) => granted.resource === resource),
     { onNone: () => [], onSome: (granted) => granted.scopes },
   );
 
@@ -2013,24 +2015,33 @@ const withGrant = (
   scopes: readonly string[],
   resource: Option.Option<string>,
 ): Pick<OidcConsent, "scopes" | "resources"> => {
-  const held = Option.match(existing, { onNone: () => [], onSome: (c) => c.scopes });
-  const elsewhere = Option.match(existing, { onNone: () => [], onSome: (c) => c.resources ?? [] });
+  const held = Option.match(existing, {
+    onNone: () => [],
+    onSome: (oidcConsent) => oidcConsent.scopes,
+  });
+  const elsewhere = Option.match(existing, {
+    onNone: () => [],
+    onSome: (oidcConsent) => oidcConsent.resources ?? [],
+  });
   const resources = Option.match(resource, {
     onNone: () => elsewhere,
     onSome: (uri) => [
-      ...Arr.filter(elsewhere, (granted) => granted.resource !== uri),
+      ...Array.filter(elsewhere, (granted) => granted.resource !== uri),
       {
         resource: uri,
-        scopes: Arr.dedupe([
-          ...Option.match(existing, { onNone: () => [], onSome: (c) => grantedAt(c, uri) }),
+        scopes: Array.dedupe([
+          ...Option.match(existing, {
+            onNone: () => [],
+            onSome: (oidcConsent) => grantedAt(oidcConsent, uri),
+          }),
           ...scopes,
         ]),
       },
     ],
   });
   return {
-    scopes: Arr.dedupe([...held, ...scopes]),
-    ...(Arr.isReadonlyArrayNonEmpty(resources) && { resources }),
+    scopes: Array.dedupe([...held, ...scopes]),
+    ...(Array.isReadonlyArrayNonEmpty(resources) && { resources }),
   };
 };
 
@@ -2119,8 +2130,8 @@ const isAllowedRedirectUri = (uri: string): boolean => {
   if (parsed.hash !== "" || uri.includes("#")) return false;
   if (parsed.protocol === "https:") return true;
   if (parsed.protocol === "http:") {
-    const h = parsed.hostname;
-    return h === "127.0.0.1" || h === "[::1]" || h === "localhost";
+    const hostname = parsed.hostname;
+    return hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "localhost";
   }
   return false;
 };
@@ -2133,7 +2144,7 @@ const checkRedirectUris = (
   uris: readonly string[],
   grantTypes: ReadonlyArray<string> = ["authorization_code"],
 ): Effect.Effect<void, OidcProviderError> => {
-  if (Arr.isReadonlyArrayEmpty(uris) && grantTypes.includes("authorization_code")) {
+  if (Array.isReadonlyArrayEmpty(uris) && grantTypes.includes("authorization_code")) {
     return Effect.fail(
       new OidcProviderError({
         code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
@@ -2141,7 +2152,7 @@ const checkRedirectUris = (
       }),
     );
   }
-  const badUri = Arr.findFirst(uris, (uri) => !isAllowedRedirectUri(uri));
+  const badUri = Array.findFirst(uris, (uri) => !isAllowedRedirectUri(uri));
   return Option.isSome(badUri)
     ? Effect.fail(
         new OidcProviderError({
@@ -2164,7 +2175,7 @@ const isAllowedDynamicRedirectUri = (uri: string, extraSchemes: readonly string[
   const parsed = result.value;
   if (parsed.hash !== "") return false;
   const scheme = parsed.protocol.slice(0, -1).toLowerCase();
-  if (extraSchemes.some((s) => s.toLowerCase() === scheme)) return true;
+  if (extraSchemes.some((extraScheme) => extraScheme.toLowerCase() === scheme)) return true;
   return isAllowedRedirectUri(uri);
 };
 
@@ -2179,7 +2190,7 @@ const isLoopbackRedirectHost = (hostname: string): boolean =>
 const isReverseDomainScheme = (scheme: string): boolean => {
   const [first = "", ...rest] = scheme.split(".");
   return (
-    Arr.isReadonlyArrayNonEmpty(rest) &&
+    Array.isReadonlyArrayNonEmpty(rest) &&
     /^[a-z][a-z0-9-]*$/.test(first) &&
     // A domain label may start with a digit (`com.1example.app`).
     rest.every((label) => /^[a-z0-9][a-z0-9-]*$/.test(label))
@@ -2204,7 +2215,10 @@ const isAllowedTypedRedirectUri = (
   }
   if (scheme === "https") return true;
   if (scheme === "http") return isLoopbackRedirectHost(parsed.hostname);
-  return isReverseDomainScheme(scheme) || extraSchemes.some((s) => s.toLowerCase() === scheme);
+  return (
+    isReverseDomainScheme(scheme) ||
+    extraSchemes.some((extraScheme) => extraScheme.toLowerCase() === scheme)
+  );
 };
 
 const isApplicationType = (value: string): value is OidcApplicationType =>
@@ -2233,7 +2247,7 @@ const checkRegisteredRedirectUris = (
   extraSchemes: ReadonlyArray<string>,
 ): Effect.Effect<Option.Option<OidcApplicationType>, OidcRegistrationError> =>
   Effect.gen(function* () {
-    if (Arr.isReadonlyArrayEmpty(metadata.redirectUris)) {
+    if (Array.isReadonlyArrayEmpty(metadata.redirectUris)) {
       return yield* new OidcRegistrationError({
         error: "invalid_redirect_uri",
         description: "At least one redirect_uri is required",
@@ -2249,17 +2263,18 @@ const checkRegisteredRedirectUris = (
         onNone: () => !isAllowedDynamicRedirectUri(uri, extraSchemes),
         onSome: (type) => !isAllowedTypedRedirectUri(uri, type, extraSchemes),
       });
-    const badUri = Arr.findFirst(metadata.redirectUris, refused);
+    const badUri = Array.findFirst(metadata.redirectUris, refused);
     if (Option.isSome(badUri)) {
       return yield* new OidcRegistrationError({
         error: "invalid_redirect_uri",
         description: `${redirectRuleText(applicationType)}, without a fragment: ${badUri.value}`,
       });
     }
-    const badLogoutUri = Arr.findFirst(metadata.postLogoutRedirectUris ?? [], refused);
+    const badLogoutUri = Array.findFirst(metadata.postLogoutRedirectUris ?? [], refused);
     if (Option.isSome(badLogoutUri)) {
       return yield* invalidMetadata(`Unacceptable post_logout_redirect_uri: ${badLogoutUri.value}`);
     }
+
     return applicationType;
   });
 
@@ -2417,15 +2432,15 @@ export const make = (
     const matchesSecret = yield* tokenMatcher;
     const sha256Secret = yield* sha256TokenHasher;
     /** Constant-time equality of two strings, through their SHA-256 digests. */
-    const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
-      Effect.zipWith(sha256Secret(a), sha256Secret(b), constantTimeHashEqual);
+    const secretEquals = (left: string, right: string): Effect.Effect<boolean> =>
+      Effect.zipWith(sha256Secret(left), sha256Secret(right), constantTimeHashEqual);
     /** Every digest of each `prefix:<hash>` a record may have been keyed under. */
     const keyedDigests = (prefix: string, hashes: ReadonlyArray<string>) =>
       Effect.map(
         Effect.forEach(hashes, (hash) => secretDigests(`${prefix}:${hash}`), {
           concurrency: "unbounded",
         }),
-        Arr.flatten,
+        Array.flatten,
       );
     /**
      * The key of the record a rotated refresh token leaves: a digest of its own
@@ -2436,11 +2451,11 @@ export const make = (
     const spentCodeKey = (codeHash: string) => hashSecret(`spent-code:${codeHash}`);
     /** The family of every token an authorization code is redeemed for. */
     const codeFamily = (codeHash: string) => hashSecret(`code-family:${codeHash}`);
-    const protectedResources = Arr.map(config.resources ?? [], (entry): OidcProtectedResource =>
-      P.isString(entry) ? { uri: entry, scopes: [] } : entry,
+    const protectedResources = Array.map(config.resources ?? [], (entry): OidcProtectedResource =>
+      Predicate.isString(entry) ? { uri: entry, scopes: [] } : entry,
     );
-    const resources = Arr.map(protectedResources, (r) => r.uri);
-    const badResource = Arr.findFirst(resources, (uri) => !isResourceUri(uri));
+    const resources = Array.map(protectedResources, (protectedResource) => protectedResource.uri);
+    const badResource = Array.findFirst(resources, (uri) => !isResourceUri(uri));
     if (Option.isSome(badResource)) {
       return yield* Effect.die(
         new OidcProviderConfigError({
@@ -2449,7 +2464,9 @@ export const make = (
       );
     }
     /** Every scope a configured resource defines. */
-    const resourceScopes = Arr.dedupe(Arr.flatMap(protectedResources, (r) => r.scopes));
+    const resourceScopes = Array.dedupe(
+      Array.flatMap(protectedResources, (protectedResource) => protectedResource.scopes),
+    );
     /** Whether `resource` names a configured protected resource. */
     const knownResource = (resource: string) => resources.includes(resource);
     const fapi2 = config.profile === "fapi2";
@@ -2470,7 +2487,9 @@ export const make = (
       config.refreshTokenExpiresIn,
     );
     const allowedScopes = config.allowedScopes ?? DEFAULT_OIDC_SCOPES;
-    const clashingScope = Arr.findFirst(resourceScopes, (s) => allowedScopes.includes(s));
+    const clashingScope = Array.findFirst(resourceScopes, (resourceScope) =>
+      allowedScopes.includes(resourceScope),
+    );
     if (Option.isSome(clashingScope)) {
       return yield* Effect.die(
         new OidcProviderConfigError({
@@ -2485,13 +2504,15 @@ export const make = (
      * `allowedScopes`, or is defined by the resource the request names.
      */
     const grantableScopes = (scopes: readonly string[], resource: Option.Option<string>) =>
-      Arr.isReadonlyArrayNonEmpty(scopes) &&
+      Array.isReadonlyArrayNonEmpty(scopes) &&
       scopes.every(
-        (s) =>
-          allowedScopes.includes(s) ||
-          Arr.some(
+        (scope) =>
+          allowedScopes.includes(scope) ||
+          Array.some(
             protectedResources,
-            (r) => Option.contains(resource, r.uri) && r.scopes.includes(s),
+            (protectedResource) =>
+              Option.contains(resource, protectedResource.uri) &&
+              protectedResource.scopes.includes(scope),
           ),
       );
     const dcr = config.dynamicRegistration;
@@ -2505,41 +2526,45 @@ export const make = (
     const trustedClients = HashMap.fromIterable<string, OidcClient>(
       yield* Effect.forEach(
         config.trustedClients ?? [],
-        (c) =>
+        (trustedOidcClient) =>
           Effect.gen(function* () {
             const clientSecretHash =
-              c.clientSecret === undefined
+              trustedOidcClient.clientSecret === undefined
                 ? undefined
-                : yield* hashSecret(Redacted.value(c.clientSecret));
+                : yield* hashSecret(Redacted.value(trustedOidcClient.clientSecret));
+
             return [
-              c.clientId,
+              trustedOidcClient.clientId,
               {
-                clientId: c.clientId,
+                clientId: trustedOidcClient.clientId,
                 ...(clientSecretHash !== undefined && { clientSecretHash }),
-                name: c.name,
-                redirectUris: c.redirectUris,
-                type: c.type ?? "web",
-                skipConsent: c.skipConsent ?? true,
+                name: trustedOidcClient.name,
+                redirectUris: trustedOidcClient.redirectUris,
+                type: trustedOidcClient.type ?? "web",
+                skipConsent: trustedOidcClient.skipConsent ?? true,
                 disabled: false,
                 metadata: {},
                 createdAt: DateTime.makeUnsafe(0),
                 updatedAt: DateTime.makeUnsafe(0),
-                ...(c.jwks !== undefined && {
-                  jwks: c.jwks,
+                ...(trustedOidcClient.jwks !== undefined && {
+                  jwks: trustedOidcClient.jwks,
                   tokenEndpointAuthMethod: "private_key_jwt" as const,
                 }),
-                ...(c.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
-                ...(c.sectorIdentifierUri !== undefined && {
-                  sectorIdentifierUri: c.sectorIdentifierUri,
+                ...(trustedOidcClient.dpopBoundAccessTokens === true && {
+                  dpopBoundAccessTokens: true,
+                }),
+                ...(trustedOidcClient.sectorIdentifierUri !== undefined && {
+                  sectorIdentifierUri: trustedOidcClient.sectorIdentifierUri,
                 }),
                 ...definedKeys({
-                  postLogoutRedirectUris: c.postLogoutRedirectUris,
-                  backchannelLogoutUri: c.backchannelLogoutUri,
-                  frontchannelLogoutUri: c.frontchannelLogoutUri,
-                  frontchannelLogoutSessionRequired: c.frontchannelLogoutSessionRequired,
-                  grantTypes: c.grantTypes,
-                  scope: c.scope,
-                  responseTypes: c.responseTypes,
+                  postLogoutRedirectUris: trustedOidcClient.postLogoutRedirectUris,
+                  backchannelLogoutUri: trustedOidcClient.backchannelLogoutUri,
+                  frontchannelLogoutUri: trustedOidcClient.frontchannelLogoutUri,
+                  frontchannelLogoutSessionRequired:
+                    trustedOidcClient.frontchannelLogoutSessionRequired,
+                  grantTypes: trustedOidcClient.grantTypes,
+                  scope: trustedOidcClient.scope,
+                  responseTypes: trustedOidcClient.responseTypes,
                 }),
               } satisfies OidcClient,
             ] as const;
@@ -2616,6 +2641,7 @@ export const make = (
           return stored;
         }
         const fetched = yield* Cache.get(metadataDocuments.value, clientId);
+
         return Option.map(fetched, ([client]) => client);
       });
 
@@ -2631,6 +2657,7 @@ export const make = (
           expiresAt: DateTime.add(now, { milliseconds: codeExpiresIn }),
           createdAt: now,
         });
+
         return value;
       });
 
@@ -2645,6 +2672,7 @@ export const make = (
         if (Option.isNone(user)) return user;
         if (yield* isInGoodStanding(user.value)) return user;
         yield* tokenStore.deleteByUserId(userId);
+
         return Option.none();
       });
 
@@ -2706,6 +2734,7 @@ export const make = (
         if (Option.isNone(found) || found.value.kind !== "sign_in") return Option.none<number>();
         const spent = yield* codeStore.consume(found.value.codeHash);
         const now = yield* DateTime.now;
+
         return Option.filter(
           spent,
           (record) =>
@@ -2745,6 +2774,7 @@ export const make = (
           expiresAt: DateTime.add(now, { milliseconds: SIGN_IN_LIFETIME_MS }),
           createdAt: now,
         });
+
         return {
           type: "sign_in",
           prompt,
@@ -2788,6 +2818,7 @@ export const make = (
             digests: secretDigests,
             randomToken,
           });
+
           return Option.some(flow);
         }),
     });
@@ -2824,6 +2855,7 @@ export const make = (
                 browserState: state,
                 salt: yield* randomToken(),
               });
+
               return { ...answer, ...Responses.withParameter(answer, "session_state", value) };
             }),
         },
@@ -2881,6 +2913,7 @@ export const make = (
         // Only `prompt=none` promises the client this very user, so only it
         // refuses a hint that proves nothing.
         const matches = yield* hintMatches(request.idTokenHint, client.clientId, subject);
+
         return Option.getOrElse(matches, () => !silent);
       });
 
@@ -2922,12 +2955,13 @@ export const make = (
             ? refuse("login_required")
             : Option.some(yield* sendToSignIn(request, "login"));
         }
+
         const { essentialAcr } = claims;
         const acr = Option.fromUndefinedOr(request.authentication).pipe(
           Option.flatMapNullishOr((proof) => assurance(proof.methods).acr),
         );
         if (
-          Arr.isReadonlyArrayEmpty(essentialAcr) ||
+          Array.isReadonlyArrayEmpty(essentialAcr) ||
           Option.exists(acr, (reached) => essentialAcr.includes(reached))
         ) {
           return Option.none<OidcAuthorizeResult>();
@@ -2947,7 +2981,7 @@ export const make = (
       const { acr, amr } = assurance(proof.methods);
       return {
         authTime: DateTime.makeUnsafe(proof.at),
-        ...(!Arr.isReadonlyArrayEmpty(amr) && { amr }),
+        ...(!Array.isReadonlyArrayEmpty(amr) && { amr }),
         ...(acr !== undefined && { acr }),
       };
     };
@@ -2968,6 +3002,7 @@ export const make = (
           releases("email", "email") || releases("email_verified", "email")
             ? anyEmail(yield* identifierStore.listByUser(user.id))
             : Option.none();
+
         return {
           sub: yield* subjectFor(client, user.id),
           ...Claims.profileClaimsOf(user, config.profileClaims?.(user) ?? {}, releases),
@@ -3005,7 +3040,10 @@ export const make = (
             grant.client,
             user,
             carriesScopes ? grant.scopes : [],
-            Option.match(grant.claims, { onNone: () => [], onSome: (c) => c.idToken }),
+            Option.match(grant.claims, {
+              onNone: () => [],
+              onSome: (oidcGrantedClaims) => oidcGrantedClaims.idToken,
+            }),
           )),
           iss: config.issuer,
           aud: grant.client.clientId,
@@ -3016,10 +3054,11 @@ export const make = (
           }),
           ...(Option.isSome(grant.sid) && { sid: grant.sid.value }),
         };
+
         return (yield* jwt.signIdToken(idTokenClaims, algorithmClaims)).token;
       }).pipe(
-        Effect.catchTag("JwtError", (e) =>
-          Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
+        Effect.catchTag("JwtError", (error) =>
+          Effect.fail(new OidcTokenError({ error: "server_error", description: error.message })),
         ),
       );
 
@@ -3118,7 +3157,7 @@ export const make = (
         // issued gets no tokens, and a refused user's tokens are revoked.
         const foundUser = yield* activeUser(grant.userId).pipe(
           Effect.mapError(
-            (e) => new OidcTokenError({ error: "invalid_grant", description: e.message }),
+            (error) => new OidcTokenError({ error: "invalid_grant", description: error.message }),
           ),
         );
         if (Option.isNone(foundUser)) {
@@ -3206,6 +3245,7 @@ export const make = (
           key: yield* hashSecret(`dpop:${checked.jkt}:${checked.jti}`),
           expiresAt: DateTime.makeUnsafe(checked.expiresAt),
         });
+
         return fresh ? { jkt: checked.jkt } : { failure: "DPoP proof was already used" };
       });
 
@@ -3228,6 +3268,7 @@ export const make = (
           url,
         });
         if ("failure" in spent) return yield* invalidDpopProof(spent.failure);
+
         return Option.some(spent.jkt);
       });
 
@@ -3235,6 +3276,7 @@ export const make = (
     const pushedKey = (client: OidcClient, request: OidcPushRequest) =>
       Effect.gen(function* () {
         const proved = yield* tokenRequestKey(client, request.dpopProof, parEndpoint);
+
         const { dpopJkt } = request.parameters;
         if (Option.isNone(proved)) return Option.fromUndefinedOr(dpopJkt);
         return dpopJkt === undefined || dpopJkt === proved.value
@@ -3270,6 +3312,7 @@ export const make = (
           url: request.url,
           accessToken,
         });
+
         if ("failure" in spent) return Option.some(spent.failure);
         return spent.jkt === record.jkt
           ? Option.none()
@@ -3299,6 +3342,7 @@ export const make = (
           return Option.none();
         }
         if (Option.isNone(yield* activeClient(parent.value.clientId))) return Option.none();
+
         return Option.map(yield* exchangeLineage(parent.value), (rest) => [parent.value, ...rest]);
       });
 
@@ -3317,6 +3361,7 @@ export const make = (
           return Option.some({ ...holder, user: Option.none<Types.User>() });
         }
         const user = yield* activeUser(record.userId);
+
         return Option.map(user, (found) => ({ ...holder, user: Option.some(found) }));
       });
 
@@ -3333,6 +3378,7 @@ export const make = (
           onNone: () => Effect.succeedNone,
           onSome: (actor) => Effect.asSome(Exchange.actClaim(actor, subjectOf)),
         });
+
         return introspection(record, yield* subjectOf(Exchange.principalOf(record)), act);
       });
 
@@ -3367,6 +3413,7 @@ export const make = (
         }
         const holder = yield* activeHolder(record);
         if (Option.isNone(holder)) return yield* invalidToken();
+
         return { record, ...holder.value };
       });
 
@@ -3376,6 +3423,7 @@ export const make = (
         const found = yield* unexpiredAccessToken(accessToken);
         if (Option.isNone(found)) return Option.none<OidcIntrospection>();
         const holder = yield* activeHolder(found.value);
+
         if (Option.isNone(holder)) return Option.none<OidcIntrospection>();
         return Option.some(yield* introspected(holder.value.client, found.value));
       });
@@ -3410,7 +3458,7 @@ export const make = (
       requested: Option.Option<string>,
       granted: Option.Option<string>,
     ): Effect.Effect<Option.Option<string>, OidcTokenError> => {
-      if (Arr.isReadonlyArrayEmpty(resources)) return Effect.succeedNone;
+      if (Array.isReadonlyArrayEmpty(resources)) return Effect.succeedNone;
       if (Option.isNone(requested)) return Effect.succeed(granted);
       if (!knownResource(requested.value)) return Effect.fail(invalidTarget("Unknown resource"));
       if (Option.isSome(granted) && granted.value !== requested.value) {
@@ -3443,6 +3491,7 @@ export const make = (
           yield* tokenStore.deleteByFamily(record.familyId ?? record.tokenHash);
           return yield* invalidGrant("Refresh token revoked");
         }
+
         return issued;
       });
 
@@ -3472,6 +3521,7 @@ export const make = (
           createdAt: now,
           ...definedKeys({ jkt: Option.getOrUndefined(jkt) }),
         });
+
         return {
           accessToken,
           tokenType: Option.isSome(jkt) ? "DPoP" : "Bearer",
@@ -3542,10 +3592,11 @@ export const make = (
               ),
           ),
         );
+
         return {
           type: "code",
           ...authorizationResponse(config.issuer, target, {
-            ...R.getSomes({ code, access_token: accessToken, id_token: idToken }),
+            ...Record.getSomes({ code, access_token: accessToken, id_token: idToken }),
             ...Option.match(token, {
               onNone: () => ({}),
               onSome: ({ expiresIn, scope, tokenType }) => ({
@@ -3575,16 +3626,16 @@ export const make = (
           Option.fromUndefinedOr(request.resource),
           Option.none(),
         );
-        if (Option.isNone(audience) && Arr.isReadonlyArrayNonEmpty(resources)) {
+        if (Option.isNone(audience) && Array.isReadonlyArrayNonEmpty(resources)) {
           return yield* invalidTarget("Missing resource");
         }
         const allowed = machineScopeAllowed(client, audience);
         const grantable = (scope: string) => !isUserScope(scope) && allowed(scope);
         const scopes =
           request.scope === undefined
-            ? Arr.filter(parseScopes(client.scope), grantable)
+            ? Array.filter(parseScopes(client.scope), grantable)
             : parseScopes(request.scope);
-        if (!Arr.every(scopes, grantable)) {
+        if (!Array.every(scopes, grantable)) {
           return yield* new OidcTokenError({
             error: "invalid_scope",
             description: "The client may not be granted a requested scope",
@@ -3611,6 +3662,7 @@ export const make = (
         if (Option.isNone(active)) {
           return yield* invalidGrant(`The ${role} token is invalid or expired`);
         }
+
         return active.value;
       });
 
@@ -3623,6 +3675,7 @@ export const make = (
       Effect.gen(function* () {
         if (request.actorToken === undefined) return Option.none<Entity.EntityRef>();
         const { record } = yield* exchangeable(request.actorToken, "actor");
+
         return record.clientId === client.clientId
           ? Option.some(Exchange.principalOf(record))
           : yield* invalidGrant("The actor token was issued to another client");
@@ -3640,12 +3693,13 @@ export const make = (
     ) =>
       Effect.gen(function* () {
         const allowed = machineScopeAllowed(client, Option.some(target));
-        if (request.scope === undefined) return Arr.filter(held, allowed);
+        if (request.scope === undefined) return Array.filter(held, allowed);
         const requested = parseScopes(request.scope);
-        if (!Arr.every(requested, (scope) => held.includes(scope))) {
+        if (!Array.every(requested, (scope) => held.includes(scope))) {
           return yield* invalidGrant("The subject token does not hold a requested scope");
         }
-        return Arr.every(requested, allowed)
+
+        return Array.every(requested, allowed)
           ? requested
           : yield* new OidcTokenError({
               error: "invalid_scope",
@@ -3700,6 +3754,7 @@ export const make = (
             }),
           }),
         });
+
         return { ...issued, issuedTokenType: Exchange.ACCESS_TOKEN_TYPE };
       });
 
@@ -3765,7 +3820,7 @@ export const make = (
         if (Option.isNone(read)) return yield* invalidClient("Malformed client_assertion");
         const { header, claims } = read.value;
         const subject = claims["sub"];
-        const clientId = request.clientId ?? (P.isString(subject) ? subject : undefined);
+        const clientId = request.clientId ?? (Predicate.isString(subject) ? subject : undefined);
         if (clientId === undefined) return yield* invalidClient("Missing client_id");
         const found = yield* getClient(clientId);
         if (
@@ -3800,6 +3855,7 @@ export const make = (
           expiresAt: DateTime.makeUnsafe(checked.expiresAt),
         });
         if (!fresh) return yield* invalidClient("client_assertion was already used");
+
         return client;
       });
 
@@ -3844,6 +3900,7 @@ export const make = (
             return yield* invalidClient("Invalid client credentials");
           }
         }
+
         return client;
       });
 
@@ -3865,7 +3922,7 @@ export const make = (
       if (client.scope === undefined) return true;
       // Likewise for the scopes it registered for (RFC 7591 §2 `scope`).
       const registered = parseScopes(client.scope);
-      return Arr.every(scopes, (scope) => registered.includes(scope));
+      return Array.every(scopes, (scope) => registered.includes(scope));
     };
 
     /** Whether the request's PKCE and DPoP bindings are well formed and all there. */
@@ -3907,7 +3964,7 @@ export const make = (
       const resource = Option.fromUndefinedOr(request.resource);
       // RFC 8707 §2: a resource the server does not know is refused.
       if (
-        !Arr.isReadonlyArrayEmpty(resources) &&
+        !Array.isReadonlyArrayEmpty(resources) &&
         Option.exists(resource, (uri) => !knownResource(uri))
       ) {
         return Result.fail("invalid_target");
@@ -3920,7 +3977,7 @@ export const make = (
         return Result.fail("invalid_scope");
       }
       // OIDC Core §11: without a code there is no refresh token to ask for.
-      const scopes = issues.code ? asked : Arr.filter(asked, (s) => s !== "offline_access");
+      const scopes = issues.code ? asked : Array.filter(asked, (text) => text !== "offline_access");
       if (!bindingsValid(client, request, type)) return Result.fail("invalid_request");
       const mayAsk = (scope: string) => mayAskFor(client, scope);
       const claims =
@@ -4016,6 +4073,7 @@ export const make = (
             message: "redirect_uri is required",
           });
         }
+
         const request: OidcAuthorizeRequest = {
           ...sent,
           redirectUri,
@@ -4079,6 +4137,7 @@ export const make = (
           expiresAt: DateTime.add(now, { milliseconds: lifetimeMs + SIGN_IN_LIFETIME_MS }),
           createdAt: now,
         });
+
         return { requestUri, expiresIn: Math.floor(lifetimeMs / 1000) } satisfies OidcPushResult;
       });
 
@@ -4106,7 +4165,7 @@ export const make = (
           description: "A valid initial access token is required to register a client",
         });
         if (token === undefined) return yield* invalid;
-        const ok = P.isFunction(required)
+        const ok = Predicate.isFunction(required)
           ? yield* required(token)
           : yield* secretEquals(token, Redacted.value(required));
         if (!ok) return yield* invalid;
@@ -4130,7 +4189,7 @@ export const make = (
         return Option.match(ClientAssertion.publicJwkSetKeys(jwks), {
           onNone: () => Effect.fail(invalidMetadata("jwks must be a JWK Set of public keys")),
           onSome: (keys) =>
-            keys.length <= MAX_CLIENT_KEYS && Arr.every(keys, ClientAssertion.isSigningKey)
+            keys.length <= MAX_CLIENT_KEYS && Array.every(keys, ClientAssertion.isSigningKey)
               ? Effect.succeed({ jwks })
               : Effect.fail(
                   invalidMetadata(
@@ -4171,6 +4230,7 @@ export const make = (
         if (!Option.exists(listed, (uris) => redirectUris.every((uri) => uris.includes(uri)))) {
           return yield* invalidMetadata("sector_identifier_uri must list every redirect URI");
         }
+
         return { sectorIdentifierUri };
       });
 
@@ -4183,7 +4243,10 @@ export const make = (
       metadata: OidcClientMetadata,
     ): Effect.Effect<LogoutMembers, OidcRegistrationError> => {
       const { backchannelLogoutUri } = metadata;
-      if (backchannelLogoutUri === undefined || !Option.exists(logout, (l) => l.backchannel)) {
+      if (
+        backchannelLogoutUri === undefined ||
+        !Option.exists(logout, (left) => left.backchannel)
+      ) {
         return Effect.succeed({});
       }
       return Option.match(refusedLogoutUri(backchannelLogoutUri), {
@@ -4204,7 +4267,10 @@ export const make = (
       metadata: OidcClientMetadata,
     ): Effect.Effect<LogoutMembers, OidcRegistrationError> => {
       const { frontchannelLogoutUri } = metadata;
-      if (frontchannelLogoutUri === undefined || !Option.exists(logout, (l) => l.frontchannel)) {
+      if (
+        frontchannelLogoutUri === undefined ||
+        !Option.exists(logout, (left) => left.frontchannel)
+      ) {
         return Effect.succeed({});
       }
       return Option.match(
@@ -4247,7 +4313,7 @@ export const make = (
       },
     ) =>
       Effect.gen(function* () {
-        if (!Arr.isReadonlyArrayEmpty(postLogoutRedirectUris)) {
+        if (!Array.isReadonlyArrayEmpty(postLogoutRedirectUris)) {
           yield* checkRedirectUris(postLogoutRedirectUris);
         }
         const refusal = Option.orElse(
@@ -4276,7 +4342,7 @@ export const make = (
     const checkedResponseTypes = Effect.fnUntraced(function* (metadata: OidcClientMetadata) {
       const grantTypes = metadata.grantTypes ?? ["authorization_code"];
       const grantable = [...OIDC_DYNAMIC_GRANT_TYPES, ...(responses.legacy ? ["implicit"] : [])];
-      const badGrant = Arr.findFirst(grantTypes, (grant) => !Arr.contains(grantable, grant));
+      const badGrant = Array.findFirst(grantTypes, (grant) => !Array.contains(grantable, grant));
       if (Option.isSome(badGrant)) {
         return yield* invalidMetadata(`Unsupported grant_type: ${badGrant.value}`);
       }
@@ -4285,15 +4351,15 @@ export const make = (
         metadata.responseTypes ?? ["code"],
         (value) =>
           Option.filter(Responses.parseResponseType(value), (type) =>
-            Arr.contains(supported, type),
+            Array.contains(supported, type),
           ).pipe(
             Effect.fromOption,
             Effect.mapError(() => invalidMetadata(`Unsupported response_type: ${value}`)),
           ),
         { concurrency: 1 },
       );
-      const issued = Arr.map(responseTypes, Responses.issuedBy);
-      const usesCode = Arr.some(issued, ({ code }) => code);
+      const issued = Array.map(responseTypes, Responses.issuedBy);
+      const usesCode = Array.some(issued, ({ code }) => code);
       if (usesCode !== grantTypes.includes("authorization_code")) {
         return yield* invalidMetadata(
           usesCode
@@ -4301,18 +4367,19 @@ export const make = (
             : "response_types must include code",
         );
       }
-      if (Arr.some(responseTypes, Responses.isLegacy) && !grantTypes.includes("implicit")) {
+      if (Array.some(responseTypes, Responses.isLegacy) && !grantTypes.includes("implicit")) {
         return yield* invalidMetadata("grant_types must include implicit");
       }
-      if (Arr.isReadonlyArrayEmpty(responseTypes)) {
+      if (Array.isReadonlyArrayEmpty(responseTypes)) {
         return yield* invalidMetadata("response_types must not be empty");
       }
       if (
         metadata.dpopBoundAccessTokens === true &&
-        Arr.some(issued, ({ accessToken }) => accessToken)
+        Array.some(issued, ({ accessToken }) => accessToken)
       ) {
         return yield* invalidMetadata("dpop_bound_access_tokens excludes the token response types");
       }
+
       return { grantTypes, responseTypes };
     });
 
@@ -4329,7 +4396,7 @@ export const make = (
         const applicationType = yield* checkRegisteredRedirectUris(
           // OIDC Registration §2: a client is `web` by default, and a web client
           // sent tokens in the front channel takes them at https URLs alone.
-          Arr.some(responseTypes, Responses.isLegacy)
+          Array.some(responseTypes, Responses.isLegacy)
             ? { applicationType: "web", ...metadata }
             : metadata,
           dcr?.allowedRedirectUriSchemes ?? [],
@@ -4349,10 +4416,10 @@ export const make = (
 
         const scope = metadata.scope ?? dcr?.defaultScope ?? allowedScopes.join(" ");
         const scopes = parseScopes(scope);
-        const badScope = Arr.findFirst(scopes, (s) => !supportedScopes.includes(s));
+        const badScope = Array.findFirst(scopes, (text) => !supportedScopes.includes(text));
         if (Option.isSome(badScope))
           return yield* invalidMetadata(`Unsupported scope: ${badScope.value}`);
-        if (Arr.isReadonlyArrayEmpty(scopes)) {
+        if (Array.isReadonlyArrayEmpty(scopes)) {
           return yield* invalidMetadata("scope must not be empty");
         }
         // An OpenID client reaches the refresh_token grant only with
@@ -4417,13 +4484,14 @@ export const make = (
           }),
         });
         const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
+
         return Option.some([client, document.maxAge] as const);
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Refused a client metadata document").pipe(
             Effect.annotateLogs({
               host: new URL(clientId).host,
-              reason: P.isTagged(error, "MetadataDocumentError")
+              reason: Predicate.isTagged(error, "MetadataDocumentError")
                 ? error.message
                 : error.description,
             }),
@@ -4479,7 +4547,7 @@ export const make = (
       Effect.gen(function* () {
         if (dcr?.policy === undefined) return allowRegistration;
         const verdict = yield* dcr.policy(metadata);
-        const disposition: OidcRegistrationDisposition = P.isBoolean(verdict)
+        const disposition: OidcRegistrationDisposition = Predicate.isBoolean(verdict)
           ? { allow: verdict }
           : verdict;
         if (!disposition.allow) {
@@ -4493,6 +4561,7 @@ export const make = (
             }),
           });
         }
+
         return disposition;
       });
 
@@ -4514,6 +4583,7 @@ export const make = (
             description: "Invalid registration access token",
           });
         }
+
         const client = foundClient.value;
         return client;
       });
@@ -4545,7 +4615,7 @@ export const make = (
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
-      ...(Arr.isReadonlyArrayNonEmpty(introspectionClients) && {
+      ...(Array.isReadonlyArrayNonEmpty(introspectionClients) && {
         introspection_endpoint: introspectionEndpoint,
         introspection_endpoint_auth_methods_supported: authMethodsSupported.filter(
           (method) => method !== "none",
@@ -4615,6 +4685,7 @@ export const make = (
               ...logoutMembers(normalized),
               dynamicallyRegistered: true,
             });
+
             return {
               client,
               ...(clientSecret !== undefined && { clientSecret }),
@@ -4744,6 +4815,7 @@ export const make = (
           createdAt: now,
           updatedAt: now,
         });
+
         return {
           client,
           ...(clientSecret !== undefined && { clientSecret }),
@@ -4862,7 +4934,7 @@ export const make = (
                 codeChallengeMethod: "S256" as const,
               }),
               ...(request.nonce !== undefined && { nonce: request.nonce }),
-              ...(!Arr.isReadonlyArrayEmpty(resources) &&
+              ...(!Array.isReadonlyArrayEmpty(resources) &&
                 request.resource !== undefined && { resource: request.resource }),
               ...(request.authentication !== undefined && {
                 authentication: reportedAuthentication(request.authentication),
@@ -4882,7 +4954,11 @@ export const make = (
               const covered = Option.map(existing, (consent) =>
                 coveredScopes(consent, Option.fromUndefinedOr(codeFields.resource)),
               );
-              if (Option.exists(covered, (held) => consentScopes.every((s) => held.includes(s)))) {
+              if (
+                Option.exists(covered, (held) =>
+                  consentScopes.every((consentScope) => held.includes(consentScope)),
+                )
+              ) {
                 consentNeeded = false;
               }
             }
@@ -4939,7 +5015,11 @@ export const make = (
           const client = yield* getClient(request.clientId).pipe(
             Effect.catchTag("AuthError", () => Effect.succeedNone),
           );
-          if (Option.exists(client, (c) => c.redirectUris.includes(request.redirectUri))) {
+          if (
+            Option.exists(client, (oidcClient) =>
+              oidcClient.redirectUris.includes(request.redirectUri),
+            )
+          ) {
             return yield* answerWithSessionState(sent, refuseTo(targetOf(request), refusal.value));
           }
         }
@@ -4950,6 +5030,7 @@ export const make = (
           startedAt: Option.none(),
           now: yield* Clock.currentTimeMillis,
         });
+
         // An ordinary request needs no record: any sign-in answers it. A pushed
         // one does, to be read again after its `request_uri` has expired.
         const recorded = Option.orElse(page, () => Option.as(pushed, "login" as const));
@@ -5014,7 +5095,10 @@ export const make = (
                 consentScopesOf(pending),
                 Option.fromUndefinedOr(pending.resource),
               ),
-              createdAt: Option.match(existing, { onNone: () => now, onSome: (c) => c.createdAt }),
+              createdAt: Option.match(existing, {
+                onNone: () => now,
+                onSome: (oidcConsent) => oidcConsent.createdAt,
+              }),
               ...Option.match(existing, {
                 onNone: () => ({}),
                 onSome: ({ claims }) => definedKeys({ claims }),
@@ -5226,7 +5310,7 @@ export const make = (
             let effectiveScopes = record.scopes;
             if (request.scope !== undefined) {
               const requested = parseScopes(request.scope);
-              if (requested.some((s) => !record.scopes.includes(s))) {
+              if (requested.some((text) => !record.scopes.includes(text))) {
                 return yield* new OidcTokenError({
                   error: "invalid_scope",
                   description: "Requested scopes exceed those of the original grant",
@@ -5389,6 +5473,7 @@ export const make = (
           request.presentation ?? { scheme: "Bearer" },
           request,
         );
+
         return {
           userId: Option.fromUndefinedOr(record.userId),
           clientId: record.clientId,
@@ -5398,7 +5483,9 @@ export const make = (
           act:
             record.actor === undefined
               ? Option.none()
-              : Option.some(yield* Exchange.actClaim(record.actor, (p) => Effect.succeed(p.id))),
+              : Option.some(
+                  yield* Exchange.actClaim(record.actor, (part) => Effect.succeed(part.id)),
+                ),
         } satisfies OidcAccessTokenInfo;
       }),
 

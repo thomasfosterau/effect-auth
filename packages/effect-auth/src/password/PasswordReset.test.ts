@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { Hooks } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -101,7 +101,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -318,7 +320,7 @@ describe("PasswordResetService", () => {
           expect(sentEmails).toEqual([]);
           // Each is an unknown address: it gets a marker, never a row of Bob's.
           expect(
-            Arr.filter(MutableHashMap.values(resetTokens), (r) => r.userId === bob.id),
+            Array.filter(MutableHashMap.values(resetTokens), (value) => value.userId === bob.id),
           ).toEqual([]);
 
           // Bob's own address still gets Bob's link, at the stored address.
@@ -331,7 +333,7 @@ describe("PasswordResetService", () => {
 
       expect(sentEmails.map((sent) => sent.email)).toEqual(["bob@example.com"]);
       const reset = Option.getOrUndefined(
-        Arr.findFirst(MutableHashMap.values(resetTokens), (r) => r.userId === bob.id),
+        Array.findFirst(MutableHashMap.values(resetTokens), (value) => value.userId === bob.id),
       );
       expect(reset?.userId).toBe(bob.id);
       expect(reset?.email).toBe("bob@example.com");

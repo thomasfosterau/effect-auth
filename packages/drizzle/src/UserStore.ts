@@ -10,8 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type PromotedValue,
@@ -54,7 +54,7 @@ type PromotedFields = { readonly [key: PromotedKey]: PromotedValue | undefined }
 export const selection = (users: UserSchema): UserColumns => {
   // `UserStore` never reads the password hash, even when the mapping names it.
   const { passwordHash: _passwordHash, ...columns } = users.columns;
-  return { ...columns, ...R.mapKeys(users.promoted, promotedKey) };
+  return { ...columns, ...Record.mapKeys(users.promoted, promotedKey) };
 };
 
 /**
@@ -72,16 +72,16 @@ export const userFromRow =
     // SAFETY: `selection` projects each promoted column under its `promotedKey`, and
     // `AuthSchemaSpec` only admits promoted columns that read back as a `PromotedValue`.
     const promotedFields = row as UserRow & PromotedFields;
-    const promoted = R.map(
+    const promoted = Record.map(
       users.promoted,
       (_column, attribute) => promotedFields[promotedKey(attribute)],
     );
-    const attributes = R.filter(
+    const attributes = Record.filter(
       { ...bag, ...promoted },
       // A bag read from JSON holds no `undefined`, so only a promoted column
       // that read back absent or `NULL` is dropped.
       (value, attribute): value is Auth.Types.Json =>
-        value !== undefined && !(R.has(users.promoted, attribute) && value === null),
+        value !== undefined && !(Record.has(users.promoted, attribute) && value === null),
     );
     return {
       id: row.id,
@@ -114,7 +114,7 @@ export const make = (
     ): Effect.Effect<Option.Option<UserRow>, Auth.Errors.AuthError> =>
       query(label, (db) =>
         db.select(projection).from(table).where(eq(column.id, userId)).limit(1).execute(),
-      ).pipe(Effect.map(Arr.head));
+      ).pipe(Effect.map(Array.head));
 
     return {
       get: (userId) => byId(userId, "user.get").pipe(Effect.map(Option.map(toUser))),

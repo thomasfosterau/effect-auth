@@ -6,7 +6,7 @@
  * @module cipher
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
@@ -19,7 +19,7 @@ import {
   Signature,
 } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import { AuthError } from "./Errors.ts";
 
@@ -39,7 +39,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 const utf8 = (data: Uint8Array | string): Uint8Array =>
-  P.isString(data) ? encoder.encode(data) : data;
+  Predicate.isString(data) ? encoder.encode(data) : data;
 
 const NONCE_LENGTH = 12;
 const TAG_LENGTH = 16;
@@ -62,6 +62,7 @@ const sealWith =
         nonce,
         ...(aad !== undefined && { aad }),
       });
+
       const body = sealed.subarray(0, sealed.length - TAG_LENGTH);
       const tag = sealed.subarray(sealed.length - TAG_LENGTH);
       const out = new Uint8Array(NONCE_LENGTH + sealed.length);
@@ -92,6 +93,7 @@ const openWith =
       const opened = yield* Effect.option(
         aead.decrypt(key, joined, { nonce, ...(aad !== undefined && { aad }) }),
       );
+
       if (Option.isNone(opened)) return Option.none();
       return Result.getSuccess(Result.try(() => decoder.decode(opened.value)));
     });
@@ -144,6 +146,7 @@ export const aes256GcmCipher = (
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const key = yield* aesKey(yield* digest.digest(Digest.sha256, encoder.encode(secret)));
+
     const seal = sealWith(aead, random);
     const open = openWith(aead);
     return {
@@ -255,7 +258,8 @@ export const secretSealer = <RK = never, RL = never>(options: {
           const rest = yield* Effect.forEach(yield* previous ?? Effect.succeed([]), aesKey, {
             concurrency: "unbounded",
           });
-          return Arr.prepend(rest, first);
+
+          return Array.prepend(rest, first);
         }).pipe(Effect.provideContext(context)),
       );
     const sha256Keys = yield* keyring(options.key, options.previousKeys);
@@ -275,11 +279,12 @@ export const secretSealer = <RK = never, RL = never>(options: {
         : yield* Effect.cached(Effect.provideContext(options.legacy, context));
     const seal = sealWith(yield* Aead.Aead, yield* SecureRandom.SecureRandom);
     const open = openWith(yield* Aead.Aead);
+
     const allowLegacyPlaintext = options.allowLegacyPlaintext ?? true;
     const aad = (row: string) => encoder.encode(`effect-auth/${options.purpose}\u0000${row}`);
     return {
       seal: (plaintext, row) =>
-        Effect.flatMap(writeKeys, ([k]) => seal(k, plaintext, aad(row))).pipe(
+        Effect.flatMap(writeKeys, ([key]) => seal(key, plaintext, aad(row))).pipe(
           Effect.map((sealed) => writePrefix + sealed),
           Effect.mapError(
             (cause) => new AuthError({ message: `Encryption failed: ${cause.message}`, cause }),
@@ -301,10 +306,11 @@ export const secretSealer = <RK = never, RL = never>(options: {
         // GCM authenticates, so only the key a value was sealed under opens it.
         return Effect.gen(function* () {
           const keys = ring === undefined ? [] : yield* ring;
-          const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
+          const opened = yield* Effect.forEach(keys, (key) => open(key, sealed, aad(row)), {
             concurrency: 1,
           });
-          return Arr.findFirstIndex(opened, Option.isSome).pipe(
+
+          return Array.findFirstIndex(opened, Option.isSome).pipe(
             Option.flatMap((index) =>
               Option.map(Option.flatten(Option.fromUndefinedOr(opened[index])), (plaintext) => ({
                 plaintext,
@@ -580,12 +586,12 @@ export const derToP1363 = (der: Uint8Array, size: number): Option.Option<Uint8Ar
   if (der[0] !== 0x30) return Option.none();
   const length = der[1];
   if (length === undefined || length > 0x7f || length + 2 !== der.length) return Option.none();
-  return Option.flatMap(derInteger(der, 2, size), (r) =>
-    Option.flatMap(derInteger(der, r.next, size), (s) => {
-      if (s.next !== der.length) return Option.none();
+  return Option.flatMap(derInteger(der, 2, size), (result) =>
+    Option.flatMap(derInteger(der, result.next, size), (state) => {
+      if (state.next !== der.length) return Option.none();
       const out = new Uint8Array(size * 2);
-      out.set(r.value, 0);
-      out.set(s.value, size);
+      out.set(result.value, 0);
+      out.set(state.value, size);
       return Option.some(out);
     }),
   );

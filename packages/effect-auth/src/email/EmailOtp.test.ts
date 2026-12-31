@@ -20,9 +20,9 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { SecureRandom } from "effect/crypto";
 import { Hooks, makePlugin, type SendCodeAttempt } from "../Hooks.ts";
 import { testCryptoContext, type TestCryptoServices, testPepper } from "../testing/TestCrypto.ts";
@@ -123,7 +123,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -149,8 +151,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
 };
 
 const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
-  Arr.findFirst(
-    Array.from(MutableHashMap.values(identifierRecords)),
+  Array.findFirst(
+    globalThis.Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
   );
 
@@ -159,6 +161,7 @@ const emailOtpUserStore = {
     Effect.gen(function* () {
       createdWith.push(input.identifier);
       const now = yield* DateTime.now;
+
       const user: User = {
         id: `user-${MutableHashMap.size(users) + 1}`,
         ...(input.name !== undefined && { name: input.name }),
@@ -213,6 +216,7 @@ const emailOtpStore = {
           message: "OTP record not found",
         });
       }
+
       const updated = { ...record, attempts: record.attempts + 1 };
       MutableHashMap.set(otpRecords, recordKey(email, purpose), updated);
       return Option.some(updated.attempts);
@@ -383,6 +387,7 @@ describe("EmailOtpService", () => {
                 const beside = yield* service.check("bound@example.com", otp, "sign-in", {
                   attemptId: sent.attemptId.value,
                 });
+
                 return { bare, other, beside };
               }),
             { requesterBinding: true },
@@ -821,7 +826,7 @@ describe("EmailOtpService", () => {
         expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
         expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
         expect(
-          Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
+          Array.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
         ).toEqual(["user-squat"]);
         expect(yield* apiKeys.listByUserId("user-squat")).toEqual([]);
         expect(
@@ -936,6 +941,7 @@ describe("EmailOtpService", () => {
           const atExpiryResult = yield* service.signIn("edge@example.com", "123456");
           yield* TestClock.adjust("1 millis");
           const expiredResult = yield* Effect.result(service.signIn("late@example.com", "123456"));
+
           return { atExpiry: atExpiryResult, expired: expiredResult };
         }),
         testContext,
@@ -1241,6 +1247,7 @@ describe("EmailOtpService", () => {
             sendVerificationOtp: recordingSend,
             resendCooldown: 0,
           });
+
           return {
             defaulted: yield* sendTwice(defaultService.send("default@example.com", "sign-in")),
             disabled: yield* sendTwice(disabledService.send("repeat@example.com", "sign-in")),
@@ -1251,7 +1258,9 @@ describe("EmailOtpService", () => {
 
       expect(Result.isSuccess(defaulted[0])).toBe(true);
       const refused = defaulted[1];
-      assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
+      assert(
+        Result.isFailure(refused) && Predicate.isTagged(refused.failure, "ResendTooSoonError"),
+      );
       expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
       expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
       expect(disabled.every(Result.isSuccess)).toBe(true);
@@ -1289,6 +1298,7 @@ describe("EmailOtpService", () => {
               resendCooldown: 60_000,
               sendVerificationOtp: recordingSend,
             });
+
             const twice = (email: string) =>
               Effect.all(
                 [
@@ -1315,10 +1325,10 @@ describe("EmailOtpService", () => {
           message: "Please wait before requesting another OTP",
         },
       ]);
-      Arr.forEach([known[1], unknown[1]], (result) => {
+      Array.forEach([known[1], unknown[1]], (result) => {
         expect(result._tag).toBe("Failure");
         assert(Result.isFailure(result));
-        assert(P.isTagged(result.failure, "ResendTooSoonError"));
+        assert(Predicate.isTagged(result.failure, "ResendTooSoonError"));
         expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
         expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
       });
@@ -1557,6 +1567,7 @@ describe("EmailOtpService verification where send hides the account", () => {
           yield* service.send("member@example.com", purpose);
           const knownAddressOps = storeOps.splice(0);
           yield* service.send("missing@example.com", purpose);
+
           return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
         }),
       );
@@ -1597,6 +1608,7 @@ describe("EmailOtpService verification where send hides the account", () => {
             purpose === "sign-in"
               ? yield* Effect.result(service.signIn("member@example.com", otp))
               : yield* Effect.result(service.check("member@example.com", otp, purpose));
+
           return {
             answer: observable(result),
             record: recordOf("member@example.com", purpose)(),
@@ -1644,7 +1656,7 @@ describe("EmailOtpService verification where send hides the account", () => {
         ),
       );
 
-      expect(answers).toEqual(Array.from({ length: maxAttempts + 1 }, () => invalid));
+      expect(answers).toEqual(globalThis.Array.from({ length: maxAttempts + 1 }, () => invalid));
       const reasons = spans
         .filter((span) => span.name === "EmailOtpService.signIn")
         .map((span) => span.attributes.get("auth.otp.failure"));
@@ -1708,6 +1720,7 @@ const attackEmail = (
           const guesses = yield* Effect.forEach([1, 2, 3], () => outcomeOf(guess), {
             concurrency: 1,
           });
+
           return { sent, guesses };
         }),
       { concurrency: 1 },
@@ -1797,6 +1810,7 @@ describe("EmailOtpService wrong codes across resends", () => {
               yield* advanceTime(60_000);
               yield* service.send(member, "sign-in");
               const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
+
               return signedIn.user.id;
             }),
           ),

@@ -3,13 +3,13 @@
  * metadata, the bearer check, and the `401` / `403` challenges that point a
  * client at the authorization server.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
 import {
@@ -99,6 +99,7 @@ export class AccessTokenVerifier extends Context.Service<
     AccessTokenVerifier,
     Effect.gen(function* () {
       const provider = yield* OidcProviderService;
+
       return {
         verify: (accessToken, request) =>
           provider
@@ -179,10 +180,11 @@ const introspect = (
     ) {
       return yield* new InvalidAccessToken({ message: "Invalid or expired access token" });
     }
+
     return {
       userId: answer.principal_type === "client" ? Option.none() : Option.some(sub),
       clientId,
-      scopes: (answer.scope ?? "").split(" ").filter(Str.isNonEmpty),
+      scopes: (answer.scope ?? "").split(" ").filter(String.isNonEmpty),
       audience: aud,
       expiresAt: DateTime.makeUnsafe(exp * 1000),
       act: Option.fromUndefinedOr(answer.act),
@@ -210,18 +212,19 @@ export const validateConfig = (
       url.protocol !== "https:" ||
       url.hash !== "" ||
       url.search !== "" ||
-      Str.endsWith("/")(config.resource) ||
+      String.endsWith("/")(config.resource) ||
       config.resource !== canonical
     ) {
       return yield* new ResourceServerConfigError({
         message: `resource must be a canonical https URI (${canonical})`,
       });
     }
-    if (!Arr.isReadonlyArrayNonEmpty(config.authorizationServers)) {
+    if (!Array.isReadonlyArrayNonEmpty(config.authorizationServers)) {
       return yield* new ResourceServerConfigError({
         message: "authorizationServers must name at least one issuer",
       });
     }
+
     return url;
   });
 
@@ -276,9 +279,9 @@ export const effectiveScopes = (
   const visit = (scope: string): void => {
     if (seen.includes(scope)) return;
     seen.push(scope);
-    Arr.forEach(implications[scope] ?? [], visit);
+    Array.forEach(implications[scope] ?? [], visit);
   };
-  Arr.forEach(granted, visit);
+  Array.forEach(granted, visit);
   return seen;
 };
 
@@ -289,7 +292,7 @@ export const hasScopes = (
   implications?: Readonly<Record<string, ReadonlyArray<string>>>,
 ): boolean => {
   const held = effectiveScopes(granted, implications);
-  return Arr.every(needed, (scope) => held.includes(scope));
+  return Array.every(needed, (scope) => held.includes(scope));
 };
 
 const quote = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -304,11 +307,11 @@ export const challengeHeader = (
     params.push(`error=${quote(challenge.reason)}`);
     params.push(`error_description=${quote(challenge.message)}`);
   }
-  if (Arr.isReadonlyArrayNonEmpty(challenge.scopes)) {
-    params.push(`scope=${quote(Arr.join(challenge.scopes, " "))}`);
+  if (Array.isReadonlyArrayNonEmpty(challenge.scopes)) {
+    params.push(`scope=${quote(Array.join(challenge.scopes, " "))}`);
   }
   const scheme = config.requireDpop === true ? "DPoP" : "Bearer";
-  return `${scheme} ${Arr.join(params, ", ")}`;
+  return `${scheme} ${Array.join(params, ", ")}`;
 };
 
 /** The `401` or `403` answering a challenge, `no-store`. */
@@ -330,7 +333,7 @@ export const challengeResponse = (
  * from the request, and accept a proof made for that host.
  */
 const requestUrl = (resource: string, path: string): string =>
-  new URL(resource).origin + (Str.startsWith("/")(path) ? path : `/${path}`);
+  new URL(resource).origin + (String.startsWith("/")(path) ? path : `/${path}`);
 
 const challenge = (
   reason: ResourceServerChallenge["reason"],
@@ -344,7 +347,7 @@ const presentedToken = (request: HttpServerRequest.HttpServerRequest) => {
   const space = header.indexOf(" ");
   const scheme = space === -1 ? header : header.slice(0, space);
   const token = space === -1 ? "" : header.slice(space + 1);
-  const kind = Str.toLowerCase(scheme);
+  const kind = String.toLowerCase(scheme);
   if (token === "" || (kind !== "bearer" && kind !== "dpop")) return Option.none();
   const dpopProof = request.headers["dpop"];
   return Option.some({
@@ -393,6 +396,7 @@ export const authenticate = (
     if (!hasScopes(grant.scopes, scopes, config.scopeImplications)) {
       return yield* challenge("insufficient_scope", "The access token lacks a scope", scopes);
     }
+
     return grant;
   });
 
@@ -429,6 +433,7 @@ export const middleware = (
     Effect.gen(function* () {
       yield* validateConfig(config).pipe(Effect.orDie);
       const verifier = yield* AccessTokenVerifier;
+
       return (httpEffect) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;

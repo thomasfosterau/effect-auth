@@ -7,7 +7,7 @@
  */
 
 import { asc, desc, eq, gt } from "drizzle-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -81,7 +81,7 @@ export const make = (
           .where(eq(records.sequence, sequence))
           .limit(1)
           .execute(),
-      ).pipe(Effect.map(Arr.isReadonlyArrayNonEmpty));
+      ).pipe(Effect.map(Array.isReadonlyArrayNonEmpty));
 
     return {
       append: (record) =>
@@ -92,7 +92,10 @@ export const make = (
           }).pipe(Effect.result),
           Result.match({
             onSuccess: (written) =>
-              Effect.map(affectedRows("audit.append", Effect.succeed(written)), (n) => n > 0),
+              Effect.map(
+                affectedRows("audit.append", Effect.succeed(written)),
+                (count) => count > 0,
+              ),
             onFailure: (error) =>
               Effect.flatMap(taken(record.sequence), (isTaken) =>
                 isTaken ? Effect.succeed(false) : Effect.fail(error),
@@ -101,7 +104,7 @@ export const make = (
         ),
       head: query("audit.head", (db) =>
         db.select(recordColumns).from(records).orderBy(desc(records.sequence)).limit(1).execute(),
-      ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toRecord))),
+      ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toRecord))),
       records: (after, limit) =>
         query("audit.records", (db) =>
           db
@@ -111,7 +114,7 @@ export const make = (
             .orderBy(asc(records.sequence))
             .limit(limit)
             .execute(),
-        ).pipe(Effect.map(Arr.map(toRecord))),
+        ).pipe(Effect.map(Array.map(toRecord))),
       appendCheckpoint: (checkpoint) =>
         query("audit.appendCheckpoint", (db) => {
           const insert = db
@@ -131,7 +134,7 @@ export const make = (
                 .execute(),
             ).pipe(
               Effect.flatMap((rows) =>
-                Arr.isReadonlyArrayNonEmpty(rows) ? Effect.void : Effect.fail(error),
+                Array.isReadonlyArrayNonEmpty(rows) ? Effect.void : Effect.fail(error),
               ),
             ),
           ),
@@ -145,7 +148,7 @@ export const make = (
             .orderBy(asc(checkpoints.sequence))
             .limit(limit)
             .execute(),
-        ).pipe(Effect.map(Arr.map(toCheckpoint))),
+        ).pipe(Effect.map(Array.map(toCheckpoint))),
     } satisfies typeof Auth.AuditLog.AuditStore.Service;
   });
 

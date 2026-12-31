@@ -7,7 +7,7 @@
  * is the public `./testing` subpath).
  */
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
 
@@ -37,7 +37,7 @@ export const expectSpecJson = async (
 ): Promise<typeof JsonObject.Type> => {
   expect(mediaTypeOf(response)).toEqual(Option.some(mediaType));
   const body = Schema.decodeUnknownSync(JsonObject)(await response.json());
-  expect(members.filter((member) => !P.hasProperty(body, member))).toEqual([]);
-  expect(JSON_API_MEMBERS.filter((member) => P.hasProperty(body, member))).toEqual([]);
+  expect(members.filter((member) => !Predicate.hasProperty(body, member))).toEqual([]);
+  expect(JSON_API_MEMBERS.filter((member) => Predicate.hasProperty(body, member))).toEqual([]);
   return body;
 };

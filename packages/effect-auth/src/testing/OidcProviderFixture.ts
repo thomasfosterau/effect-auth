@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { HttpClient } from "effect/http";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
 import { type JwtAlgorithm, JwtKeyStore, JwtService } from "../Jwt.ts";
 import { generatePKCE } from "../oauth/OAuth.ts";
@@ -143,6 +143,7 @@ export const exchangeCode = (
       codeChallengeMethod: "S256",
       ...authorize,
     });
+
     const redirect = new URL(authorized.redirectTo);
     const token = (more: Partial<OidcProvider.OidcTokenRequest>) =>
       service.token({
@@ -171,9 +172,9 @@ export const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.match(effect, {
       onSuccess: () => "succeeded",
       onFailure: (error) =>
-        P.hasProperty(error, "error") && P.isString(error.error)
+        Predicate.hasProperty(error, "error") && Predicate.isString(error.error)
           ? error.error
-          : P.hasProperty(error, "message") && P.isString(error.message)
+          : Predicate.hasProperty(error, "message") && Predicate.isString(error.message)
             ? error.message
             : "other",
     }),

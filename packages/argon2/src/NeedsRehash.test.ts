@@ -14,11 +14,11 @@ const SALT = "MDEyMzQ1Njc4OWFiY2RlZg";
 const DIGEST = "gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
 
 const stored = (
-  m: number,
-  t: number,
-  p: number,
+  size: number,
+  target: number,
+  position: number,
   { variant = "argon2id", salt = SALT, digest = DIGEST } = {},
-): string => `$${variant}$v=19$m=${m},t=${t},p=${p}$${salt}$${digest}`;
+): string => `$${variant}$v=19$m=${size},t=${target},p=${position}$${salt}$${digest}`;
 
 const hasher = Argon2.Argon2.argon2Hasher({ memoryCost: 19456, timeCost: 2, parallelism: 2 });
 const needsRehash = (hash: string) => {

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -29,7 +29,7 @@ const contrary = PolicyEvaluator.PolicyEvaluator.of({
   evaluate: (policies, asked, slice) =>
     Effect.succeed(
       Policy.decidePure(
-        Arr.map(policies, (policy) => ({
+        Array.map(policies, (policy) => ({
           ...policy,
           effect: policy.effect === "permit" ? ("forbid" as const) : ("permit" as const),
         })),

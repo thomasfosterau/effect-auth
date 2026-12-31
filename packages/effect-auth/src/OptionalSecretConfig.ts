@@ -11,10 +11,10 @@
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 
 const setButEmpty = (name: string) =>
   Config.fail(
@@ -35,8 +35,8 @@ const recordKeys = (path: ConfigProvider.Path): Config.Config<ReadonlyArray<stri
     const seen: Array<string> = [];
     const key = Schema.String.check(
       Schema.makeFilter(
-        (k: string) => {
-          seen.push(k);
+        (text: string) => {
+          seen.push(text);
           return true;
         },
         {
@@ -70,10 +70,10 @@ const hasArrayChildren = (path: ConfigProvider.Path): Config.Config<boolean> =>
  * that `fromEnv` builds.
  */
 const isPresentButEmpty = (name: string): Config.Config<boolean> => {
-  const segments = Str.split(name, "_");
+  const segments = String.split(name, "_");
   const candidates: ReadonlyArray<readonly [ConfigProvider.Path, string]> = [
     [[], name],
-    [Arr.initNonEmpty(segments), Arr.lastNonEmpty(segments)],
+    [Array.initNonEmpty(segments), Array.lastNonEmpty(segments)],
   ];
   return Config.all(
     candidates.map(([parent, key]) =>
@@ -84,7 +84,7 @@ const isPresentButEmpty = (name: string): Config.Config<boolean> => {
       ]).pipe(
         Config.map(
           ([siblings, below, belowArray]) =>
-            Arr.contains(siblings, key) && Arr.isReadonlyArrayEmpty(below) && !belowArray,
+            Array.contains(siblings, key) && Array.isReadonlyArrayEmpty(below) && !belowArray,
         ),
       ),
     ),

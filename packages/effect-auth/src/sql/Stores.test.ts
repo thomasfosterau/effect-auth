@@ -7,9 +7,9 @@ import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlConnection, SqlError, Statement } from "effect/sql";
@@ -49,7 +49,7 @@ const driverError = (cause: unknown): SqlError.SqlError =>
   new SqlError.SqlError({
     reason: new SqlError.UnknownError({
       cause,
-      message: P.isError(cause) ? cause.message : "sqlite error",
+      message: Predicate.isError(cause) ? cause.message : "sqlite error",
     }),
   });
 
@@ -176,6 +176,7 @@ const sqlite: StoreEngine = {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ name: string }>`
       SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'auth_%' ORDER BY name`;
+
     return rows.map((row) => row.name);
   }),
   columnTypes: (table) =>
@@ -185,7 +186,8 @@ const sqlite: StoreEngine = {
         readonly name: string;
         readonly type: string;
       }>`PRAGMA table_info(${sql.literal(table)})`;
-      return R.fromEntries(rows.map((row) => [row.name, row.type.toUpperCase()]));
+
+      return Record.fromEntries(rows.map((row) => [row.name, row.type.toUpperCase()]));
     }),
 };
 
@@ -250,6 +252,7 @@ const pgliteEngine = (name: string, int8?: (text: string) => bigint | string): S
         SELECT table_name AS name FROM information_schema.tables
         WHERE table_schema = current_schema() AND left(table_name, 5) = 'auth_'
         ORDER BY table_name`;
+
       return rows.map((row) => row.name);
     }),
     columnTypes: (table) =>
@@ -258,7 +261,8 @@ const pgliteEngine = (name: string, int8?: (text: string) => bigint | string): S
         const rows = yield* sql<{ readonly name: string; readonly type: string }>`
           SELECT column_name AS name, data_type AS type FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name = ${table}`;
-        return R.fromEntries(rows.map((row) => [row.name, row.type.toUpperCase()]));
+
+        return Record.fromEntries(rows.map((row) => [row.name, row.type.toUpperCase()]));
       }),
   };
 };
@@ -284,6 +288,7 @@ const makeUser = (email: string) =>
         now: DateTime.nowUnsafe(),
       }),
     );
+
     return user;
   });
 
@@ -472,6 +477,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* store.deleteByUserId("user-1");
               const missing = yield* store.get("sess-1");
               const other = yield* store.listByUserId("user-2");
+
               return { loaded, updated, listed, missing, other };
             }),
           ),
@@ -480,8 +486,8 @@ const storeContract = (engine: StoreEngine): void => {
         expect(result.loaded.expiresAt).toSatisfy(DateTime.isDateTime);
         expect(result.updated.attributes).toEqual({ device: "phone" });
         expect(
-          Arr.sort(
-            result.listed.map((s) => s.id),
+          Array.sort(
+            result.listed.map((state) => state.id),
             Order.String,
           ),
         ).toEqual(["sess-1", "sess-2"]);
@@ -509,6 +515,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const missing = yield* users.get("nope");
                 yield* emailPassword.clearPasswordHash(created.id);
                 const cleared = yield* emailPassword.getPasswordHash(created.id);
+
                 return { created, byEmail, missingEmail, hash, loaded, missing, cleared };
               }),
             ),
@@ -541,6 +548,7 @@ const storeContract = (engine: StoreEngine): void => {
               const loaded = yield* store.get(created.id);
               yield* store.delete(created.id);
               const gone = yield* store.get(created.id);
+
               return { updated, loaded, gone };
             }),
           ),
@@ -566,6 +574,7 @@ const storeContract = (engine: StoreEngine): void => {
                 yield* sql`INSERT INTO auth_user_roles (user_id, role) VALUES (${gone.id}, 'editor')`;
                 yield* sql`INSERT INTO auth_user_roles (user_id, role) VALUES (${kept.id}, 'admin')`;
                 yield* store.delete(gone.id);
+
                 const roles = (userId: string) =>
                   sql<{ role: string }>`SELECT role FROM auth_user_roles WHERE user_id = ${userId}`;
                 return { gone: yield* roles(gone.id), kept: yield* roles(kept.id) };
@@ -618,6 +627,7 @@ const storeContract = (engine: StoreEngine): void => {
                   user.id,
                 );
                 const failure = yield* Effect.flip(sql.withTransaction(purge));
+
                 return {
                   failure: failure.message,
                   keys: (yield* apiKeys.listByUserId(user.id)).length,
@@ -674,6 +684,7 @@ const storeContract = (engine: StoreEngine): void => {
                   createdAt: now,
                 };
                 yield* teams.addTeamMember(teamMember);
+
                 return {
                   slug: yield* failureTag(
                     organizations.createOrganization({ ...organization, id: crypto.randomUUID() }),
@@ -720,6 +731,7 @@ const storeContract = (engine: StoreEngine): void => {
                 createdAt: DateTime.makeUnsafe(2000),
                 updatedAt: DateTime.makeUnsafe(2000),
               });
+
               return { first, replaced, roles: yield* orgRoles.listOrgRoles("org-1") };
             }),
           ),
@@ -763,6 +775,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const pending = yield* domains.create(claim("org-1", "pending"));
                 yield* domains.create(claim("org-2", "pending"));
                 const verified = yield* domains.create(claim("org-3", "verified"));
+
                 return {
                   sameOrganization: yield* failureTag(domains.create(claim("org-1", "pending"))),
                   secondVerified: yield* failureTag(
@@ -840,6 +853,7 @@ const storeContract = (engine: StoreEngine): void => {
                   },
                   user.id,
                 );
+
                 return {
                   memberships: yield* members.listMembersByUser(user.id),
                   teams: yield* teams.listTeamsForMember(organization.id, user.id),
@@ -862,6 +876,7 @@ const storeContract = (engine: StoreEngine): void => {
               const created = yield* makeUser("c@example.com");
               yield* store.setPasswordHash(created.id, "reset-hash");
               const hash = yield* emailPassword.getPasswordHash(created.id);
+
               return { hash };
             }),
           ),
@@ -884,6 +899,7 @@ const storeContract = (engine: StoreEngine): void => {
                 Auth.Entity.ref("User", "user-2"),
                 Auth.Entity.ref("Widget", "w-1"),
               ]);
+
               return { slice: Auth.Entity.slice(resolved), resolved };
             }),
           ),
@@ -891,7 +907,7 @@ const storeContract = (engine: StoreEngine): void => {
         const { slice, resolved } = result;
         // Only `User::` references are answered; the Widget is omitted.
         expect(
-          Arr.sort(
+          Array.sort(
             resolved.map((entity) => entity.ref.id),
             Order.String,
           ),
@@ -933,6 +949,7 @@ const storeContract = (engine: StoreEngine): void => {
               const slice = Auth.Entity.slice(
                 yield* resolver.resolve([Auth.Entity.ref("User", "user-1")]),
               );
+
               const decide = (userId: string, action: string) =>
                 Auth.Policy.decide<never, never>(
                   policies,
@@ -977,6 +994,7 @@ const storeContract = (engine: StoreEngine): void => {
               );
               const blocked = yield* increment("u", 60, now + 90_000);
               const reopened = yield* increment("u", 60, now + 120_000);
+
               return { first, second, blocked, reopened };
             }),
           ),
@@ -1005,6 +1023,7 @@ const storeContract = (engine: StoreEngine): void => {
                 VALUES (${"joined-user"}, ${"Ada"}, ${null}, ${"$argon2id$secret"}, ${'{"role":"admin"}'}, ${1_000}, ${2_000})`;
               yield* sessions.create(joinedReadSession("joined-session", "joined-user"));
               yield* sessions.create(joinedReadSession("orphan-session", "no-such-user"));
+
               return {
                 joined: yield* reader.get("joined-session"),
                 orphan: yield* reader.get("orphan-session"),
@@ -1065,6 +1084,7 @@ const storeContract = (engine: StoreEngine): void => {
               const restarted = yield* store.increment("k", 60);
               yield* store.delete("k");
               const deleted = yield* store.get("k");
+
               return { before, first, second, afterSet, freshSet, restarted, deleted };
             }),
           ),
@@ -1095,6 +1115,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* store.deleteByUserId("user-1");
               const two = yield* store.get("ev-2");
               const three = yield* store.get("ev-3");
+
               return { loaded, deleted, two, three };
             }),
           ),
@@ -1116,6 +1137,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* store.create(verificationAt("ev-new", "user-1", 3_000));
               yield* store.create(verificationAt("ev-mid", "user-1", 2_000));
               yield* store.create(verificationAt("ev-other", "user-2", 9_000));
+
               return {
                 latest: yield* store.getLatestByUserId("user-1"),
                 none: yield* store.getLatestByUserId("user-3"),
@@ -1150,13 +1172,14 @@ const storeContract = (engine: StoreEngine): void => {
               const loaded = yield* store.get(bytes);
               yield* store.delete(bytes);
               const missing = yield* store.get(bytes);
+
               return { loaded, missing };
             }),
           ),
         );
-        expect(Array.from(Option.getOrUndefined(result.loaded)?.challenge ?? [])).toEqual([
-          0, 1, 2, 250, 255,
-        ]);
+        expect(
+          globalThis.Array.from(Option.getOrUndefined(result.loaded)?.challenge ?? []),
+        ).toEqual([0, 1, 2, 250, 255]);
         expect(Option.getOrUndefined(result.loaded)?.ceremony).toBe("authentication");
         expect(Option.getOrUndefined(result.loaded)?.userId).toBeUndefined();
         expect(Option.isNone(result.missing)).toBe(true);
@@ -1177,6 +1200,7 @@ const storeContract = (engine: StoreEngine): void => {
             VALUES ('AQID', ${expiresAt}, 'victim'), ('BAUG', ${expiresAt}, NULL)`;
               yield* sql`INSERT INTO auth_webauthn_challenge_ceremonies (challenge, ceremony)
             VALUES ('BAUG', 'login')`;
+
               return [
                 yield* store.get(new Uint8Array([1, 2, 3])),
                 yield* store.get(new Uint8Array([4, 5, 6])),
@@ -1212,13 +1236,14 @@ const storeContract = (engine: StoreEngine): void => {
               const byUser = yield* store.listByUserId("user-1");
               yield* store.delete("cred-1");
               const missing = yield* store.get("cred-1");
+
               return { loaded, byCredentialId, updated, byUser, missing };
             }),
           ),
         );
-        expect(Array.from(Option.getOrUndefined(result.loaded)?.publicKey ?? [])).toEqual([
-          9, 8, 7,
-        ]);
+        expect(
+          globalThis.Array.from(Option.getOrUndefined(result.loaded)?.publicKey ?? []),
+        ).toEqual([9, 8, 7]);
         expect(Option.getOrUndefined(result.loaded)?.transports).toEqual(["internal", "hybrid"]);
         expect(Option.getOrUndefined(result.loaded)?.name).toBe("MacBook");
         expect(Option.getOrUndefined(result.byCredentialId)?.id).toBe("cred-1");
@@ -1248,6 +1273,7 @@ const storeContract = (engine: StoreEngine): void => {
                   backupEligible: true,
                   backupState: false,
                 });
+
                 return {
                   legacy: legacy.value,
                   updated: Option.getOrUndefined(yield* store.get("legacy-cred")),
@@ -1286,6 +1312,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* store.create({ ...state, returnTo: "/dashboard" });
               const loaded = yield* store.consume("st-1");
               const missing = yield* store.consume("st-1");
+
               return { loaded, missing };
             }),
           ),
@@ -1315,6 +1342,7 @@ const storeContract = (engine: StoreEngine): void => {
               const { linkUserId: _, ...signIn } = state;
               yield* store.create(signIn);
               const replaced = yield* store.consume("st-link");
+
               return { link, replaced, signIn };
             }),
           ),
@@ -1339,13 +1367,13 @@ const storeContract = (engine: StoreEngine): void => {
               const store = yield* Auth.OAuth.OAuthStateStore;
               yield* store.create(state);
               return yield* Effect.all(
-                Arr.makeBy(4, () => store.consume("st-race")),
+                Array.makeBy(4, () => store.consume("st-race")),
                 { concurrency: "unbounded" },
               );
             }),
           ),
         );
-        expect(Arr.getSomes(results)).toEqual([state]);
+        expect(Array.getSomes(results)).toEqual([state]);
       }),
     );
 
@@ -1392,6 +1420,7 @@ const storeContract = (engine: StoreEngine): void => {
               const noPassword = yield* store.hasPassword(user.id);
               yield* emailPassword.setPasswordHash(user.id, "hash");
               const withPassword = yield* store.hasPassword(user.id);
+
               return { loaded, updated, linked, afterUnlink, deleted, noPassword, withPassword };
             }),
           ),
@@ -1422,6 +1451,7 @@ const storeContract = (engine: StoreEngine): void => {
               const missing = yield* Effect.flip(store.getUser("nope"));
               assert(store.updateUser !== undefined, "the SQL store implements updateUser");
               const renamed = yield* store.updateUser(created.id, { name: "Renamed" });
+
               return { created, loaded, missing, renamed };
             }),
           ),
@@ -1448,6 +1478,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* store.deleteByUserId("user-1");
               const two = yield* store.get("pr-2");
               const three = yield* store.get("pr-3");
+
               return { loaded, two, three };
             }),
           ),
@@ -1474,6 +1505,7 @@ const storeContract = (engine: StoreEngine): void => {
               const two = yield* store.get("ml-2");
               const three = yield* store.get("ml-3");
               const { user } = yield* userStore.createUser({ name: "Magic User" });
+
               return { loaded, two, three, user };
             }),
           ),
@@ -1511,6 +1543,7 @@ const storeContract = (engine: StoreEngine): void => {
               const deleted = yield* store.get("otp@example.com", "sign-in");
               const missingIncrement = yield* store.incrementAttempts("otp@example.com", "sign-in");
               const { user } = yield* userStore.createUser({ name: "OTP User" });
+
               return { attempts1, attempts2, replaced, other, deleted, missingIncrement, user };
             }),
           ),
@@ -1556,6 +1589,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* otps.upsert(otp("live@example.com", now + 300_000));
               const purged = yield* Sql.purgeExpired;
               const again = yield* Sql.purgeExpired;
+
               return {
                 purged,
                 again,
@@ -1632,6 +1666,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const left = yield* Effect.forEach(entries, (entry) => store.get(entry.key), {
                   concurrency: 1,
                 });
+
                 return { purged, again, left };
               }).pipe(Effect.provide(TestClock.layer())),
             ),
@@ -1653,11 +1688,11 @@ const storeContract = (engine: StoreEngine): void => {
       () =>
         Effect.gen(function* () {
           const now = 1_000_000;
-          const stale = Arr.makeBy(5, (i): Auth.RateLimit.RateLimitEntry => ({
-            key: `bounded-stale-${i}`,
+          const stale = Array.makeBy(5, (index): Auth.RateLimit.RateLimitEntry => ({
+            key: `bounded-stale-${index}`,
             count: 1,
             resetAt: now - 60_000,
-            ...definedKeys({ blockedUntil: i % 2 !== 0 ? now - 1 : undefined }),
+            ...definedKeys({ blockedUntil: index % 2 !== 0 ? now - 1 : undefined }),
           }));
           const kept: ReadonlyArray<Auth.RateLimit.RateLimitEntry> = [
             { key: "bounded-open", count: 2, resetAt: now + 1 },
@@ -1679,11 +1714,11 @@ const storeContract = (engine: StoreEngine): void => {
                   },
                 );
                 yield* Effect.forEach(
-                  Arr.range(0, 2),
-                  (i) =>
+                  Array.range(0, 2),
+                  (index) =>
                     links.create({
-                      token: `bounded-link-${i}`,
-                      email: `link-${i}@example.com`,
+                      token: `bounded-link-${index}`,
+                      email: `link-${index}@example.com`,
                       createdAt: DateTime.makeUnsafe(0),
                       expiresAt: DateTime.makeUnsafe(now - 1),
                     }),
@@ -1704,7 +1739,7 @@ const storeContract = (engine: StoreEngine): void => {
                   { concurrency: 1, discard: true },
                 );
                 const ticks = yield* Effect.forEach(
-                  Arr.range(1, 4),
+                  Array.range(1, 4),
                   () => Sql.purgeExpiredWith({ limit: 2 }),
                   { concurrency: 1 },
                 );
@@ -1715,6 +1750,7 @@ const storeContract = (engine: StoreEngine): void => {
                     concurrency: 1,
                   },
                 );
+
                 return { ticks, left };
               }).pipe(Effect.provide(TestClock.layer())),
             ),
@@ -1740,11 +1776,11 @@ const storeContract = (engine: StoreEngine): void => {
                 yield* TestClock.setTime(now);
                 const store = yield* Auth.RateLimit.RateLimitStore;
                 yield* Effect.forEach(
-                  Arr.range(0, 4),
-                  (i) =>
+                  Array.range(0, 4),
+                  (index) =>
                     store.set(
-                      `unbounded-${i}`,
-                      { key: `unbounded-${i}`, count: 1, resetAt: now - 1 },
+                      `unbounded-${index}`,
+                      { key: `unbounded-${index}`, count: 1, resetAt: now - 1 },
                       60,
                     ),
                   { concurrency: 1, discard: true },
@@ -1755,6 +1791,7 @@ const storeContract = (engine: StoreEngine): void => {
                   (limit) => Effect.flip(Sql.purgeExpiredWith({ limit })),
                   { concurrency: 1 },
                 );
+
                 return { unbounded, refused: refused.map((error) => error._tag) };
               }).pipe(Effect.provide(TestClock.layer())),
             ),
@@ -1835,6 +1872,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const companions = yield* sql<{ readonly n: number | string | bigint }>`
             SELECT (SELECT COUNT(*) FROM auth_webauthn_challenge_ceremonies)
               + (SELECT COUNT(*) FROM auth_pending_multi_factor_attempts) AS n`;
+
                 return {
                   purged,
                   again: yield* Sql.purgeExpired,
@@ -1901,6 +1939,7 @@ const storeContract = (engine: StoreEngine): void => {
                 );
                 const byDefault = yield* Sql.purgeExpired;
                 const shorter = yield* Sql.purgeExpiredWith({ otpFailureRetention: "1 hour" });
+
                 return {
                   byDefault,
                   shorter,
@@ -1950,6 +1989,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const attempts = yield* sql<{
                   readonly key: string;
                 }>`SELECT key FROM auth_account_lockout_attempts ORDER BY key`;
+
                 return { purged, left, attempts: attempts.map((row) => row.key) };
               }).pipe(Effect.provide(TestClock.layer())),
             ),
@@ -1976,6 +2016,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const first = yield* Sql.purgeExpired;
                 yield* TestClock.setTime(2 * day + 1);
                 const second = yield* Sql.purgeExpired;
+
                 return { first, second };
               }).pipe(Effect.provide(TestClock.layer())),
             ),
@@ -2052,6 +2093,7 @@ const storeContract = (engine: StoreEngine): void => {
               yield* pendingStore.create(pending);
               const recreatedAttempt = yield* pendingStore.recordFailedAttempt("p2f-1");
               yield* pendingStore.delete("p2f-1");
+
               return {
                 before,
                 created,
@@ -2118,11 +2160,11 @@ const storeContract = (engine: StoreEngine): void => {
         yield* Effect.promise(() =>
           run(
             Effect.forEach(
-              R.toEntries(timestampColumns),
+              Record.toEntries(timestampColumns),
               ([table, columns]) =>
                 engine.columnTypes(table).pipe(
                   Effect.map((typeByCol) => {
-                    Arr.forEach(columns, (col) => {
+                    Array.forEach(columns, (col) => {
                       expect(typeByCol[col], `${table}.${col}`).toBe("BIGINT");
                     });
                   }),
@@ -2155,13 +2197,13 @@ const storeContract = (engine: StoreEngine): void => {
             }),
           ),
         );
-        expect(Option.map(result, (s) => DateTime.toEpochMillis(s.expiresAt))).toEqual(
+        expect(Option.map(result, (state) => DateTime.toEpochMillis(state.expiresAt))).toEqual(
           Option.some(FAR_FUTURE_MS),
         );
-        expect(Option.map(result, (s) => DateTime.toEpochMillis(s.createdAt))).toEqual(
+        expect(Option.map(result, (state) => DateTime.toEpochMillis(state.createdAt))).toEqual(
           Option.some(FAR_FUTURE_MS - 1000),
         );
-        expect(Option.map(result, (s) => DateTime.toEpochMillis(s.lastActivityAt))).toEqual(
+        expect(Option.map(result, (state) => DateTime.toEpochMillis(state.lastActivityAt))).toEqual(
           Option.some(FAR_FUTURE_MS - 500),
         );
       }),
@@ -2207,6 +2249,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const afterDelete = yield* store.getByValue("username", "alice");
                 yield* store.deleteByUser("user-ident");
                 const afterDeleteUser = yield* store.listByUser("user-ident");
+
                 return {
                   byEmail,
                   missing,
@@ -2225,7 +2268,7 @@ const storeContract = (engine: StoreEngine): void => {
           expect(Option.getOrUndefined(result.byEmail)?.verified).toBe(false);
           expect(Option.getOrUndefined(result.byEmail)?.createdAt).toSatisfy(DateTime.isDateTime);
           expect(Option.isNone(result.missing)).toBe(true);
-          expect(result.listed.map((i) => i.id)).toEqual(["ident-email", "ident-username"]);
+          expect(result.listed.map((item) => item.id)).toEqual(["ident-email", "ident-username"]);
           expect(result.emptyList).toEqual([]);
           expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
           expect(Option.getOrUndefined(result.verified)?.verifiedAt).toSatisfy(DateTime.isDateTime);
@@ -2292,6 +2335,7 @@ const storeContract = (engine: StoreEngine): void => {
                     id: replaced.id,
                   }),
                 );
+
                 return {
                   replaced,
                   afterReplace,
@@ -2310,7 +2354,7 @@ const storeContract = (engine: StoreEngine): void => {
           );
           expect(result.replaced.value).toBe("ada-new@example.com");
           expect(Option.isNone(result.afterReplace.old)).toBe(true);
-          expect(result.afterReplace.listed.map((i) => [i.value, i.verified])).toEqual([
+          expect(result.afterReplace.listed.map((item) => [item.value, item.verified])).toEqual([
             ["ada-new@example.com", true],
           ]);
           expect(result.takenRaw._tag).toBe("AuthError");
@@ -2320,7 +2364,7 @@ const storeContract = (engine: StoreEngine): void => {
           expect(result.wrongUser._tag).toBe("AuthError");
           expect(result.sameId._tag).toBe("AuthError");
           expect(result.sameId.message).toContain("with its own id");
-          expect(result.listed.map((i) => i.value)).toEqual(["ada-new@example.com"]);
+          expect(result.listed.map((item) => item.value)).toEqual(["ada-new@example.com"]);
           expect(Option.getOrUndefined(result.grace)?.userId).toBe("user-grace");
           expect(Option.isNone(result.other)).toBe(true);
         }),
@@ -2355,6 +2399,7 @@ const storeContract = (engine: StoreEngine): void => {
                   { ...first, value: "ada@example.com" },
                   email("ada-c@example.com"),
                 );
+
                 return {
                   first,
                   second,
@@ -2370,7 +2415,7 @@ const storeContract = (engine: StoreEngine): void => {
           expect(Option.isNone(result.second)).toBe(true);
           expect(result.again._tag).toBe("IdentifierNotFoundError");
           expect(Option.isNone(result.staleValue)).toBe(true);
-          expect(result.listed.map((i) => i.value)).toEqual(["ada-a@example.com"]);
+          expect(result.listed.map((item) => item.value)).toEqual(["ada-a@example.com"]);
           expect(Option.isNone(result.b)).toBe(true);
         }),
     );
@@ -2424,6 +2469,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const byUser = yield* store.listByUserId("user-1");
                 yield* store.delete("key-2");
                 const deleted = yield* store.get("key-2");
+
                 return { loaded, byHash, missingHash, updated, afterUpdate, byUser, deleted };
               }),
             ),
@@ -2536,20 +2582,23 @@ const storeContract = (engine: StoreEngine): void => {
           // No email identifier sorts first (empty string), so the admin-created
           // user (no identifier claimed) leads the ascending email sort.
           expect(result.all.users[0]?.id).toBe(result.created.id);
-          expect(result.all.users.map((u) => u.id)).toEqual([
+          expect(result.all.users.map((user) => user.id)).toEqual([
             result.created.id,
             result.alice.id,
             result.bob.id,
           ]);
           expect(result.page.total).toBe(3);
-          expect(result.page.users.map((u) => u.id)).toEqual([result.alice.id, result.bob.id]);
+          expect(result.page.users.map((user) => user.id)).toEqual([
+            result.alice.id,
+            result.bob.id,
+          ]);
           expect(result.searched.total).toBe(2);
           expect(
-            Arr.sort(
-              result.searched.users.map((u) => u.id),
+            Array.sort(
+              result.searched.users.map((user) => user.id),
               Order.String,
             ),
-          ).toEqual(Arr.sort([result.alice.id, result.bob.id], Order.String));
+          ).toEqual(Array.sort([result.alice.id, result.bob.id], Order.String));
           expect(result.searchedNarrow.total).toBe(1);
           expect(result.searchedNarrow.users[0]?.id).toBe(result.alice.id);
           expect(result.created.name).toBe("Carol");
@@ -2569,6 +2618,7 @@ const storeContract = (engine: StoreEngine): void => {
                 const underscore = yield* makeUser("a_b@example.com");
                 const plain = yield* makeUser("axb@example.com");
                 const percent = yield* makeUser("c%d@example.com");
+
                 return {
                   underscore,
                   plain,
@@ -2582,12 +2632,12 @@ const storeContract = (engine: StoreEngine): void => {
               }),
             ),
           );
-          expect(result.byUnderscore.users.map((u) => u.id)).toEqual([result.underscore.id]);
+          expect(result.byUnderscore.users.map((user) => user.id)).toEqual([result.underscore.id]);
           expect(result.byUnderscore.total).toBe(1);
-          expect(result.byPercent.users.map((u) => u.id)).toEqual([result.percent.id]);
-          expect(result.upper.users.map((u) => u.id)).toEqual([result.plain.id]);
+          expect(result.byPercent.users.map((user) => user.id)).toEqual([result.percent.id]);
+          expect(result.upper.users.map((user) => user.id)).toEqual([result.plain.id]);
           // a_b, axb, c%d in binary order; the offset skips the first two.
-          expect(result.skipped.users.map((u) => u.id)).toEqual([result.percent.id]);
+          expect(result.skipped.users.map((user) => user.id)).toEqual([result.percent.id]);
           expect(result.skipped.total).toBe(3);
           expect(result.empty).toEqual({ users: [], total: 3 });
         }),
@@ -2605,6 +2655,7 @@ const storeContract = (engine: StoreEngine): void => {
           const validated = yield* manager.validateSession(session.token);
           yield* manager.invalidateSession(session.token);
           const invalidated = yield* Effect.flip(manager.validateSession(session.token));
+
           return { user, session, validated, invalidated };
         }).pipe(
           Effect.provide(
@@ -2655,6 +2706,7 @@ const storeContract = (engine: StoreEngine): void => {
           const resolver = yield* Sql.makeRbacEntityResolver;
           const e6 = yield* Effect.flip(resolver.resolve([Auth.Entity.ref("User", "user-1")]));
           const e7 = yield* Effect.flip(Sql.readRbacPolicies);
+
           return { e1, e2, e3, e4, e5, e6, e7 };
         }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(brokenClientLayer))));
 
@@ -2714,7 +2766,7 @@ const storeContract = (engine: StoreEngine): void => {
 
                 // Concurrency: 25 parallel attempts, none lost.
                 yield* Effect.all(
-                  Array.from({ length: 25 }, () =>
+                  globalThis.Array.from({ length: 25 }, () =>
                     store.registerAttempt("lockout:burst", {
                       maxAttempts: 100,
                       lockoutDurationMs: 60_000,
@@ -2748,10 +2800,11 @@ const storeContract = (engine: StoreEngine): void => {
             Effect.gen(function* () {
               const store = yield* Auth.RateLimit.RateLimitStore;
               yield* Effect.all(
-                Array.from({ length: 20 }, () => store.increment("burst", 60)),
+                globalThis.Array.from({ length: 20 }, () => store.increment("burst", 60)),
                 { concurrency: "unbounded" },
               );
               const entry = yield* store.get("burst");
+
               return Option.getOrUndefined(entry)?.count;
             }),
           ),
@@ -2815,6 +2868,7 @@ const storeContract = (engine: StoreEngine): void => {
                 );
                 yield* store.deleteByUserId(`${prefix}a`);
                 const gone = yield* store.lastSignIn(`${prefix}a`);
+
                 return {
                   last: Option.map(last, (date) => DateTime.toEpochMillis(date)),
                   idle,
@@ -2859,9 +2913,9 @@ const storeContract = (engine: StoreEngine): void => {
       Testing.tokenBucketStoreConformance(),
       Testing.auditStoreConformance(),
     ];
-    Arr.forEach(suites, (suite) => {
+    Array.forEach(suites, (suite) => {
       describe(`${suite.contract} conformance`, () => {
-        Arr.forEach(suite.cases, (testCase) => {
+        Array.forEach(suite.cases, (testCase) => {
           it(testCase.name, () => expect(run(testCase.run)).resolves.toBeUndefined());
         });
       });
@@ -2894,6 +2948,7 @@ const replaceUnder = (trigger: string) =>
     const rows = yield* sql<{
       readonly value: string;
     }>`SELECT value FROM auth_identifiers WHERE user_id = ${"user-ada"} ORDER BY value`;
+
     return { outcome, values: rows.map((row) => row.value) };
   }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(sqlClientLayer()))));
 
@@ -2940,7 +2995,7 @@ const recordingSqliteClient = (sent: Array<string>): Layer.Layer<SqlClient.SqlCl
     SqlClient.SqlClient,
     Effect.gen(function* () {
       const db = new Database(":memory:");
-      Arr.forEach(schemaStatements, (statement) => db.exec(statement));
+      Array.forEach(schemaStatements, (statement) => db.exec(statement));
       const connection = makeConnection(db);
       const recorded: SqlConnection.Connection = {
         ...connection,
@@ -2986,11 +3041,11 @@ describe("purgeExpiredWith's capped DELETE", () => {
         const capped =
           /^DELETE FROM (\w+) WHERE \(([\s\S]+)\) AND \(([\w, ]+)\) IN \(SELECT \3 FROM \1 WHERE ([\s\S]+) LIMIT \?\) RETURNING \3$/;
         expect(deletes.length).toBe(15);
-        const kinds = Arr.map(deletes, (statement) => {
+        const kinds = Array.map(deletes, (statement) => {
           const match = capped.exec(statement);
           return match !== null && match[2] === match[4] ? "capped" : statement;
         });
-        expect(kinds).toEqual(Arr.map(deletes, () => "capped"));
+        expect(kinds).toEqual(Array.map(deletes, () => "capped"));
       }),
   );
 });

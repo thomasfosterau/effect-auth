@@ -6,7 +6,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { List, WireEvent } from "./Schemas.ts";
 import { WorkOSClient, type WorkOSError } from "./WorkOS.ts";
 import { typeEvent, type WorkOSEvent } from "./Webhook.ts";
@@ -46,7 +46,7 @@ export const list = (
       method: "GET",
       path: "/events",
       route: "/events",
-      query: R.getSomes({
+      query: Record.getSomes({
         // The WorkOS SDK sends a list as one comma-separated value.
         events: Option.some(options.events.join(",")),
         after: Option.fromUndefinedOr(options.after),
@@ -55,6 +55,7 @@ export const list = (
       }),
       schema: List(WireEvent),
     });
+
     return {
       events: page.data.map(typeEvent),
       after: Option.fromNullishOr(page.list_metadata?.after ?? options.after),

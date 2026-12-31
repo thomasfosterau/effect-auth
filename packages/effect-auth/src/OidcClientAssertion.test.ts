@@ -2,11 +2,11 @@ import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -191,7 +191,9 @@ const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.match(effect, {
     onSuccess: () => "succeeded",
     onFailure: (error) =>
-      P.hasProperty(error, "error") && P.isString(error.error) ? error.error : "other",
+      Predicate.hasProperty(error, "error") && Predicate.isString(error.error)
+        ? error.error
+        : "other",
   });
 
 const refusal = <A, E>(effect: Effect.Effect<A, E>) => outcome(effect);
@@ -273,15 +275,15 @@ describe("private_key_jwt client authentication (RFC 7523)", () => {
         ["one living too long", signAssertion(key, claimsFor(id, { exp: now + 3600 }))],
         ["one not yet valid", signAssertion(key, claimsFor(id, { nbf: now + 600 }))],
         ["one issued in the future", signAssertion(key, claimsFor(id, { iat: now + 61 }))],
-        ["no exp", signAssertion(key, R.remove(claimsFor(id), "exp"))],
-        ["no jti", signAssertion(key, R.remove(claimsFor(id), "jti"))],
+        ["no exp", signAssertion(key, Record.remove(claimsFor(id), "exp"))],
+        ["no jti", signAssertion(key, Record.remove(claimsFor(id), "jti"))],
         ["not a JWS", "not.a-jws"],
       ];
       const results = yield* outcomes(
         cases.map(([, assertion]) => exchange(service, id, assertionOf(assertion))),
       );
       expect(
-        Arr.zip(
+        Array.zip(
           cases.map(([label]) => label),
           results,
         ),
@@ -351,7 +353,7 @@ describe("private_key_jwt client authentication (RFC 7523)", () => {
           { jwks: { keys: [] } },
           { jwks: { keys: [{ ...key.jwk, d: "private" }] } },
           { jwks: { keys: [{ kty: "oct", k: "c2VjcmV0" }] } },
-          { jwks: { keys: Array.from({ length: 11 }, () => key.jwk) } },
+          { jwks: { keys: globalThis.Array.from({ length: 11 }, () => key.jwk) } },
           { jwks: { keys: [{ ...rsa.publicKeyJwk, alg: "PS256" }] } },
           // Without an HttpClient there is nothing to fetch a jwks_uri with.
           { jwksUri: JWKS_URI },

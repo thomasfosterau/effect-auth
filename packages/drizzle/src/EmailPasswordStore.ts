@@ -11,9 +11,9 @@ import * as DateTime from "effect/DateTime";
 import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type NullableColumn,
@@ -35,15 +35,18 @@ import * as PlatformCrypto from "@thomasfosterau/effect-auth/PlatformCrypto";
  * @internal Also used by `UserServiceStore.update`.
  */
 export const promotedKeys = (users: UserSchema): Readonly<Record<string, string>> => {
-  const tableColumns = R.toEntries(getTableColumns(users.table));
+  const tableColumns = Record.toEntries(getTableColumns(users.table));
   const keyOf = (column: Column): string | undefined =>
     Option.getOrUndefined(
       Option.map(
-        Arr.findFirst(tableColumns, ([, candidate]) => candidate === column),
+        Array.findFirst(tableColumns, ([, candidate]) => candidate === column),
         ([key]) => key,
       ),
     );
-  return R.filter(R.map(users.promoted, keyOf), (key): key is string => key !== undefined);
+  return Record.filter(
+    Record.map(users.promoted, keyOf),
+    (key): key is string => key !== undefined,
+  );
 };
 
 /**
@@ -59,15 +62,15 @@ export const splitAttributes = (
   attributes: Auth.Types.Attributes,
   label: string,
 ) => {
-  const bag = R.filter(attributes, (_value, name) => !R.has(keys, name));
-  const columns = R.mapKeys(
-    R.filter(attributes, (_value, name) => R.has(keys, name)),
+  const bag = Record.filter(attributes, (_value, name) => !Record.has(keys, name));
+  const columns = Record.mapKeys(
+    Record.filter(attributes, (_value, name) => Record.has(keys, name)),
     (name) => keys[name] ?? name,
   );
-  return users.columns.attributes === undefined && !R.isEmptyRecord(bag)
+  return users.columns.attributes === undefined && !Record.isEmptyRecord(bag)
     ? Effect.fail(
         new Auth.Errors.AuthError({
-          message: `drizzle ${label} failed: the users table has no attribute bag for ${R.keys(bag).join(", ")}`,
+          message: `drizzle ${label} failed: the users table has no attribute bag for ${Record.keys(bag).join(", ")}`,
         }),
       )
     : Effect.succeed({ columns, bag });
@@ -159,6 +162,7 @@ export const make = (
             message: "drizzle emailPassword.createUser failed: the inserted user was not found",
           });
         }
+
         return { user: user.value, created: true };
       });
 

@@ -56,7 +56,9 @@ export const makeRawD1 = () => {
     prepare: (sql: string) => statement(db, sql),
     batch: (statements: ReadonlyArray<RawStatement>) =>
       Promise.resolve().then(() =>
-        db.transaction(() => statements.map((s) => ({ results: s.execute() })))(),
+        db.transaction(() =>
+          statements.map((rawStatement) => ({ results: rawStatement.execute() })),
+        )(),
       ),
     exec: (sql: string) => Promise.resolve().then(() => void db.exec(sql)),
   };

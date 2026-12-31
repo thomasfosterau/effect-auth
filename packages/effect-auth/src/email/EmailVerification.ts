@@ -349,6 +349,7 @@ export const make = (
             message: "Verification token has expired",
           });
         }
+
         return verification;
       }),
 

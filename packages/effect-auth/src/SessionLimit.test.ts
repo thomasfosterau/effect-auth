@@ -80,6 +80,7 @@ describe("maxSessionsPerUser", () => {
         const second = yield* signIn();
         yield* TestClock.adjust(1_000);
         const third = yield* signIn();
+
         return {
           first: first.session.id,
           third: third.session.id,
@@ -105,6 +106,7 @@ describe("maxSessionsPerUser", () => {
         yield* signIn();
         yield* signIn();
         const refused = yield* Effect.flip(signIn());
+
         return { refused: refused._tag, held: (yield* held).length };
       }).pipe(Effect.provide(capped({ max: 2, policy: "refuse" })));
       expect(result).toEqual({ refused: "SessionLimitError", held: 2 });
@@ -119,6 +121,7 @@ describe("maxSessionsPerUser", () => {
           Duration.toMillis(defaultSessionConfig.sessionExpiresIn.activePeriod) + 1,
         );
         yield* signIn();
+
         return (yield* held).length;
       }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" })));
       expect(result).toBe(2);
@@ -136,6 +139,7 @@ describe("maxSessionsPerUser", () => {
           yield* signIn(machine);
           yield* signIn(machine);
           yield* signIn(impersonation);
+
           return (yield* held).length;
         }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" })));
         expect(exempt).toBe(4);
@@ -145,6 +149,7 @@ describe("maxSessionsPerUser", () => {
           yield* signIn(machine);
           const second = yield* Effect.flip(signIn(machine));
           yield* signIn(impersonation);
+
           return { second: second._tag, held: (yield* held).length };
         }).pipe(
           Effect.provide(
@@ -162,6 +167,7 @@ describe("maxSessionsPerUser", () => {
           Array.from({ length: 8 }, () => Effect.result(signIn())),
           { concurrency: "unbounded" },
         );
+
         return {
           held: (yield* held).length,
           issued: outcomes.filter(Result.isSuccess).length,
@@ -194,13 +200,13 @@ describe("planSessionLimit", () => {
   it("evicts by creation, then id, enough to leave room for one more", () => {
     const sessions = [plannedSession("c", 2), plannedSession("b", 1), plannedSession("a", 1)];
     expect(
-      Option.map(planSessionLimit(sessions, limit), (evicted) => evicted.map((s) => s.id)),
+      Option.map(planSessionLimit(sessions, limit), (evicted) => evicted.map((state) => state.id)),
     ).toEqual(Option.some(["a", "b"]));
   });
 
   it("leaves out what `counts` rejects", () => {
     const sessions = [plannedSession("a", 1), plannedSession("b", 2)];
-    expect(planSessionLimit(sessions, { ...limit, counts: (s) => s.id === "b" })).toEqual(
+    expect(planSessionLimit(sessions, { ...limit, counts: (state) => state.id === "b" })).toEqual(
       Option.some([]),
     );
   });

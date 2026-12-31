@@ -10,7 +10,7 @@ import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
@@ -96,7 +96,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -325,7 +327,7 @@ describe("MultiFactorService", () => {
           expect(enableResult.totpUri).toContain("TestApp");
           expect(enableResult.totpUri).toContain(encodeURIComponent("totp@example.com"));
           expect(enableResult.backupCodes).toHaveLength(10);
-          Arr.forEach(enableResult.backupCodes, (backupCode) => {
+          Array.forEach(enableResult.backupCodes, (backupCode) => {
             expect(backupCode).toMatch(/^[0-9a-f]{5}-[0-9a-f]{5}$/);
           });
 
@@ -334,7 +336,7 @@ describe("MultiFactorService", () => {
             MutableHashMap.get(multiFactorRecords, "user-2fa-1"),
           );
           expect(record?.verified).toBe(true);
-          Arr.forEach(enableResult.backupCodes, (plaintext) => {
+          Array.forEach(enableResult.backupCodes, (plaintext) => {
             expect(record?.backupCodes).not.toContain(plaintext);
           });
           // Each is peppered under the root secret, and the TOTP secret is sealed.
@@ -621,6 +623,7 @@ describe("MultiFactorService", () => {
             );
             const first = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
             const replay = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
+
             return { notEnrolled, wrong, first, replay };
           }),
           testContext,
@@ -769,6 +772,7 @@ describe("MultiFactorService", () => {
           // From then on even the right code answers exactly as a wrong one.
           const code = yield* generateTotp(secret);
           const afterCap = yield* Effect.flip(service.verifyTotp(challenge.token, code));
+
           return { wrong: errors, rightAfterCap: afterCap, pendingAfterFour: pendingAfter4 };
         }),
         testContext,
@@ -776,7 +780,7 @@ describe("MultiFactorService", () => {
 
       expect(pendingAfterFour).toBe(true);
       expect(wrong.map((error) => [error._tag, error.message])).toEqual(
-        Arr.replicate(["MultiFactorError", "Invalid multi-factor code"], 5),
+        Array.replicate(["MultiFactorError", "Invalid multi-factor code"], 5),
       );
       expect([rightAfterCap._tag, rightAfterCap.message]).toEqual([
         "MultiFactorError",
@@ -810,7 +814,7 @@ describe("MultiFactorService", () => {
           const { backupCodes } = yield* service.enable("user-2fa-burst", "correct-password");
           const challenge = yield* service.beginChallenge("user-2fa-burst");
           // Nine wrong codes, then a right one, past the default cap of 5.
-          const codes = [...Arr.replicate("wrong-backup", 9), backupCodes[0] ?? ""];
+          const codes = [...Array.replicate("wrong-backup", 9), backupCodes[0] ?? ""];
           return yield* Effect.forEach(
             codes,
             (code) => Effect.result(service.verifyBackupCode(challenge.token, code)),
@@ -854,6 +858,7 @@ describe("MultiFactorService", () => {
           const refused = yield* Effect.flip(
             service.verifyBackupCode(second.token, backupCodes[1] ?? ""),
           );
+
           return { underCap: redeemed, capped: refused };
         }),
         testContext,
@@ -1056,6 +1061,7 @@ describe("MultiFactorService", () => {
               const code = yield* generateTotp(secret);
               const first = yield* service.beginChallenge("user-2fa-race-totp");
               const second = yield* service.beginChallenge("user-2fa-race-totp");
+
               return [
                 service.verifyTotp(first.token, code),
                 service.verifyTotp(second.token, code),
@@ -1075,6 +1081,7 @@ describe("MultiFactorService", () => {
             Effect.gen(function* () {
               const first = yield* service.beginChallenge("user-2fa-race-backup");
               const second = yield* service.beginChallenge("user-2fa-race-backup");
+
               return [
                 service.verifyBackupCode(first.token, backupCodes[0] ?? ""),
                 service.verifyBackupCode(second.token, backupCodes[0] ?? ""),
@@ -1097,6 +1104,7 @@ describe("MultiFactorService", () => {
           race("user-2fa-race-pending", (service, { backupCodes }) =>
             Effect.gen(function* () {
               const challenge = yield* service.beginChallenge("user-2fa-race-pending");
+
               return [
                 service.verifyBackupCode(challenge.token, backupCodes[0] ?? ""),
                 service.verifyBackupCode(challenge.token, backupCodes[1] ?? ""),
@@ -1208,6 +1216,7 @@ describe("MultiFactorService", () => {
         Effect.provide(testContext),
         Effect.provide(Hooks.Default),
       );
+
       return { links, result };
     });
 
@@ -1215,7 +1224,7 @@ describe("MultiFactorService", () => {
       Effect.gen(function* () {
         const { links, result } = yield* redeem();
         assert(Result.isSuccess(result));
-        expect(Arr.fromIterable(MutableHashMap.values(links))).toEqual([
+        expect(Array.fromIterable(MutableHashMap.values(links))).toEqual([
           { ...linked(""), id: result.success.session.id },
         ]);
       }),
@@ -1428,6 +1437,7 @@ const enrol = (service: typeof MultiFactor.MultiFactorService.Service, userId: s
   Effect.gen(function* () {
     const enabled = yield* service.enable(userId, "correct-password");
     yield* service.confirmEnable(userId, yield* generateTotp(enabled.secret));
+
     return enabled;
   });
 
@@ -1452,6 +1462,7 @@ describe("MultiFactorService enrolment and re-authentication", () => {
             const older = yield* service.beginChallenge("mfa-4");
             const newer = yield* service.beginChallenge("mfa-4");
             const code = yield* nextCode(secret);
+
             return [
               yield* outcome(service.verifyTotp(older.token, code)),
               yield* outcome(service.verifyTotp(newer.token, code)),
@@ -1478,6 +1489,7 @@ describe("MultiFactorService enrolment and re-authentication", () => {
               service.confirmEnable("mfa-5", yield* generateTotp(secret)),
             );
             const wrong = yield* outcome(service.confirmEnable("mfa-5", "000000"));
+
             const after = Option.map(
               MutableHashMap.get(multiFactorRecords, "mfa-5"),
               (record) => record.lastUsedCounter,
@@ -1502,25 +1514,26 @@ describe("MultiFactorService enrolment and re-authentication", () => {
             Effect.gen(function* () {
               const { secret } = yield* service.enable("mfa-6", "correct-password");
               const wrong = yield* Effect.forEach(
-                Arr.makeBy(2, () => undefined),
+                Array.makeBy(2, () => undefined),
                 () => outcome(service.confirmEnable("mfa-6", "000000")),
                 { concurrency: 1 },
               );
               const right = yield* outcome(
                 service.confirmEnable("mfa-6", yield* generateTotp(secret)),
               );
+
               return { wrong, right, enabled: yield* service.isEnabled("mfa-6") };
             }),
           authenticateGate(seen, false),
         ),
       );
-      expect(outcomes.wrong).toEqual(Arr.makeBy(2, () => "MultiFactorError"));
+      expect(outcomes.wrong).toEqual(Array.makeBy(2, () => "MultiFactorError"));
       expect(outcomes.right).toBe("ok");
       expect(outcomes.enabled).toBe(true);
       // The enable's password check, then each of the three codes.
       expect(seen.map((attempt) => attempt.method)).toEqual([
         "email-password",
-        ...Arr.makeBy(3, () => "second-factor"),
+        ...Array.makeBy(3, () => "second-factor"),
       ]);
     }),
   );
@@ -1545,7 +1558,7 @@ describe("MultiFactorService enrolment and re-authentication", () => {
       );
       expect(outcomes).toEqual(["RateLimitError", "RateLimitError", "RateLimitError"]);
       expect(seen).toEqual(
-        Arr.makeBy(3, () => ({
+        Array.makeBy(3, () => ({
           method: "email-password",
           identifier: { type: "user", value: "mfa-7" },
           userId: "mfa-7",

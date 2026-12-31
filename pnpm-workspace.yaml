@@ -19,7 +19,7 @@ catalog:
   # Moves with `effect` (its peer is `^<effect>`).
   "@effect/vitest": 4.2.1
   "@electric-sql/pglite": ^0.6.0
-  "@enfect/oxlint": ^0.10.0
+  "@enfect/oxlint": ^0.15.0
   # CVE fixes in 5.1.0; never lower the floor below it.
   "@node-saml/node-saml": ^5.2.0
   "@sveltejs/package": ^3.0.3

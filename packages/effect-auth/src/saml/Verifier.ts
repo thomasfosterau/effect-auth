@@ -8,11 +8,11 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { Base64 } from "effect/encoding";
@@ -60,7 +60,8 @@ const REQUEST_ONLY_IDP_CERT = "request-generation-only";
 const fail = (message: string, cause?: unknown): Effect.Effect<never, SamlError> =>
   Effect.fail(new SamlError({ message, ...(cause !== undefined && { cause }) }));
 
-const messageOf = (cause: unknown): string => (P.isError(cause) ? cause.message : String(cause));
+const messageOf = (cause: unknown): string =>
+  Predicate.isError(cause) ? cause.message : globalThis.String(cause);
 
 // -----------------------------------------------------------------------------
 // Pre-flight checks on the raw document
@@ -93,7 +94,7 @@ const ENCRYPTED_ELEMENT = /<[A-Za-z0-9_.-]*:?Encrypted(Assertion|ID|Attribute)\b
 /** Collect the `Algorithm` of every element with the given local name. */
 const algorithmsOf = (xml: string, localName: string): ReadonlyArray<string> => {
   const element = new RegExp(`<[A-Za-z0-9_.-]*:?${localName}\\b[^>]*>`, "g");
-  return Arr.map(Arr.fromIterable(xml.matchAll(element)), (match) => {
+  return Array.map(Array.fromIterable(xml.matchAll(element)), (match) => {
     const attribute = /\bAlgorithm\s*=\s*("([^"]*)"|'([^']*)')/.exec(match[0]);
     // An element with no parsable Algorithm is recorded as "" so it fails the
     // allow-list below rather than slipping through unexamined.
@@ -142,11 +143,11 @@ const checkAlgorithms = (
   allowed: ReadonlyArray<SamlSignatureAlgorithm>,
 ): Effect.Effect<void, SamlError> => {
   // The first offending method, in document order, signature methods first.
-  const methods = Arr.flatMap(["SignatureMethod", "DigestMethod"], (localName) =>
-    Arr.map(algorithmsOf(xml, localName), (uri) => ({ localName, uri })),
+  const methods = Array.flatMap(["SignatureMethod", "DigestMethod"], (localName) =>
+    Array.map(algorithmsOf(xml, localName), (uri) => ({ localName, uri })),
   );
   return Option.match(
-    Arr.findFirst(methods, ({ localName, uri }) => algorithmProblem(localName, uri, allowed)),
+    Array.findFirst(methods, ({ localName, uri }) => algorithmProblem(localName, uri, allowed)),
     { onNone: () => Effect.void, onSome: (message) => fail(message) },
   );
 };
@@ -169,10 +170,10 @@ interface XmlNode {
 // xml2js output: element names mapping to text, child elements or lists of
 // them, and attributes under `$`.
 const isXmlNode = (value: XmlValue | XmlAttributes | undefined): value is XmlNode =>
-  P.isObject(value);
+  Predicate.isObject(value);
 
 /** node-saml's parse of the verified assertion, which it types loosely. */
-const isParsedXml = (value: unknown): value is XmlNode => P.isObject(value);
+const isParsedXml = (value: unknown): value is XmlNode => Predicate.isObject(value);
 
 /** Text-only elements (and stray nested lists) carry no attributes or children. */
 const emptyNode: XmlNode = {};
@@ -181,7 +182,7 @@ const asNode = (value: XmlValue): XmlNode => (isXmlNode(value) ? value : emptyNo
 
 const children = (node: XmlNode | undefined, name: string): ReadonlyArray<XmlNode> => {
   const value = node?.[name];
-  return Array.isArray(value) ? Arr.map(value, asNode) : [];
+  return globalThis.Array.isArray(value) ? Array.map(value, asNode) : [];
 };
 
 /**
@@ -190,8 +191,8 @@ const children = (node: XmlNode | undefined, name: string): ReadonlyArray<XmlNod
  */
 const firstChild = (node: XmlNode | undefined, name: string): XmlNode | undefined => {
   const value = node?.[name];
-  if (Array.isArray(value)) {
-    return Option.getOrUndefined(Option.map(Arr.head(value), asNode));
+  if (globalThis.Array.isArray(value)) {
+    return Option.getOrUndefined(Option.map(Array.head(value), asNode));
   }
   return isXmlNode(value) ? value : undefined;
 };
@@ -221,17 +222,20 @@ const NAME_KEYS = [
 type AttributeValue = string | ReadonlyArray<string>;
 
 const isAttributeValue = <A>(value: A): value is A & AttributeValue =>
-  P.isString(value) || (Array.isArray(value) && value.every(P.isString));
+  Predicate.isString(value) || (globalThis.Array.isArray(value) && value.every(Predicate.isString));
 
 /** Narrow node-saml's loose `attributes` bag to strings and string arrays. */
 const normalizeAttributes = (profile: Profile): Readonly<Record<string, AttributeValue>> => {
   const raw = profile["attributes"];
-  return P.isObject(raw) ? R.filter(raw, isAttributeValue) : {};
+  return Predicate.isObject(raw) ? Record.filter(raw, isAttributeValue) : {};
 };
 
 /** The value itself, or an array's first element, when it is a non-empty string. */
 const firstNonEmpty = (value: AttributeValue | undefined): Option.Option<string> =>
-  Option.filter(Option.fromUndefinedOr(P.isString(value) ? value : value?.[0]), Str.isNonEmpty);
+  Option.filter(
+    Option.fromUndefinedOr(Predicate.isString(value) ? value : value?.[0]),
+    String.isNonEmpty,
+  );
 
 /**
  * The email claim: the first source that carries one, which must name exactly
@@ -241,15 +245,15 @@ const firstNonEmpty = (value: AttributeValue | undefined): Option.Option<string>
 const singleEmail = (
   sources: ReadonlyArray<AttributeValue | undefined>,
 ): Effect.Effect<Option.Option<string>, SamlError> => {
-  const values = Arr.findFirst(sources, (source) => {
-    const present = Arr.dedupe(
-      Arr.filter(P.isString(source) ? [source] : (source ?? []), Str.isNonEmpty),
+  const values = Array.findFirst(sources, (source) => {
+    const present = Array.dedupe(
+      Array.filter(Predicate.isString(source) ? [source] : (source ?? []), String.isNonEmpty),
     );
-    return Arr.isReadonlyArrayNonEmpty(present) ? Option.some(present) : Option.none();
+    return Array.isReadonlyArrayNonEmpty(present) ? Option.some(present) : Option.none();
   });
   if (Option.isNone(values)) return Effect.succeedNone;
   return values.value.length === 1
-    ? Effect.succeedSome(Arr.headNonEmpty(values.value))
+    ? Effect.succeedSome(Array.headNonEmpty(values.value))
     : fail("SAML assertion carries more than one email address");
 };
 
@@ -257,7 +261,7 @@ const pick = (
   attributes: Readonly<Record<string, AttributeValue>>,
   keys: ReadonlyArray<string>,
 ): string | undefined =>
-  Option.getOrUndefined(Arr.findFirst(keys, (key) => firstNonEmpty(attributes[key])));
+  Option.getOrUndefined(Array.findFirst(keys, (key) => firstNonEmpty(attributes[key])));
 
 /** An `xs:dateTime` that names its zone: `Z` or a `±hh:mm` offset. */
 const zonedInstant = /(?:Z|[+-]\d{2}:\d{2})$/;
@@ -312,7 +316,7 @@ const readSubjectConfirmation = (
 ): Effect.Effect<SubjectConfirmation, SamlError> =>
   Effect.gen(function* () {
     const subject = firstChild(assertion, "Subject");
-    const bearer = Arr.findFirst(
+    const bearer = Array.findFirst(
       children(subject, "SubjectConfirmation"),
       (confirmation) => confirmation.$?.["Method"] === BEARER_METHOD,
     );
@@ -331,6 +335,7 @@ const readSubjectConfirmation = (
     if (Option.isNone(notOnOrAfter)) {
       return yield* fail("SAML subject confirmation has no NotOnOrAfter");
     }
+
     return {
       recipient,
       ...(data["InResponseTo"] !== undefined && { inResponseTo: data["InResponseTo"] }),
@@ -362,6 +367,7 @@ const checkSubjectConfirmation = (
     if ((yield* Clock.currentTimeMillis) - clockSkewMs >= confirmation.notOnOrAfter) {
       return yield* fail("SAML subject confirmation has expired");
     }
+
     return confirmation;
   });
 
@@ -381,8 +387,8 @@ const checkDestination = (
   acsUrl: string,
 ): Effect.Effect<void, SamlError> => {
   if ((root["Destination"] ?? "") === "") return fail("SAML Response names no Destination");
-  const foreignDestination = Arr.findFirst(
-    Arr.fromIterable(xml.matchAll(/\bDestination\s*=\s*("([^"]*)"|'([^']*)')/g)),
+  const foreignDestination = Array.findFirst(
+    Array.fromIterable(xml.matchAll(/\bDestination\s*=\s*("([^"]*)"|'([^']*)')/g)),
     (match) => {
       const destination = match[2] ?? match[3] ?? "";
       return destination !== "" && destination !== acsUrl
@@ -404,10 +410,10 @@ const checkDestination = (
  * pre-flight scans: decoys anywhere in the document count.
  */
 const documentInResponseTo = (xml: string): ReadonlyArray<string> =>
-  Arr.dedupe(
-    Arr.filter(
-      Arr.map(
-        Arr.fromIterable(xml.matchAll(/\bInResponseTo\s*=\s*("([^"]*)"|'([^']*)')/g)),
+  Array.dedupe(
+    Array.filter(
+      Array.map(
+        Array.fromIterable(xml.matchAll(/\bInResponseTo\s*=\s*("([^"]*)"|'([^']*)')/g)),
         (match) => match[2] ?? match[3] ?? "",
       ),
       (value) => value !== "",
@@ -431,6 +437,7 @@ const preflight = (input: SamlVerifyInput): Effect.Effect<string, SamlError> =>
       );
     }
     yield* checkAlgorithms(xml, input.allowedSignatureAlgorithms ?? defaultSignatureAlgorithms);
+
     return xml;
   });
 
@@ -452,7 +459,7 @@ const readClockSkew = (
 
 const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError> =>
   Effect.gen(function* () {
-    if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) {
+    if (Array.isReadonlyArrayEmpty(input.idpCertificates)) {
       return yield* noCertificate;
     }
     const clockSkewMs = yield* readClockSkew(input);
@@ -540,7 +547,7 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
     // one that spells the attribute can be added to a signed Response.
     const documentValues = documentInResponseTo(xml);
     const signedValues = confirmation.inResponseTo === undefined ? [] : [confirmation.inResponseTo];
-    if (Arr.dedupe([...signedValues, ...documentValues]).length > 1) {
+    if (Array.dedupe([...signedValues, ...documentValues]).length > 1) {
       return yield* fail("SAML response InResponseTo disagrees with the signed assertion");
     }
     const responseInResponseTo = wantAuthnResponseSigned ? root["InResponseTo"] : undefined;
@@ -560,7 +567,7 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
       // node-saml copies these onto the profile as whatever the XML held.
       isAttributeValue(profile.email) ? profile.email : undefined,
       isAttributeValue(profile.mail) ? profile.mail : undefined,
-      ...Arr.map(EMAIL_KEYS, (key) => attributes[key]),
+      ...Array.map(EMAIL_KEYS, (key) => attributes[key]),
     ]);
     const email = Option.orElse(claimedEmail, () => Option.fromUndefinedOr(nameIdEmail));
     const displayName = pick(attributes, NAME_KEYS);
@@ -668,19 +675,19 @@ const samlParameters = (
   query: string,
 ): Effect.Effect<(name: string) => Option.Option<string>, SamlError> => {
   const tokens = query.split("&");
-  const named = (name: string) => Arr.filter(tokens, (token) => token.split("=", 1)[0] === name);
-  const repeated = Arr.findFirst(
+  const named = (name: string) => Array.filter(tokens, (token) => token.split("=", 1)[0] === name);
+  const repeated = Array.findFirst(
     [...SIGNED_PARAMETERS, "Signature"],
     (name) => named(name).length > 1,
   );
   return Option.isSome(repeated)
     ? fail(`SAML logout query has more than one ${repeated.value}`)
-    : Effect.succeed((name: string) => Arr.head(named(name)));
+    : Effect.succeed((name: string) => Array.head(named(name)));
 };
 
 /** A raw query token's value, percent-decoded. */
 const tokenValue = (token: string): string =>
-  Option.getOrElse(Arr.head(Arr.fromIterable(new URLSearchParams(token).values())), () => "");
+  Option.getOrElse(Array.head(Array.fromIterable(new URLSearchParams(token).values())), () => "");
 
 /**
  * The HTTP-Redirect binding. node-saml accepts a message with no `Signature`,
@@ -717,6 +724,7 @@ const unpackRedirect = (
         }),
       ),
     );
+
     const relayState = Option.map(relayToken, tokenValue);
     return {
       xml,
@@ -772,6 +780,7 @@ const checkLogoutRoot = (
       attributes["NotOnOrAfter"],
       "LogoutRequest NotOnOrAfter",
     );
+
     const acceptedUntil =
       Math.min(
         issued.value + logoutRequestMaxAgeMs,
@@ -784,7 +793,7 @@ const verifyLogoutRequest = (
   input: SamlLogoutVerifyInput,
 ): Effect.Effect<SamlLogoutRequest, SamlError> =>
   Effect.gen(function* () {
-    if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) return yield* noCertificate;
+    if (Array.isReadonlyArrayEmpty(input.idpCertificates)) return yield* noCertificate;
     const clockSkewMs = yield* readClockSkew(input);
     const allowed = input.allowedSignatureAlgorithms ?? defaultSignatureAlgorithms;
     const { relayState, validate, xml } = yield* unpackLogoutRequest(input.message, allowed);
@@ -830,6 +839,7 @@ const verifyLogoutRequest = (
     if (sessionIndexes.includes("") || root.success.attributes["ID"] !== profile.ID) {
       return yield* fail("SAML LogoutRequest names an empty SessionIndex or another ID");
     }
+
     return {
       id: profile.ID,
       issuer: profile.issuer,

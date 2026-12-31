@@ -5,7 +5,7 @@
  * for each shape and the core's published suite.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -155,7 +155,7 @@ const readRow =
         .limit(1)
         .asEffect(),
     )
-      .then((rows) => Option.getOrNull(Arr.head(rows)))
+      .then((rows) => Option.getOrNull(Array.head(rows)))
       .then((row) =>
         row === null
           ? null
@@ -217,7 +217,7 @@ verifiedAtContract("single-table PostgreSQL", {
         .limit(1)
         .asEffect(),
     )
-      .then((rows) => Option.getOrNull(Option.flatMap(Arr.head(rows), (row) => row.verifiedAt)))
+      .then((rows) => Option.getOrNull(Option.flatMap(Array.head(rows), (row) => row.verifiedAt)))
       .then((at) => (at === null ? null : DateTime.toDateUtc(at))),
 });
 
@@ -306,7 +306,7 @@ const signUpHarness = (table: typeof signUpUsers | typeof strictSignUpUsers) => 
   countUserRows: () =>
     withClient((client) => client.select({ n: count() }).from(table).asEffect()).then((rows) =>
       Option.getOrElse(
-        Option.map(Arr.head(rows), (row) => row.n),
+        Option.map(Array.head(rows), (row) => row.n),
         () => 0,
       ),
     ),

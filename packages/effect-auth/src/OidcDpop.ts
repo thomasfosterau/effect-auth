@@ -4,7 +4,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -69,14 +69,17 @@ const claimsFailure = (
   ath: Option.Option<string>,
 ): string | { readonly jti: string; readonly issuedAt: number } => {
   const jti = claims["jti"];
-  if (!P.isString(jti) || jti === "") return "DPoP proof has no jti";
+  if (!Predicate.isString(jti) || jti === "") return "DPoP proof has no jti";
   if (claims["htm"] !== expected.method) return "DPoP proof htm does not match the request";
   const htu = claims["htu"];
-  if (!P.isString(htu) || !Option.exists(withoutQuery(htu), (url) => url === expected.url)) {
+  if (
+    !Predicate.isString(htu) ||
+    !Option.exists(withoutQuery(htu), (url) => url === expected.url)
+  ) {
     return "DPoP proof htu does not match the request";
   }
   const iat = claims["iat"];
-  if (!P.isNumber(iat)) return "DPoP proof has no iat";
+  if (!Predicate.isNumber(iat)) return "DPoP proof has no iat";
   const issuedAt = iat * 1000;
   if (issuedAt > expected.now + CLOCK_SKEW_MS || issuedAt < expected.now - MAX_PROOF_AGE_MS) {
     return "DPoP proof iat is out of range";
@@ -110,7 +113,7 @@ export const checkProof = (
     ) {
       return { failure: "DPoP proof must be a dpop+jwt signed with an allowed algorithm" };
     }
-    if (!P.isObject(jwk) || Array.isArray(jwk) || jwk["d"] !== undefined) {
+    if (!Predicate.isObject(jwk) || Array.isArray(jwk) || jwk["d"] !== undefined) {
       return { failure: "DPoP proof must carry a public jwk" };
     }
     const key: Types.JsonObject = jwk;
@@ -124,12 +127,13 @@ export const checkProof = (
         ? Option.none<string>()
         : Option.some(yield* sha256Base64Url(expected.accessToken));
     const checked = claimsFailure(claims, expected, ath);
-    if (P.isString(checked)) return { failure: checked };
+    if (Predicate.isString(checked)) return { failure: checked };
     const jkt = yield* decodePublicJwk(key).pipe(
       Effect.flatMap((publicJwk) => Jwk.thumbprint(publicJwk)),
       PlatformCrypto.provide,
       Effect.option,
     );
+
     if (Option.isNone(jkt)) return { failure: "DPoP proof jwk is not a usable key" };
     return {
       jkt: jkt.value,

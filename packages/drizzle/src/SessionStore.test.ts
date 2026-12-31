@@ -109,6 +109,7 @@ describe("SessionStore", () => {
           yield* store.delete("nope");
           yield* store.deleteByUserId("nobody");
           const listed = yield* store.listByUserId("nobody");
+
           return { missing, listed };
         }),
       );
@@ -129,6 +130,7 @@ describe("SessionStore", () => {
           const future = makeSession({ id: "future", expiresAt: at(86_400_000) });
           yield* store.create(expired);
           yield* store.create(future);
+
           return {
             expired: yield* store.get("expired"),
             future: yield* store.get("future"),
@@ -165,6 +167,7 @@ describe("SessionStore", () => {
           yield* store.create(makeSession({ attributes }));
           const empty = makeSession({ id: "session-2", attributes: {} });
           yield* store.create(empty);
+
           return {
             rich: yield* store.get("session-1"),
             empty: yield* store.get("session-2"),
@@ -189,6 +192,7 @@ describe("SessionStore", () => {
 
           const listed = yield* store.listByUserId("user-1");
           yield* store.deleteByUserId("user-1");
+
           return {
             listed,
             afterDelete: yield* store.listByUserId("user-1"),

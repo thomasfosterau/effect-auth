@@ -29,9 +29,9 @@ import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { afterAll, assert, beforeAll, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -157,11 +157,11 @@ beforeAll(async () => {
     .insert(follows)
     .values(FOLLOWS.map(([followerId, ownerId]) => ({ followerId, ownerId })));
   await db.insert(items).values(
-    Arr.flatMap([...OWNERS, null], (ownerId) =>
-      Arr.flatMap(ITEM_VISIBILITIES, (visibility) =>
-        Arr.flatMap([false, true], (draft) =>
-          Arr.flatMap([false, true], (unapproved) =>
-            Arr.map([...GROUPS, null], (groupId) => ({
+    Array.flatMap([...OWNERS, null], (ownerId) =>
+      Array.flatMap(ITEM_VISIBILITIES, (visibility) =>
+        Array.flatMap([false, true], (draft) =>
+          Array.flatMap([false, true], (unapproved) =>
+            Array.map([...GROUPS, null], (groupId) => ({
               id: [ownerId ?? "-", visibility, draft, unapproved, groupId ?? "-"].join(":"),
               ownerId,
               visibility,
@@ -237,12 +237,12 @@ const listFor = async (viewer: AppUser | null) => {
 };
 
 describe("ownedListFilter agrees with canView, row for row", () => {
-  Arr.forEach(["database", "absent", "never"] as const, (seam) => {
-    Arr.forEach(VIEWERS, (viewer) => {
+  Array.forEach(["database", "absent", "never"] as const, (seam) => {
+    Array.forEach(VIEWERS, (viewer) => {
       it(`posts (with drafts): ${describeViewer(viewer)}, follower seam ${seam}`, async () => {
         const all = await db.select().from(posts);
         const expected = MutableHashSet.empty<string>();
-        await Arr.reduce(all, Promise.resolve(), async (previous, row) => {
+        await Array.reduce(all, Promise.resolve(), async (previous, row) => {
           await previous;
           const visible = await Effect.runPromise(
             withSeam(
@@ -269,17 +269,17 @@ describe("ownedListFilter agrees with canView, row for row", () => {
             })(scope),
           );
         expect(
-          Arr.sort(
+          Array.sort(
             listed.map((row) => row.id),
             Order.String,
           ),
-        ).toEqual(Arr.sort(expected, Order.String));
+        ).toEqual(Array.sort(expected, Order.String));
       });
 
       it(`gardens (no draft axis): ${describeViewer(viewer)}, follower seam ${seam}`, async () => {
         const all = await db.select().from(gardens);
         const expected = MutableHashSet.empty<string>();
-        await Arr.reduce(all, Promise.resolve(), async (previous, row) => {
+        await Array.reduce(all, Promise.resolve(), async (previous, row) => {
           await previous;
           const visible = await Effect.runPromise(
             withSeam(
@@ -301,11 +301,11 @@ describe("ownedListFilter agrees with canView, row for row", () => {
             ownedListFilter({ owner: gardens.ownerId, visibility: gardens.visibility })(scope),
           );
         expect(
-          Arr.sort(
+          Array.sort(
             listed.map((row) => row.id),
             Order.String,
           ),
-        ).toEqual(Arr.sort(expected, Order.String));
+        ).toEqual(Array.sort(expected, Order.String));
       });
     });
   });
@@ -315,7 +315,7 @@ describe("ownedListFilter agrees with canView, row for row", () => {
     () =>
       Effect.gen(function* () {
         // Anonymous: the three published public rows.
-        expect(Arr.sort(yield* Effect.promise(() => listFor(null)), Order.String)).toEqual([
+        expect(Array.sort(yield* Effect.promise(() => listFor(null)), Order.String)).toEqual([
           "alice:public:published",
           "bob:public:published",
           "carol:public:published",
@@ -380,7 +380,7 @@ const compiledAdmits = (
     action: Auth.Entity.ref("Action", "read"),
     slice: Auth.Entity.slice([principal]),
   });
-  assert(P.isTagged(compiled, "Exact"), "the owned policies compile to an exact scope");
+  assert(Predicate.isTagged(compiled, "Exact"), "the owned policies compile to an exact scope");
   return (row) =>
     Auth.ReadScope.matches(
       compiled.scope,
@@ -403,7 +403,7 @@ const compiledAdmits = (
 };
 
 const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
-  Arr.sort(
+  Array.sort(
     rows.map((row) => row.id),
     Order.String,
   );
@@ -422,7 +422,7 @@ const listItems = async (viewer: AppUser | null, follower: Seam, member: Seam) =
     .select({ id: items.id })
     .from(items)
     .where(ownedListFilter(itemColumns)(scope));
-  return Arr.sort(
+  return Array.sort(
     rows.map((row) => row.id),
     Order.String,
   );
@@ -430,9 +430,9 @@ const listItems = async (viewer: AppUser | null, follower: Seam, member: Seam) =
 
 describe("ownedListFilter agrees with canView and ReadScope.compile on the group and moderation axes", () => {
   const SEAMS = ["database", "absent", "never"] as const;
-  Arr.forEach(SEAMS, (follower) => {
-    Arr.forEach(SEAMS, (member) => {
-      Arr.forEach(VIEWERS, (viewer) => {
+  Array.forEach(SEAMS, (follower) => {
+    Array.forEach(SEAMS, (member) => {
+      Array.forEach(VIEWERS, (viewer) => {
         it.effect(
           `${describeViewer(viewer)}, follower seam ${follower}, member seam ${member}`,
           () =>
@@ -452,7 +452,7 @@ describe("ownedListFilter agrees with canView and ReadScope.compile on the group
                   member,
                 ),
               );
-              const compiled = Arr.filter(all, compiledAdmits(viewer, follower, member));
+              const compiled = Array.filter(all, compiledAdmits(viewer, follower, member));
               const listed = yield* Effect.promise(() => listItems(viewer, follower, member));
               expect(listed).toEqual(ids(viewed));
               expect(listed).toEqual(ids(compiled));
@@ -603,7 +603,7 @@ describe("ownedListFilter's rendered SQL", () => {
       following: Auth.OwnedAccess.subquery(["alice", "carol"]),
       groups: Auth.OwnedAccess.nobody,
     });
-    Arr.forEach([nobody, foreign], (rendered) => {
+    Array.forEach([nobody, foreign], (rendered) => {
       expect(rendered?.sql).not.toContain("followers");
       expect(rendered?.params).toEqual(["public", false, "bob"]);
     });

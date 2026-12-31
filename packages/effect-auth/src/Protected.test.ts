@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
@@ -116,7 +116,7 @@ describe("protectedField – write-side guard on decode", () => {
   );
 
   it("an absent field decodes fine for everyone", async () => {
-    await Arr.reduce([alice, bob], Promise.resolve(), async (previous, principal) => {
+    await Array.reduce([alice, bob], Promise.resolve(), async (previous, principal) => {
       await previous;
       const result = await Effect.runPromise(decodeAs(principal, { id: "u-1" }));
       expect(result._tag).toBe("Success");

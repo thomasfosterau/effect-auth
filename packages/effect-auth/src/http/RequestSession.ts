@@ -162,6 +162,7 @@ export const resolveAnySession = (
         Effect.catch(sessionValidationFailure),
         Effect.catchTag("AuthError", internalServerError),
       );
+
     return { resolved: yield* carryReissued(cfg, token, validated), cacheHit: false, token };
   });
 
@@ -173,7 +174,7 @@ export const requireSession = (
   Types.SessionWithUser,
   S.Unauthorized | S.Forbidden | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
-> => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
+> => resolveSession(request, cfg).pipe(Effect.map((result) => result.resolved));
 
 /**
  * `403` (`REAUTHENTICATION_REQUIRED`) unless `session` signed in or
@@ -237,7 +238,7 @@ export const reissueSessionCredentials = (
 ): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
   HttpEffect.appendPreResponseHandler((request, response) =>
     Effect.gen(function* () {
-      const replaced = (token: string) => reissues.find((r) => r.presented === token);
+      const replaced = (token: string) => reissues.find((reissue) => reissue.presented === token);
       let next = response;
       const cookieToken = request.cookies[cfg.name];
       const fromCookie = cookieToken === undefined ? undefined : replaced(cookieToken);
@@ -268,6 +269,7 @@ export const reissueSessionCredentials = (
           sessionCookieOptions(cfg, latest.issued.session.expiresAt),
         );
       }
+
       const presentedToken = sessionIdFromRequest(request, cfg);
       const primary = Option.isNone(presentedToken) ? undefined : replaced(presentedToken.value);
       const bearer = primary !== undefined && !Option.contains(presentedToken, cookieToken);

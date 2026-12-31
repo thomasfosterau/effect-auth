@@ -5,7 +5,7 @@
  * before writing, under concurrency.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -72,7 +72,7 @@ const tableQueries = <A extends object>(
     one: (label: string, where: Expr.Predicate<string>) =>
       query(label, (db) =>
         read(db.select(columns).from(table).where(where).limit(1)).asEffect(),
-      ).pipe(Effect.map((rows) => Arr.head(many(rows)))),
+      ).pipe(Effect.map((rows) => Array.head(many(rows)))),
     list: (label: string, where: Expr.Predicate<string>) =>
       query(label, (db) =>
         read(
@@ -171,7 +171,7 @@ export const makeOrganizationStore = (
                   .asEffect(),
               ),
             ).map((row) => row.id);
-            if (Arr.isReadonlyArrayNonEmpty(teamIds)) {
+            if (Array.isReadonlyArrayNonEmpty(teamIds)) {
               yield* removeWhere(run, label, teamMember, inArray(teamMember.teamId, teamIds));
             }
             yield* removeWhere(run, label, team, eq(team.organizationId, organizationId));
@@ -234,7 +234,7 @@ export const makeOrganizationStore = (
           ).asEffect(),
         ).pipe(
           Effect.map((rows) =>
-            Option.match(Arr.head(rowsAs<{ readonly n: number | bigint }>()(rows)), {
+            Option.match(Array.head(rowsAs<{ readonly n: number | bigint }>()(rows)), {
               onNone: () => 0,
               onSome: (row) => Number(row.n),
             }),
@@ -267,7 +267,7 @@ export const makeOrganizationStore = (
       updateTeam: ({ id, createdAt: _createdAt, ...value }) =>
         query("organization.updateTeam", (db) =>
           db.update(team).set(value).where(eq(team.id, id)).returning(teams.columns),
-        ).pipe(Effect.map((rows) => Arr.head(teams.many(rows)))),
+        ).pipe(Effect.map((rows) => Array.head(teams.many(rows)))),
       deleteTeam: (teamId) =>
         transaction(handle, "organization.deleteTeam", (run) =>
           Effect.andThen(
@@ -298,7 +298,8 @@ export const makeOrganizationStore = (
           const teamIds = (yield* teamMembers.list(label, eq(teamMember.userId, userId))).map(
             (row) => row.teamId,
           );
-          return Arr.isReadonlyArrayNonEmpty(teamIds)
+
+          return Array.isReadonlyArrayNonEmpty(teamIds)
             ? yield* teams.list(
                 label,
                 and(eq(team.organizationId, organizationId), inArray(team.id, teamIds)),
@@ -318,7 +319,9 @@ export const makeOrganizationStore = (
               set: { permissions: value.permissions, updatedAt: value.updatedAt },
             })
             .returning(orgRoles.columns),
-        ).pipe(Effect.map((rows) => Option.getOrElse(Arr.head(orgRoles.many(rows)), () => value))),
+        ).pipe(
+          Effect.map((rows) => Option.getOrElse(Array.head(orgRoles.many(rows)), () => value)),
+        ),
       getOrgRole: (organizationId, role) =>
         orgRoles.one("organization.getOrgRole", roleKey(organizationId, role)),
       getOrgRoleById: (orgRoleId) =>
@@ -383,7 +386,7 @@ export const makeOrganizationDomainStore = (
               ),
             )
             .returning(domains.columns),
-        ).pipe(Effect.map((rows) => Arr.head(domains.many(rows)))),
+        ).pipe(Effect.map((rows) => Array.head(domains.many(rows)))),
       delete: (domainId) =>
         query("organizationDomain.delete", (db) =>
           db.deleteFrom(table).where(eq(table.id, domainId)),

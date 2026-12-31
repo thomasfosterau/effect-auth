@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -192,7 +192,7 @@ const make = (config: OrganizationServiceConfig) =>
     const countChosenMemberships = (userId: string) =>
       Effect.gen(function* () {
         const held = yield* members.listMembersByUser(userId);
-        const emails = Arr.filterMap(yield* identifiers.listByUser(userId), (identifier) =>
+        const emails = Array.filterMap(yield* identifiers.listByUser(userId), (identifier) =>
           identifier.type === "email" ? Result.succeed(identifier.value) : Result.failVoid,
         );
         const addressed = yield* Effect.forEach(
@@ -202,14 +202,16 @@ const make = (config: OrganizationServiceConfig) =>
             concurrency: 1,
           },
         );
-        const accepted = Arr.filterMap(addressed.flat(), (invitation) =>
+
+        const accepted = Array.filterMap(addressed.flat(), (invitation) =>
           invitation.status === "accepted"
             ? Result.succeed(invitation.organizationId)
             : Result.failVoid,
         );
-        return Arr.filter(
+        return Array.filter(
           held,
-          (member) => member.role === creatorRole || Arr.contains(accepted, member.organizationId),
+          (member) =>
+            member.role === creatorRole || Array.contains(accepted, member.organizationId),
         ).length;
       });
 
@@ -220,7 +222,7 @@ const make = (config: OrganizationServiceConfig) =>
       if (Option.isSome(ssoProviderStoreOption)) {
         const providers = yield* ssoProviderStoreOption.value.list;
         yield* Effect.forEach(
-          Arr.filter(providers, (provider) => provider.organizationId === organizationId),
+          Array.filter(providers, (provider) => provider.organizationId === organizationId),
           (provider) => ssoProviderStoreOption.value.delete(provider.id),
           { concurrency: 1, discard: true },
         );
@@ -273,6 +275,7 @@ const make = (config: OrganizationServiceConfig) =>
 
         const created = yield* organizations.createOrganization(organization);
         yield* memberships.createMembership(created.id, userId, creatorRole);
+
         return created;
       }),
 
@@ -336,6 +339,7 @@ const make = (config: OrganizationServiceConfig) =>
         // it is refused exactly as a stranger is.
         yield* memberships.requireMembership(actorId, organizationId);
         const organization = yield* getOrganizationOrFail(organizations, organizationId);
+
         return {
           organization,
           members: yield* members.listMembersByOrganization(organizationId),
@@ -349,11 +353,12 @@ const make = (config: OrganizationServiceConfig) =>
         // Only active memberships: a deactivated member may not read the
         // organization, so the listing does not show it either.
         const found = yield* Effect.forEach(
-          Arr.filter(held, isActiveMember),
+          Array.filter(held, isActiveMember),
           (membership) => organizations.getOrganizationById(membership.organizationId),
           { concurrency: 1 },
         );
-        return Arr.getSomes(found);
+
+        return Array.getSomes(found);
       }),
 
       setDefaultRole: Effect.fn("OrganizationService.setDefaultRole")(function* (

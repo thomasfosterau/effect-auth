@@ -85,6 +85,7 @@ describe("SessionContext.authenticatedLayer", () => {
         const session = yield* CurrentSession;
         const user = yield* CurrentUser;
         const maybe = yield* MaybeCurrentSession;
+
         return { sessionId: session.id, userId: user.id, maybe };
       }).pipe(Effect.provide(SessionContext.authenticatedLayer(resolved)));
 
@@ -117,6 +118,7 @@ describe("SessionContext.authenticatedLayer", () => {
 
       const result = yield* Effect.gen(function* () {
         const authorizer = yield* Authorizer;
+
         return {
           allowed: yield* authorizer.check({
             action: "profile:read",
@@ -276,6 +278,7 @@ describe("SessionContext.userLayer", () => {
       const result = yield* Effect.gen(function* () {
         const user = yield* CurrentUser;
         const principal = yield* CurrentPrincipal;
+
         return { user, principal };
       }).pipe(Effect.provide(SessionContext.userLayer(testUser)));
 

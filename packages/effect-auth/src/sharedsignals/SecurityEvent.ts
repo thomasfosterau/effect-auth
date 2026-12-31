@@ -6,10 +6,10 @@
  * Members keep the specifications' spelling, so an event is its JSON payload
  * with the event-type URI as its `_tag`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import type * as Types from "../Types.ts";
@@ -262,10 +262,10 @@ export const SetClaims = Schema.Struct({
 });
 export type SetClaims = typeof SetClaims.Type;
 
-const eventTypes: ReadonlyArray<string> = R.values(EventType);
+const eventTypes: ReadonlyArray<string> = Record.values(EventType);
 
 /** Whether `uri` is an event type {@link SecurityEvent} has. */
-const isKnownEventType = (uri: string): boolean => Arr.contains(eventTypes, uri);
+const isKnownEventType = (uri: string): boolean => Array.contains(eventTypes, uri);
 
 const decodeSecurityEvent = Schema.decodeUnknownEffect(SecurityEvent);
 

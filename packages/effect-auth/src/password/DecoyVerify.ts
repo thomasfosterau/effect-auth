@@ -26,6 +26,7 @@ export const lazyDecoyHash = (
   return Effect.fn(spanName)(function* (): Effect.fn.Return<string, Errors.HashingError> {
     if (Option.isSome(cachedDecoyHash)) return cachedDecoyHash.value;
     const result = yield* passwordHasher.hash("effect-auth-decoy");
+
     cachedDecoyHash = Option.some(result.hash);
     return result.hash;
   });
@@ -58,6 +59,7 @@ export const verifyPasswordOrDecoy = (
       checked.valid && !checked.rehash && passwordHasher.needsRehash !== undefined
         ? yield* passwordHasher.needsRehash(hashToVerify)
         : false;
+
     return {
       valid: checked.valid,
       rehash: checked.valid && (checked.rehash || extraRehash),

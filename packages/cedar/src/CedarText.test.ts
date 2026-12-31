@@ -1,6 +1,6 @@
 import * as cedar from "@cedar-policy/cedar-wasm/nodejs";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import { describe, expect } from "vite-plus/test";
 import { Condition, Entity, Policy, PolicyStore } from "@thomasfosterau/effect-auth";
@@ -73,7 +73,7 @@ describe("Cedar text", () => {
       ),
       { _tag: "CedarUnsupported", construct: "like" },
     );
-    const wide = Condition.and(...Arr.makeBy(500, () => Condition.has("context", "a")));
+    const wide = Condition.and(...Array.makeBy(500, () => Condition.has("context", "a")));
     expectFailure(CedarText.toCedarText(cedar, Policy.permit({ id: "p", when: wide })), {
       _tag: "CedarEngineError",
     });

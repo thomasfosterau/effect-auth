@@ -1,11 +1,11 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as HashMap from "effect/HashMap";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 import type { Tagged } from "@thomasfosterau/effect-domain/Aggregate";
@@ -37,7 +37,7 @@ const memoryModel = <
       /** Fail unless the stored version is `expected`. */
       const checkVersion = (id: string, expected: Option.Option<Repository.Version>) =>
         Effect.flatMap(Ref.get(rows), (all) =>
-          Eq.equals(
+          Equal.equals(
             Option.map(HashMap.get(all, id), ({ version }) => version),
             expected,
           )
@@ -48,13 +48,13 @@ const memoryModel = <
       /** Fail when another instance holds the values of a unique constraint. */
       const checkUnique = (id: string, state: State) =>
         Effect.flatMap(Ref.get(rows), (all) => {
-          const others = Arr.filter(
-            Arr.fromIterable(HashMap.values(all)),
+          const others = Array.filter(
+            Array.fromIterable(HashMap.values(all)),
             (row) => row.state.id !== id,
           );
-          const broken = Arr.findFirst(R.toEntries(model.unique), ([, fields]) =>
-            Arr.some(others, (row) =>
-              Arr.every(fields, (field) => Eq.equals(row.state[field], state[field])),
+          const broken = Array.findFirst(Record.toEntries(model.unique), ([, fields]) =>
+            Array.some(others, (row) =>
+              Array.every(fields, (field) => Equal.equals(row.state[field], state[field])),
             ),
           );
           return Option.match(broken, {
@@ -75,9 +75,11 @@ const memoryModel = <
       /** The rows `where` matches. */
       const matching = (where: Domain.Records.Where<State, Lookup>) =>
         Effect.map(Ref.get(rows), (all) =>
-          Arr.filter(Arr.fromIterable(HashMap.values(all)), ({ state }) =>
-            Arr.every(Struct.keys(where), (field) =>
-              Arr.some(Arr.ensure(where[field]), (wanted) => Eq.equals(state[field], wanted)),
+          Array.filter(Array.fromIterable(HashMap.values(all)), ({ state }) =>
+            Array.every(Struct.keys(where), (field) =>
+              Array.some(Array.ensure(where[field]), (wanted) =>
+                Equal.equals(state[field], wanted),
+              ),
             ),
           ),
         );
@@ -96,6 +98,7 @@ const memoryModel = <
             yield* memory.write(
               Effect.andThen(check, Ref.update(rows, HashMap.set(id, { state, version }))),
             );
+
             return version;
           }),
       }).pipe(
@@ -103,7 +106,7 @@ const memoryModel = <
           find: (where) =>
             Effect.map(
               matching(where),
-              Arr.map(({ state }) => state),
+              Array.map(({ state }) => state),
             ),
           erase: (where) =>
             Effect.flatMap(

@@ -18,10 +18,10 @@
  */
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import { generateKeyPairSync } from "node:crypto";
 import { SignedXml } from "xml-crypto";
 import { SamlError, type SamlVerifyInput } from "../Saml.ts";
@@ -62,17 +62,17 @@ interface ResponseOptions {
 
 /** One `<saml:Assertion>`, with every field a test might want to poison. */
 const assertionXml = (
-  o: ResponseOptions = {},
-): string => `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${o.assertionId ?? "_assertion0000000000000000000001"}" Version="2.0" IssueInstant="${iso(-1000)}">
-    <saml:Issuer>${o.issuer ?? IDP}</saml:Issuer>
+  responseOptions: ResponseOptions = {},
+): string => `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${responseOptions.assertionId ?? "_assertion0000000000000000000001"}" Version="2.0" IssueInstant="${iso(-1000)}">
+    <saml:Issuer>${responseOptions.issuer ?? IDP}</saml:Issuer>
     <saml:Subject>
-      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">${o.nameId ?? "worker@acme.test"}</saml:NameID>
+      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">${responseOptions.nameId ?? "worker@acme.test"}</saml:NameID>
       <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
-        <saml:SubjectConfirmationData NotOnOrAfter="${o.notOnOrAfter ?? iso(5 * 60_000)}" Recipient="${o.recipient ?? ACS}" InResponseTo="${o.inResponseTo ?? REQUEST_ID}"/>
+        <saml:SubjectConfirmationData NotOnOrAfter="${responseOptions.notOnOrAfter ?? iso(5 * 60_000)}" Recipient="${responseOptions.recipient ?? ACS}" InResponseTo="${responseOptions.inResponseTo ?? REQUEST_ID}"/>
       </saml:SubjectConfirmation>
     </saml:Subject>
-    <saml:Conditions NotBefore="${o.notBefore ?? iso(-60_000)}" NotOnOrAfter="${o.notOnOrAfter ?? iso(5 * 60_000)}">
-      <saml:AudienceRestriction><saml:Audience>${o.audience ?? SP}</saml:Audience></saml:AudienceRestriction>
+    <saml:Conditions NotBefore="${responseOptions.notBefore ?? iso(-60_000)}" NotOnOrAfter="${responseOptions.notOnOrAfter ?? iso(5 * 60_000)}">
+      <saml:AudienceRestriction><saml:Audience>${responseOptions.audience ?? SP}</saml:Audience></saml:AudienceRestriction>
     </saml:Conditions>
     <saml:AuthnStatement AuthnInstant="${iso(-1000)}" SessionIndex="_session0001">
       <saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext>
@@ -83,9 +83,9 @@ const assertionXml = (
     </saml:AttributeStatement>
   </saml:Assertion>`;
 
-const responseXml = (body: string, o: ResponseOptions = {}): string =>
-  `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_response00000000000000000000001" Version="2.0" IssueInstant="${iso(-1000)}" Destination="${o.destination ?? ACS}" InResponseTo="${o.inResponseTo ?? REQUEST_ID}">
-  <saml:Issuer>${o.issuer ?? IDP}</saml:Issuer>
+const responseXml = (body: string, responseOptions: ResponseOptions = {}): string =>
+  `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_response00000000000000000000001" Version="2.0" IssueInstant="${iso(-1000)}" Destination="${responseOptions.destination ?? ACS}" InResponseTo="${responseOptions.inResponseTo ?? REQUEST_ID}">
+  <saml:Issuer>${responseOptions.issuer ?? IDP}</saml:Issuer>
   <samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
   ${body}
 </samlp:Response>`;
@@ -126,8 +126,8 @@ const sign = (
 const ASSERTION_XPATH = "//*[local-name(.)='Assertion']";
 
 /** A well-formed, correctly signed response — the control for every test. */
-const validResponse = (o: ResponseOptions = {}): string =>
-  sign(responseXml(assertionXml(o), o), ASSERTION_XPATH);
+const validResponse = (responseOptions: ResponseOptions = {}): string =>
+  sign(responseXml(assertionXml(responseOptions), responseOptions), ASSERTION_XPATH);
 
 const encode = (xml: string): string => Buffer.from(xml, "utf8").toString("base64");
 
@@ -150,7 +150,7 @@ const withEmailValues = (...values: ReadonlyArray<string>): string =>
     responseXml(
       assertionXml().replace(
         "</saml:AttributeStatement>",
-        `<saml:Attribute Name="email">${values.map((v) => `<saml:AttributeValue>${v}</saml:AttributeValue>`).join("")}</saml:Attribute></saml:AttributeStatement>`,
+        `<saml:Attribute Name="email">${values.map((value) => `<saml:AttributeValue>${value}</saml:AttributeValue>`).join("")}</saml:Attribute></saml:AttributeStatement>`,
       ),
     ),
     ASSERTION_XPATH,
@@ -502,7 +502,7 @@ describe("SamlVerifier.verify — addressing and validity", () => {
         { concurrency: 1 },
       );
       expect(errors.map((error) => error.message)).toEqual(
-        Arr.replicate("SAML response does not answer the expected AuthnRequest", 2),
+        Array.replicate("SAML response does not answer the expected AuthnRequest", 2),
       );
     }),
   );
@@ -551,9 +551,9 @@ describe("SamlVerifier.verify — edited after signing", () => {
       Effect.gen(function* () {
         const signed = yield* verifier.verify(input(xml));
         const readsAsSigned = (mutant: string) =>
-          Effect.map(verifier.verify(input(mutant)), (read) => Eq.equals(read, signed));
+          Effect.map(verifier.verify(input(mutant)), (read) => Equal.equals(read, signed));
         // Every twentieth place an addition could start or end a name, value or tag.
-        const places = Arr.fromIterable(xml.matchAll(/[<>"]/g)).flatMap(({ index }) => [
+        const places = Array.fromIterable(xml.matchAll(/[<>"]/g)).flatMap(({ index }) => [
           index,
           index + 1,
         ]);
@@ -709,6 +709,7 @@ describe("SamlVerifier.buildAuthnRequest", () => {
             forceAuthn,
           }),
         );
+
         const raw = new URL(request.url).searchParams.get("SAMLRequest") ?? "";
         return inflateRawSync(Buffer.from(raw, "base64")).toString("utf8");
       });

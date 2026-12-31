@@ -18,12 +18,12 @@ const inner = pbkdf2Hasher({ iterations: 1000 });
 const under = (secret: string, previous: ReadonlyArray<string> = []) =>
   Layer.merge(RootSecret.layer(secret, { previous }), PlatformCrypto.layer);
 
-/** Run `f` with the peppered hasher built under `secret` (and `previous`). */
+/** Run `transform` with the peppered hasher built under `secret` (and `previous`). */
 const withHasher = <A, E>(
   layer: Layer.Layer<RootSecret | PlatformCrypto.Services, RootSecretError>,
-  f: (hasher: typeof PasswordHasher.Service) => Effect.Effect<A, E>,
+  transform: (hasher: typeof PasswordHasher.Service) => Effect.Effect<A, E>,
   over: typeof PasswordHasher.Service = inner,
-) => Effect.exit(Effect.provide(Effect.flatMap(pepperedHasher(over), f), layer));
+) => Effect.exit(Effect.provide(Effect.flatMap(pepperedHasher(over), transform), layer));
 
 const peppered = async (secret: string, password: string): Promise<string> => {
   const exit = await Effect.runPromise(
@@ -74,6 +74,7 @@ describe("pepperedHasher", () => {
           const ok = yield* hasher.verify("correct horse", legacy);
           const rehash =
             hasher.needsRehash !== undefined ? yield* hasher.needsRehash(legacy) : false;
+
           return [ok, rehash];
         }),
       );
@@ -90,6 +91,7 @@ describe("pepperedHasher", () => {
           const ok = yield* hasher.verify("correct horse", old);
           const wrong = yield* hasher.verify("wrong horse", old);
           const fresh = yield* hasher.hash("correct horse");
+
           assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
           const nr = hasher.needsRehash;
           return [ok, wrong, yield* nr(old), yield* nr(fresh.hash)];
@@ -108,6 +110,7 @@ describe("pepperedHasher", () => {
         (hasher) =>
           Effect.gen(function* () {
             yield* hasher.verify("correct horse", hash);
+
             return hasher.needsRehash !== undefined ? yield* hasher.needsRehash(hash) : false;
           }),
         pbkdf2Hasher({ iterations: 2000 }),

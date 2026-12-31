@@ -14,13 +14,13 @@
  *
  * @since 0.13.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Dpop from "./OidcDpop.ts";
 import type { OidcJwtReplayStore } from "./OidcProvider.ts";
@@ -109,6 +109,7 @@ export const verifyDpopProof = (
       expiresAt: DateTime.makeUnsafe(checked.expiresAt),
     });
     if (!fresh) return yield* new DpopProofError({ message: "DPoP proof was already used" });
+
     return checked.jkt;
   });
 
@@ -119,7 +120,7 @@ export const verifyDpopProof = (
  * @category getters
  */
 export const boundKey = (session: Session): Option.Option<string> =>
-  Option.liftPredicate(session.attributes[DPOP_JKT_ATTRIBUTE], P.isString);
+  Option.liftPredicate(session.attributes[DPOP_JKT_ATTRIBUTE], Predicate.isString);
 
 /**
  * Succeed for an unbound session, or for a bound one when the request's
@@ -141,7 +142,7 @@ export const requirePresentedKey = (
     if (
       Option.exists(
         presented,
-        (key) => key.thumbprint === bound.value && Arr.contains(key.sessionIds, session.id),
+        (key) => key.thumbprint === bound.value && Array.contains(key.sessionIds, session.id),
       )
     ) {
       return yield* Effect.void;

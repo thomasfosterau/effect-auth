@@ -7,7 +7,7 @@
  *
  * @module argon2/common
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { SecureRandom } from "effect/crypto";
 import * as Password from "@thomasfosterau/effect-auth/Password";
 
@@ -118,8 +118,8 @@ export const workerdVerifyLimits: Argon2VerifyLimits = {
 
 /** True inside workerd, the Cloudflare Workers runtime, which names itself in `navigator.userAgent`. */
 const isWorkerd = (): boolean =>
-  P.hasProperty(globalThis, "navigator") &&
-  P.hasProperty(globalThis.navigator, "userAgent") &&
+  Predicate.hasProperty(globalThis, "navigator") &&
+  Predicate.hasProperty(globalThis.navigator, "userAgent") &&
   globalThis.navigator.userAgent === "Cloudflare-Workers";
 
 /**

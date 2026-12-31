@@ -4,15 +4,15 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { type Mac, SecureRandom } from "effect/crypto";
 import {
   resolveSecondFactorCheck,
@@ -91,7 +91,7 @@ export interface WalletSignInConfig {
    * `"email"` trusts every issuer in the trust list to have verified the
    * address it states.
    */
-  readonly mapping?: Arr.NonEmptyReadonlyArray<WalletMapping>;
+  readonly mapping?: Array.NonEmptyReadonlyArray<WalletMapping>;
   /**
    * Whether a wallet sign-in skips an enrolled second factor. Default
    * `false`: no presentation proves the wallet asked for a PIN or biometric.
@@ -229,7 +229,7 @@ const satisfied: SecondFactorCheck = () => Effect.succeedNone;
 const encodeSubject = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Json)));
 
 const isSubjectValue = (value: Types.Json): boolean =>
-  P.isNumber(value) || (P.isString(value) && Str.isNonEmpty(value.trim()));
+  Predicate.isNumber(value) || (Predicate.isString(value) && String.isNonEmpty(value.trim()));
 
 /**
  * The text a link digests: the issuer, the type and the subject claims, each
@@ -239,7 +239,7 @@ const subjectOf = ({ credential, policy }: VerifiedPresentation): Option.Option<
   Option.flatMap(Option.fromUndefinedOr(policy.account?.subject), (paths) =>
     Option.map(
       Option.all(
-        Arr.map(paths, (path) =>
+        Array.map(paths, (path) =>
           Option.map(
             Option.filter(claimAt(credential, path), isSubjectValue),
             (value): Types.Json => [path, value],
@@ -254,7 +254,7 @@ const subjectOf = ({ credential, policy }: VerifiedPresentation): Option.Option<
 const emailOf = ({ credential, policy }: VerifiedPresentation): Option.Option<string> =>
   Option.fromUndefinedOr(policy.account?.email).pipe(
     Option.flatMap((path) => claimAt(credential, path)),
-    Option.filter(P.isString),
+    Option.filter(Predicate.isString),
   );
 
 const toLink = (account: OAuthAccount): WalletLink => ({
@@ -265,7 +265,7 @@ const toLink = (account: OAuthAccount): WalletLink => ({
 });
 
 const retained = ({ credential, policy }: VerifiedPresentation): ReadonlyArray<VerifiedClaim> =>
-  Arr.filter(credential.claims, (claim) =>
+  Array.filter(credential.claims, (claim) =>
     policy.claims.some((asked) => asked.retain === true && samePath(asked.path, claim.path)),
   );
 
@@ -397,7 +397,7 @@ const make = (config: WalletSignInConfig) =>
 
     const linksOf = (userId: string) =>
       Effect.map(accounts.getByUserId(userId), (held) =>
-        Arr.filter(held, (account) => account.provider.startsWith(PROVIDER_PREFIX)),
+        Array.filter(held, (account) => account.provider.startsWith(PROVIDER_PREFIX)),
       );
 
     return {
@@ -427,6 +427,7 @@ const make = (config: WalletSignInConfig) =>
           METHOD,
           attributes,
         );
+
         return { user: user.value, ...outcome };
       }, reportFailure),
       link: Effect.fn("WalletSignInService.link")(function* (
@@ -446,6 +447,7 @@ const make = (config: WalletSignInConfig) =>
         const held = yield* linkedAccount(issuerId, digests);
         if (Option.isSome(held)) yield* ownLink(userId, held.value);
         yield* report(userId, "link", presentation);
+
         return toLink(
           Option.isSome(held) ? held.value : yield* createLink(userId, issuerId, digests[0]),
         );
@@ -463,11 +465,11 @@ const make = (config: WalletSignInConfig) =>
         if (!Option.contains(yield* userIdOf(presentation), userId)) return yield* unbound();
         return yield* report(userId, "reauthenticate", presentation);
       }, reportFailure),
-      list: (userId: string) => Effect.map(linksOf(userId), Arr.map(toLink)),
+      list: (userId: string) => Effect.map(linksOf(userId), Array.map(toLink)),
       unlink: Effect.fn("WalletSignInService.unlink")(function* (userId: string, linkId: string) {
         yield* guardCurrentSession;
         yield* guardRecentSession("Confirm it's you to unlink a wallet credential");
-        const held = Arr.findFirst(yield* linksOf(userId), (account) => account.id === linkId);
+        const held = Array.findFirst(yield* linksOf(userId), (account) => account.id === linkId);
         if (Option.isSome(held)) {
           yield* accounts.delete(held.value.provider, held.value.providerId);
         }

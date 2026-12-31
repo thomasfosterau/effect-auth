@@ -6,7 +6,7 @@
  */
 
 import { and, eq, gte } from "drizzle-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -59,7 +59,7 @@ export const make = (
     const readBy = (label: string, where: ReturnType<typeof byDeviceCode>) =>
       query(`deviceAuthorization.${label}`, (db) =>
         db.select(column).from(table).where(where).limit(1).execute(),
-      ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toRecord)));
+      ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toRecord)));
 
     /** Run a conditional write and report whether it hit a row. */
     const hit = (label: string, write: Parameters<typeof query>[1]) =>
@@ -111,6 +111,7 @@ export const make = (
               )
               .execute(),
           );
+
           return landed ? Option.some({ ...found.value, ...decision }) : Option.none();
         }),
 
@@ -149,6 +150,7 @@ export const make = (
               .where(and(byDeviceCode(deviceCode), eq(column.status, "approved")))
               .execute(),
           );
+
           return claimed ? found : Option.none();
         }),
     };

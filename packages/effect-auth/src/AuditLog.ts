@@ -5,7 +5,7 @@
  *
  * @module AuditLog
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -13,9 +13,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -199,12 +199,14 @@ export class AuditCheckpointSigner extends Context.Service<
             const key = yield* Effect.orDie(Mac.key(macAlgorithm[entry.suite], entry.key));
             const sign = (data: Uint8Array) => Effect.orDie(mac.sign(key, data));
             const id = Hex.encode((yield* sign(keyIdLabel)).subarray(0, 8));
+
             return { id, sign } as const;
           }),
           { concurrency: 1 },
         );
+
         const [signing] = keys;
-        const find = (keyId: string) => Arr.findFirst(keys, (key) => key.id === keyId);
+        const find = (keyId: string) => Array.findFirst(keys, (key) => key.id === keyId);
         return AuditCheckpointSigner.of({
           activeKeyId: Effect.succeed(signing.id),
           sign: (keyId, payload) =>
@@ -241,6 +243,7 @@ export class AuditCheckpointSigner extends Context.Service<
     Effect.gen(function* () {
       const signer = yield* Signer.Signer;
       const signature = yield* Signature.Signature;
+
       return AuditCheckpointSigner.of({
         activeKeyId: Effect.map(signer.activeKey, (key) => key.id).pipe(asAuthError),
         sign: (keyId, payload) => asAuthError(signer.sign(keyId, payload)),
@@ -249,7 +252,10 @@ export class AuditCheckpointSigner extends Context.Service<
           payload: Uint8Array,
           bytes: Uint8Array,
         ) {
-          const key = Arr.findFirst(yield* asAuthError(signer.keys), (k) => k.id === keyId);
+          const key = Array.findFirst(
+            yield* asAuthError(signer.keys),
+            (signerKey) => signerKey.id === keyId,
+          );
           if (Option.isNone(key)) return false;
           return yield* Jwk.importPublic(Signer.publicJwk(key.value), key.value.algorithm).pipe(
             Effect.flatMap((publicKey) => signature.verify(publicKey.key, bytes, payload)),
@@ -268,7 +274,7 @@ const asAuthError = <A>(
   self: Effect.Effect<A, Signer.SignerError | Errors.AuthError>,
 ): Effect.Effect<A, Errors.AuthError> =>
   Effect.mapError(self, (error) =>
-    P.isTagged(error, "SignerError")
+    Predicate.isTagged(error, "SignerError")
       ? new Errors.AuthError({ message: error.message, cause: error })
       : error,
   );
@@ -286,7 +292,7 @@ const canonicalRecord = (record: Omit<AuditRecord, "digest">): Uint8Array =>
       record.occurredAt,
       record.event,
       record.level,
-      Arr.sortWith(R.toEntries(record.fields), ([key]) => key, Order.String),
+      Array.sortWith(Record.toEntries(record.fields), ([key]) => key, Order.String),
       record.previousDigest,
     ]),
   );
@@ -390,8 +396,8 @@ const pages = <A extends { readonly sequence: number }>(
   visit: (item: A) => Effect.Effect<Option.Option<AuditVerification>, Errors.AuthError>,
 ): Effect.Effect<Option.Option<AuditVerification>, Errors.AuthError> =>
   Effect.flatMap(read(after, pageSize), (page) => {
-    const inRange = Arr.takeWhile(page, (item) => item.sequence <= to);
-    const next = Arr.last(page).pipe(
+    const inRange = Array.takeWhile(page, (item) => item.sequence <= to);
+    const next = Array.last(page).pipe(
       Option.filter(() => page.length === pageSize && inRange.length === page.length),
     );
     return Effect.flatMap(
@@ -412,14 +418,14 @@ const firstBreak = <A>(
   items: ReadonlyArray<A>,
   visit: (item: A) => Effect.Effect<Option.Option<AuditVerification>, Errors.AuthError>,
 ): Effect.Effect<Option.Option<AuditVerification>, Errors.AuthError> =>
-  Arr.match(items, {
+  Array.match(items, {
     onEmpty: () => Effect.succeedNone,
     onNonEmpty: (nonEmpty) =>
       Effect.flatMap(
-        visit(Arr.headNonEmpty(nonEmpty)),
+        visit(Array.headNonEmpty(nonEmpty)),
         Option.match({
           onSome: (found) => Effect.succeedSome(found),
-          onNone: () => firstBreak(Arr.tailNonEmpty(nonEmpty), visit),
+          onNone: () => firstBreak(Array.tailNonEmpty(nonEmpty), visit),
         }),
       ),
   });
@@ -445,16 +451,22 @@ export const verify = (
     const digestService = yield* Digest.Digest;
     const pageSize = Math.max(1, options.pageSize ?? 500);
     const from = Math.max(1, options.from ?? 1);
-    const head = Option.match(yield* store.head, { onNone: () => 0, onSome: (r) => r.sequence });
+    const head = Option.match(yield* store.head, {
+      onNone: () => 0,
+      onSome: (result) => result.sequence,
+    });
     const to = Math.min(options.to ?? head, head);
 
     // The digest of record `sequence - 1`, as stored, so the first link checks.
     const before = from === 1 ? [] : yield* store.records(from - 2, 1);
-    let previous = Option.match(Arr.head(before), {
+    let previous = Option.match(Array.head(before), {
       onNone: () => genesisDigest,
       onSome: (record) => record.digest,
     });
-    if (from > 1 && Arr.head(before).pipe(Option.exists((r) => r.sequence !== from - 1))) {
+    if (
+      from > 1 &&
+      Array.head(before).pipe(Option.exists((result) => result.sequence !== from - 1))
+    ) {
       return broken(from - 1, "gap");
     }
 
@@ -475,6 +487,7 @@ export const verify = (
               checkpointPayload(checkpoint),
               signature.success,
             ));
+
           if (!valid) return Option.some(broken(checkpoint.sequence, "checkpoint-signature"));
           if (checkpoint.sequence > head)
             return Option.some(broken(checkpoint.sequence, "truncated"));
@@ -491,6 +504,7 @@ export const verify = (
         if (record.sequence !== expected) return Option.some(broken(expected, "gap"));
         if (record.previousDigest !== previous) return Option.some(broken(record.sequence, "link"));
         const recomputed = yield* digestService.digestHex(Digest.sha256, canonicalRecord(record));
+
         if (recomputed !== record.digest) return Option.some(broken(record.sequence, "digest"));
         const anchor = MutableHashMap.get(anchors, record.sequence);
         if (Option.isSome(anchor)) {
@@ -504,6 +518,7 @@ export const verify = (
         return Option.none();
       }),
     );
+
     if (Option.isSome(recordBreak)) return recordBreak.value;
     if (expected <= to) return broken(expected, "gap");
     return {
@@ -602,6 +617,7 @@ const make = (options: AuditLogOptions) =>
           keyId: checkpoint.keyId,
           signature,
         });
+
         return checkpoint;
       });
 
@@ -610,20 +626,21 @@ const make = (options: AuditLogOptions) =>
       if (Option.isNone(head) || head.value.sequence <= (yield* Ref.get(anchored))) {
         return Option.none<AuditCheckpoint>();
       }
+
       return Option.some(yield* signHead(head.value));
     });
 
     const appendOnce = Effect.fn("AuditLog.appendOnce")(function* (entry: AuditEntry) {
       const head = yield* currentHead;
       const unsigned = {
-        sequence: Option.match(head, { onNone: () => 1, onSome: (r) => r.sequence + 1 }),
+        sequence: Option.match(head, { onNone: () => 1, onSome: (result) => result.sequence + 1 }),
         occurredAt: yield* Clock.currentTimeMillis,
         event: entry.event,
         level: entry.level,
         fields: entry.fields,
         previousDigest: Option.match(head, {
           onNone: () => genesisDigest,
-          onSome: (r) => r.digest,
+          onSome: (result) => result.digest,
         }),
       };
       const record: AuditRecord = {
@@ -635,6 +652,7 @@ const make = (options: AuditLogOptions) =>
         return Option.some(record);
       }
       yield* readHead;
+
       return Option.none<AuditRecord>();
     });
 
@@ -671,6 +689,7 @@ const make = (options: AuditLogOptions) =>
           if (every > 0 && written.sequence - (yield* Ref.get(anchored)) >= every) {
             yield* signHead(written);
           }
+
           return written;
         }),
       );

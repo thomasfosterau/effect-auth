@@ -130,13 +130,13 @@ export const defineCoreTables = (
   const userRoles = OrmTable.make(
     names.userRoles,
     { userId: named(text(), "user_id"), role: text() },
-    (t) => [Constraint.primaryKey({ columns: [t.userId, t.role] })],
+    (table) => [Constraint.primaryKey({ columns: [table.userId, table.role] })],
   );
 
   const rolePermissions = OrmTable.make(
     names.rolePermissions,
     { role: text(), resource: text(), action: text() },
-    (t) => [Constraint.primaryKey({ columns: [t.role, t.resource, t.action] })],
+    (table) => [Constraint.primaryKey({ columns: [table.role, table.resource, table.action] })],
   );
 
   // WebAuthn bytes are base64url text in both dialects: D1 hands a BLOB back
@@ -208,7 +208,7 @@ export const defineCoreTables = (
       createdAt: named(timestamp(), "created_at"),
       expiresAt: named(timestamp(), "expires_at"),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.email, t.purpose] })],
+    (table) => [Constraint.primaryKey({ columns: [table.email, table.purpose] })],
   );
 
   const emailOtpFailures = OrmTable.make(
@@ -219,7 +219,7 @@ export const defineCoreTables = (
       failures: integer(),
       lastFailureAt: named(timestamp(), "last_failure_at"),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.email, t.purpose] })],
+    (table) => [Constraint.primaryKey({ columns: [table.email, table.purpose] })],
   );
 
   const multiFactor = OrmTable.make(names.multiFactor, {
@@ -373,7 +373,9 @@ export const defineCoreTables = (
       authenticationMethods: named(json(StringList), "authentication_methods"),
       authenticatedAt: named(timestamp(), "authenticated_at").nullable(),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.requestId, t.approverType, t.approverId] })],
+    (table) => [
+      Constraint.primaryKey({ columns: [table.requestId, table.approverType, table.approverId] }),
+    ],
   );
 
   const accountActivity = OrmTable.make(names.accountActivity, {
@@ -404,7 +406,7 @@ export const defineCoreTables = (
       subject: json(SubjectIdentifier),
       included: boolean(),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.streamId, t.userId] })],
+    (table) => [Constraint.primaryKey({ columns: [table.streamId, table.userId] })],
   );
 
   const ssfPendingSets = OrmTable.make(names.ssfPendingSets, {
@@ -419,7 +421,7 @@ export const defineCoreTables = (
   const ssfReceivedSets = OrmTable.make(
     names.ssfReceivedSets,
     { issuer: text(), jti: text(), digest: text(), expiresAt: named(timestamp(), "expires_at") },
-    (t) => [Constraint.primaryKey({ columns: [t.issuer, t.jti] })],
+    (table) => [Constraint.primaryKey({ columns: [table.issuer, table.jti] })],
   );
 
   const tables = {

@@ -12,10 +12,10 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
-import * as R from "effect/Record";
+import * as String from "effect/String";
+import * as Record from "effect/Record";
 import { HttpServerRequest } from "effect/http";
 
 // ---------------------------------------------------------------------------
@@ -196,11 +196,11 @@ export class ClientIP extends Context.Service<ClientIP, { readonly ip: Option.Op
 const isIPv4Re = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
 const ipv4ToUint32 = (ip: string): Option.Option<number> => {
-  const parts = ip.split(".").map((n) => Number(n));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+  const parts = ip.split(".").map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255))
     return Option.none();
-  const [a = 0, b = 0, c = 0, d = 0] = parts;
-  return Option.some(((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
+  const [first = 0, second = 0, third = 0, delta = 0] = parts;
+  return Option.some(((first << 24) | (second << 16) | (third << 8) | delta) >>> 0);
 };
 
 /**
@@ -216,7 +216,7 @@ const expandIPv6 = (ip: string): Option.Option<string> => {
   const v4m = ip.match(/^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i)?.[1];
   if (v4m !== undefined) {
     const parts = v4m.split(".").map(Number);
-    if (parts.some((p) => p < 0 || p > 255)) return Option.none();
+    if (parts.some((part) => part < 0 || part > 255)) return Option.none();
     // The pattern matched four dotted groups, so all four parts are present.
     const [p0 = 0, p1 = 0, p2 = 0, p3 = 0] = parts;
     const hi = ((p0 << 8) | p1) >>> 0;
@@ -234,22 +234,22 @@ const expandIPv6 = (ip: string): Option.Option<string> => {
     const head = ip
       .slice(0, dc)
       .split(":")
-      .filter((s) => s !== "");
+      .filter((part) => part !== "");
     const tail = ip
       .slice(dc + 2)
       .split(":")
-      .filter((s) => s !== "");
+      .filter((part) => part !== "");
     const missing = 8 - head.length - tail.length;
     if (missing < 0) return Option.none();
-    groups = [...head, ...Array<string>(missing).fill("0"), ...tail];
+    groups = [...head, ...globalThis.Array<string>(missing).fill("0"), ...tail];
   } else {
     groups = ip.split(":");
   }
 
   if (groups.length !== 8) return Option.none();
 
-  if (!groups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return Option.none();
-  return Option.some(groups.map((g) => g.padStart(4, "0")).join(":"));
+  if (!groups.every((group) => /^[0-9a-fA-F]{1,4}$/.test(group))) return Option.none();
+  return Option.some(groups.map((group) => group.padStart(4, "0")).join(":"));
 };
 
 /** A dotted-quad IPv4 address with no leading zeros in any octet. */
@@ -262,19 +262,19 @@ const hexGroupRe = /^[0-9a-fA-F]{1,4}$/;
 const groupsOf = (part: string): ReadonlyArray<string> => (part === "" ? [] : part.split(":"));
 
 /**
- * Whether `s` is one IPv6 address in colon-hex form (no embedded IPv4, zone ID
+ * Whether `text` is one IPv6 address in colon-hex form (no embedded IPv4, zone ID
  * or brackets). Unlike {@link expandIPv6}, this rejects a second `::` and a
  * group count that does not fit.
  */
-const isStrictIPv6 = (s: string): boolean => {
-  if (!/^[0-9a-fA-F:]+$/.test(s)) return false;
-  const halves = s.split("::");
+const isStrictIPv6 = (text: string): boolean => {
+  if (!/^[0-9a-fA-F:]+$/.test(text)) return false;
+  const halves = text.split("::");
   if (halves.length > 2) return false;
   const head = halves[0];
   const tail = halves[1];
   if (head === undefined || (halves.length === 2 && tail === undefined)) return false;
   const groups = [...groupsOf(head), ...(tail === undefined ? [] : groupsOf(tail))];
-  if (!groups.every((g) => hexGroupRe.test(g))) return false;
+  if (!groups.every((group) => hexGroupRe.test(group))) return false;
   // `::` stands for at least one zero group, so it needs room for one more.
   return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
 };
@@ -288,22 +288,22 @@ const isStrictIPv6 = (s: string): boolean => {
  */
 const parseIpLiteral = (raw: string): Option.Option<string> => {
   // HTTP optional whitespace is SP and HTAB only (RFC 9110 §5.6.3).
-  const s = raw.replace(/^[ \t]+|[ \t]+$/g, "");
-  if (strictIPv4Re.test(s)) return Option.some(s);
-  if (!s.includes(":")) return Option.none();
+  const replaceText = raw.replace(/^[ \t]+|[ \t]+$/g, "");
+  if (strictIPv4Re.test(replaceText)) return Option.some(replaceText);
+  if (!replaceText.includes(":")) return Option.none();
 
   // An embedded IPv4 tail becomes two hex groups before the colon-hex check.
-  const lastColon = s.lastIndexOf(":");
-  const tail = s.slice(lastColon + 1);
+  const lastColon = replaceText.lastIndexOf(":");
+  const tail = replaceText.slice(lastColon + 1);
   const body: Option.Option<string> = tail.includes(".")
     ? strictIPv4Re.test(tail)
       ? Option.map(
           ipv4ToUint32(tail),
-          (n) =>
-            `${s.slice(0, lastColon + 1)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`,
+          (count) =>
+            `${replaceText.slice(0, lastColon + 1)}${(count >>> 16).toString(16)}:${(count & 0xffff).toString(16)}`,
         )
       : Option.none()
-    : Option.some(s);
+    : Option.some(replaceText);
   return Option.flatMap(Option.filter(body, isStrictIPv6), canonicalIPv6);
 };
 
@@ -316,33 +316,37 @@ const parseIpLiteral = (raw: string): Option.Option<string> => {
  */
 const canonicalIPv6 = (ip: string): Option.Option<string> =>
   Option.map(expandIPv6(ip), (expanded) => {
-    const groups = expanded.split(":").map((g) => parseInt(g, 16));
+    const groups = expanded.split(":").map((part) => parseInt(part, 16));
     // `expandIPv6` yields exactly eight groups.
     const [, , , , , g5, hi = 0, lo = 0] = groups;
-    if (groups.slice(0, 5).every((g) => g === 0) && g5 === 0xffff) {
+    if (groups.slice(0, 5).every((group) => group === 0) && g5 === 0xffff) {
       return `${hi >>> 8}.${hi & 0xff}.${lo >>> 8}.${lo & 0xff}`;
     }
     // The longest run of zero groups; a later run must be strictly longer to win.
-    const { bestStart, bestLength } = Arr.reduce(
+    const { bestStart, bestLength } = Array.reduce(
       groups,
       { bestStart: -1, bestLength: 0, runStart: -1, runLength: 0 },
-      (acc, g, i) => {
-        if (g !== 0) return { ...acc, runLength: 0 };
-        const runStart = acc.runLength === 0 ? i : acc.runStart;
+      (acc, group, index) => {
+        if (group !== 0) return { ...acc, runLength: 0 };
+        const runStart = acc.runLength === 0 ? index : acc.runStart;
         const runLength = acc.runLength + 1;
         return runLength > acc.bestLength
           ? { bestStart: runStart, bestLength: runLength, runStart, runLength }
           : { ...acc, runStart, runLength };
       },
     );
-    const hex = groups.map((g) => g.toString(16));
+    const hex = groups.map((group) => group.toString(16));
     if (bestLength < 2) return hex.join(":");
     return `${hex.slice(0, bestStart).join(":")}::${hex.slice(bestStart + bestLength).join(":")}`;
   });
 
 const ipv6ToBigInt = (ip: string): Option.Option<bigint> =>
   Option.map(expandIPv6(ip), (expanded) =>
-    Arr.reduce(expanded.split(":"), 0n, (result, g) => (result << 16n) | BigInt(parseInt(g, 16))),
+    Array.reduce(
+      expanded.split(":"),
+      0n,
+      (result, part) => (result << 16n) | BigInt(parseInt(part, 16)),
+    ),
   );
 
 // ---------------------------------------------------------------------------
@@ -359,17 +363,17 @@ const ipv6ToBigInt = (ip: string): Option.Option<bigint> =>
  * Returns the original string unchanged if it does not look like an IP address.
  */
 export const normalizeIp = (ip: string): string => {
-  let s = ip.trim();
+  let trimText = ip.trim();
 
   // Strip zone ID
-  const zoneIdx = s.indexOf("%");
-  if (zoneIdx >= 0) s = s.slice(0, zoneIdx);
+  const zoneIdx = trimText.indexOf("%");
+  if (zoneIdx >= 0) trimText = trimText.slice(0, zoneIdx);
 
   // IPv4-mapped prefix
-  const v4m = s.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i)?.[1];
+  const v4m = trimText.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i)?.[1];
   if (v4m !== undefined) return v4m;
 
-  return s.toLowerCase();
+  return trimText.toLowerCase();
 };
 
 // ---------------------------------------------------------------------------
@@ -470,8 +474,8 @@ export const rateLimitAddressKey = (
   if (ipv6PrefixLength === 128) return Option.getOrElse(canonicalIPv6(address), () => address);
   const hostBits = BigInt(128 - ipv6PrefixLength);
   const network = (value.value >> hostBits) << hostBits;
-  const groups = Arr.makeBy(8, (i) =>
-    Number((network >> BigInt((7 - i) * 16)) & 0xffffn).toString(16),
+  const groups = Array.makeBy(8, (index) =>
+    Number((network >> BigInt((7 - index) * 16)) & 0xffffn).toString(16),
   ).join(":");
   const text = Option.getOrElse(canonicalIPv6(groups), () => groups);
   return `${text}/${ipv6PrefixLength}`;
@@ -563,7 +567,7 @@ export const resolveClientIP = (
   }
 
   const xffEntries = forwardedEntries(ownHeader(req, config.header ?? "x-forwarded-for"));
-  if (Arr.isReadonlyArrayEmpty(xffEntries)) return remoteIp;
+  if (Array.isReadonlyArrayEmpty(xffEntries)) return remoteIp;
 
   // Extended chain: leftmost = original client, rightmost = the nearest hop.
   // A Web `Request` has no socket address, so then the chain ends with the
@@ -591,7 +595,7 @@ const canonicalSocketIp = (raw: string): string => {
 
 /** The request's own value for header `name` (case-insensitive), never an inherited key. */
 const ownHeader = (req: IPResolvableRequest, name: string): Option.Option<string> =>
-  R.get(req.headers, name.toLowerCase());
+  Record.get(req.headers, name.toLowerCase());
 
 /**
  * The non-empty entries of a forwarded-address list, each parsed as one IP
@@ -602,7 +606,10 @@ const forwardedEntries = (raw: Option.Option<string>): ReadonlyArray<Option.Opti
   Option.match(raw, {
     onNone: () => [],
     onSome: (list) =>
-      Arr.map(Arr.filter(Arr.map(list.split(","), Str.trim), Str.isNonEmpty), parseIpLiteral),
+      Array.map(
+        Array.filter(Array.map(list.split(","), String.trim), String.isNonEmpty),
+        parseIpLiteral,
+      ),
   });
 
 /**
@@ -620,8 +627,8 @@ const selectByHopCount = (
   if (!Number.isSafeInteger(hopCount) || hopCount < 0) return Option.none();
   const clientIdx = chain.length - hopCount - (hasSocket ? 1 : 0);
   if (clientIdx < 0 || clientIdx >= chain.length) return Option.none();
-  return Arr.every(Arr.drop(chain, clientIdx), Option.isSome)
-    ? Option.flatten(Arr.get(chain, clientIdx))
+  return Array.every(Array.drop(chain, clientIdx), Option.isSome)
+    ? Option.flatten(Array.get(chain, clientIdx))
     : Option.none();
 };
 
@@ -636,7 +643,7 @@ const selectByCidrs = (
   cidrs: ReadonlyArray<string>,
 ): Option.Option<string> =>
   Option.flatten(
-    Arr.findLast(
+    Array.findLast(
       chain,
       Option.match({
         onNone: () => true,
@@ -694,6 +701,7 @@ export const clientIPLayer = (
     ClientIP,
     Effect.gen(function* () {
       const req = yield* HttpServerRequest.HttpServerRequest;
+
       return { ip: resolveClientIP(req, config) };
     }),
   );

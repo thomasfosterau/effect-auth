@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Path from "effect/Path";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as HttpServer from "./HttpServer.ts";
 import { describe, expect } from "vite-plus/test";
@@ -628,7 +628,7 @@ const handBuiltHandler = (services: Layer.Layer<AuthServices>): Handler => {
 const wrongPasswords = async (handler: Handler) => {
   await signUp(handler, "ada@example.com");
   return Promise.all(
-    Arr.makeBy(6, () =>
+    Array.makeBy(6, () =>
       handler(authRequest("password", { email: "ada@example.com", password: "wrong" })),
     ),
   ).then((responses) => responses.map((res) => res.status));
@@ -649,7 +649,7 @@ describe("make keeps the default per-account buckets in its RateLimiter", () => 
       const statuses = yield* Effect.promise(() => wrongPasswords(handler));
       expect(statuses.filter((status) => status === 429)).toHaveLength(1);
       expect(
-        Arr.filter(Arr.fromIterable(MutableHashMap.keys(buckets)), (key) =>
+        Array.filter(Array.fromIterable(MutableHashMap.keys(buckets)), (key) =>
           key.startsWith("authenticate:password:user:"),
         ),
       ).toHaveLength(1);

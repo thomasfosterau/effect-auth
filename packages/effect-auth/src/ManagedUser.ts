@@ -6,7 +6,7 @@
  * @module managed-user
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { AuthError } from "./Errors.ts";
@@ -93,7 +93,7 @@ export const emailDomain = (email: string): string => Normalize.emailDomain(emai
  */
 export const isOnDomains = (email: string, domains: ReadonlyArray<string>): boolean => {
   const domain = emailDomain(email);
-  return domain !== "" && Arr.contains(domains, domain);
+  return domain !== "" && Array.contains(domains, domain);
 };
 
 /**
@@ -111,8 +111,8 @@ export const verifiedDomains = (
     onNone: () => Effect.succeed([]),
     onSome: (store) =>
       Effect.map(store.listByOrganization(organizationId), (claims) =>
-        Arr.map(
-          Arr.filter(claims, (claim) => claim.verificationState === "verified"),
+        Array.map(
+          Array.filter(claims, (claim) => claim.verificationState === "verified"),
           (claim) => claim.domain.trim().toLowerCase(),
         ),
       ),
@@ -159,5 +159,6 @@ export const isManagedUser = (
     if (stampedBy(user, organizationId)) return true;
     const identifiers = yield* stores.identifiers.listByUser(user.id);
     const domains = yield* verifiedDomains(stores.domains, organizationId);
+
     return isManagedBy({ user, identifiers, organizationId, verifiedDomains: domains });
   });

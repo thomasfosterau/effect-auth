@@ -48,7 +48,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import {
   CurrentAuthentication,
   CurrentCredential,
@@ -526,5 +526,5 @@ export const withRole =
   (attribute = "role") =>
   (resolved: Types.SessionWithUser): Option.Option<UserWithRole> => {
     const role = resolved.user.attributes[attribute];
-    return Option.some({ ...resolved.user, role: P.isString(role) ? role : "" });
+    return Option.some({ ...resolved.user, role: Predicate.isString(role) ? role : "" });
   };

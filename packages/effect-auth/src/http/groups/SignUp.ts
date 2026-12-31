@@ -83,6 +83,7 @@ const signUpInput = (payload: S.SignUpPayload, allowed: ReadonlyArray<string>) =
         code: "INVALID_INPUT",
       });
     }
+
     return {
       email: payload.email,
       password: payload.password,
@@ -101,7 +102,7 @@ const asCaller = <A, R>(
 ): Effect.Effect<A, S.Unauthorized | S.InternalServerError, R> =>
   Effect.catchTags(self, {
     UserNotFoundError: () => Effect.fail(new S.Unauthorized({ message: "Not authenticated" })),
-    AuthError: (e) => internalServerError(e),
+    AuthError: (error) => internalServerError(error),
   });
 
 /** The id that names the signed-in user. */
@@ -136,12 +137,12 @@ export const usersGroupLayer = HttpApiBuilder.group(AuthApi, "users", (handlers)
               .pipe(
                 actingAs(resolved.session),
                 Effect.catchTags({
-                  InvalidCredentialsError: (e) =>
-                    Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
-                  ReauthenticationRequiredError: (e) =>
-                    Effect.fail(new S.Forbidden({ message: e.message, code: e.code })),
-                  AuthError: (e) => internalServerError(e),
-                  HashingError: (e) => internalServerError(e),
+                  InvalidCredentialsError: (error) =>
+                    Effect.fail(new S.BadRequest({ message: error.message, code: error.code })),
+                  ReauthenticationRequiredError: (error) =>
+                    Effect.fail(new S.Forbidden({ message: error.message, code: error.code })),
+                  AuthError: (error) => internalServerError(error),
+                  HashingError: (error) => internalServerError(error),
                   PasswordPolicyError: passwordPolicyFailure,
                   ...hookFailures,
                   ImpersonationForbiddenError: forbiddenFor,
@@ -173,6 +174,7 @@ export const usersGroupLayer = HttpApiBuilder.group(AuthApi, "users", (handlers)
                 ...(attributes.image !== undefined && { image: attributes.image }),
               })
               .pipe(asCaller);
+
             return Handlers.data(yield* loadUserResource(updated));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
@@ -192,20 +194,21 @@ const verifySecondFactor = (
         ? yield* multiFactor.service.verifyTotp(token, attributes.code).pipe(
             Effect.catchTags({
               MultiFactorError: secondFactorRejected,
-              HashingError: (e) => internalServerError(e),
-              AuthError: (e) => internalServerError(e),
+              HashingError: (error) => internalServerError(error),
+              AuthError: (error) => internalServerError(error),
               ...hookFailures,
             }),
           )
         : yield* multiFactor.service.verifyBackupCode(token, attributes.code).pipe(
             Effect.catchTags({
               MultiFactorError: secondFactorRejected,
-              AuthError: (e) => internalServerError(e),
+              AuthError: (error) => internalServerError(error),
               ...hookFailures,
             }),
           );
     const userService = yield* UserService;
     const user = yield* userService.getUser(result.userId).pipe(Effect.catch(internalServerError));
+
     return {
       user,
       session: result.session,
@@ -238,17 +241,19 @@ const signUpWith = (payload: S.SignUpPayload, allowedAttributes: ReadonlyArray<s
     const input = yield* signUpInput(payload, allowedAttributes);
     const result = yield* lifecycle.signUp(input).pipe(
       Effect.catchTags({
-        AuthError: (e) => internalServerError(e),
-        EmailInUseError: (e) => Effect.fail(new S.Conflict({ message: e.message, code: e.code })),
-        EmailNotVerifiedError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-        HashingError: (e) => internalServerError(e),
-        EmailVerificationError: (e) => internalServerError(e),
+        AuthError: (error) => internalServerError(error),
+        EmailInUseError: (error) =>
+          Effect.fail(new S.Conflict({ message: error.message, code: error.code })),
+        EmailNotVerifiedError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
+        HashingError: (error) => internalServerError(error),
+        EmailVerificationError: (error) => internalServerError(error),
         PasswordPolicyError: passwordPolicyFailure,
         SignUpDisabledError: forbiddenFor,
         InvalidInputError: badRequestFor,
         ...hookFailures,
       }),
     );
+
     return {
       ...result,
       method: "email-password",
@@ -311,8 +316,8 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
                 service.send(email, purpose, options).pipe(
                   Effect.flatMap(({ attemptId }) => setOtpAttemptCookie(cfg, "email", attemptId)),
                   Effect.catchTags({
-                    AuthError: (e) => internalServerError(e),
-                    EmailOtpError: (e) => internalServerError(e),
+                    AuthError: (error) => internalServerError(error),
+                    EmailOtpError: (error) => internalServerError(error),
                     InvalidInputError: badRequestFor,
                     ResendTooSoonError: resendTooSoon,
                     ...hookFailures,
@@ -324,9 +329,9 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
                 service.send(phoneNumber, purpose, options).pipe(
                   Effect.flatMap(({ attemptId }) => setOtpAttemptCookie(cfg, "phone", attemptId)),
                   Effect.catchTags({
-                    PhoneOtpError: (e) => internalServerError(e),
+                    PhoneOtpError: (error) => internalServerError(error),
                     InvalidInputError: badRequestFor,
-                    AuthError: (e) => internalServerError(e),
+                    AuthError: (error) => internalServerError(error),
                     ResendTooSoonError: resendTooSoon,
                     ...hookFailures,
                   }),
@@ -336,8 +341,8 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
               Effect.flatMap(resolveMagicLink, ({ service }) =>
                 service.send(email, options).pipe(
                   Effect.catchTags({
-                    AuthError: (e) => internalServerError(e),
-                    MagicLinkError: (e) => internalServerError(e),
+                    AuthError: (error) => internalServerError(error),
+                    MagicLinkError: (error) => internalServerError(error),
                     InvalidInputError: badRequestFor,
                     ResendTooSoonError: resendTooSoon,
                     ...hookFailures,
@@ -385,8 +390,8 @@ export const emailVerificationsGroupLayer = HttpApiBuilder.group(
                   Effect.catchIf(isRecipientSendCapped, () => Effect.void),
                   Effect.catchTags({
                     ResendTooSoonError: () => Effect.void,
-                    AuthError: (e) => internalServerError(e),
-                    EmailVerificationError: (e) => internalServerError(e),
+                    AuthError: (error) => internalServerError(error),
+                    EmailVerificationError: (error) => internalServerError(error),
                     ...hookFailures,
                   }),
                 );
@@ -420,10 +425,11 @@ export const emailVerificationsGroupLayer = HttpApiBuilder.group(
                   })
             ).pipe(
               Effect.catchTags({
-                EmailVerificationError: (e) =>
-                  Effect.fail(new S.BadRequest({ message: e.message })),
-                UserNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-                AuthError: (e) => internalServerError(e),
+                EmailVerificationError: (error) =>
+                  Effect.fail(new S.BadRequest({ message: error.message })),
+                UserNotFoundError: (error) =>
+                  Effect.fail(new S.BadRequest({ message: error.message })),
+                AuthError: (error) => internalServerError(error),
                 ...hookFailures,
               }),
             );
@@ -451,8 +457,8 @@ export const passwordResetsGroupLayer = HttpApiBuilder.group(
           // The send gate (`beforeSendCode`, the captcha).
           yield* passwordReset.requestPasswordReset(email, definedKeys({ captchaToken })).pipe(
             Effect.catchTags({
-              AuthError: (e) => internalServerError(e),
-              PasswordResetError: (e) => internalServerError(e),
+              AuthError: (error) => internalServerError(error),
+              PasswordResetError: (error) => internalServerError(error),
               InvalidInputError: badRequestFor,
               ...hookFailures,
             }),
@@ -466,10 +472,11 @@ export const passwordResetsGroupLayer = HttpApiBuilder.group(
           const passwordReset = yield* PasswordResetService;
           yield* passwordReset.resetPassword(token, newPassword).pipe(
             Effect.catchTags({
-              PasswordResetError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              PasswordResetError: (error) =>
+                Effect.fail(new S.BadRequest({ message: error.message })),
               PasswordPolicyError: passwordPolicyFailure,
-              AuthError: (e) => internalServerError(e),
-              HashingError: (e) => internalServerError(e),
+              AuthError: (error) => internalServerError(error),
+              HashingError: (error) => internalServerError(error),
               ...hookFailures,
             }),
           );
@@ -490,10 +497,11 @@ export const googleOneTapNoncesGroupLayer = HttpApiBuilder.group(
         yield* noStore;
         const nonce = yield* oneTap.service.createNonce.pipe(
           Effect.catchTags({
-            GoogleOneTapError: (e) => internalServerError(e),
-            AuthError: (e) => internalServerError(e),
+            GoogleOneTapError: (error) => internalServerError(error),
+            AuthError: (error) => internalServerError(error),
           }),
         );
+
         return Handlers.data(R.GoogleOneTapNonce.make({ id: nonce, attributes: {} }));
       }).pipe(JsonApiErrors.mapHttpErrors),
     ),

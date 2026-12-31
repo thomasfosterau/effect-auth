@@ -19,9 +19,9 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { isShallowJson } from "../JsonDepth.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest } from "effect/http";
@@ -362,7 +362,7 @@ const TOKEN_ENDPOINTS: ReadonlyArray<string> = [
 const tokenEndpointsNoStore = HttpRouter.middleware((effect) =>
   Effect.gen(function* () {
     const { route } = yield* HttpRouter.RouteContext;
-    if (Arr.contains(TOKEN_ENDPOINTS, openApiTemplate(route.path))) yield* noStore;
+    if (Array.contains(TOKEN_ENDPOINTS, openApiTemplate(route.path))) yield* noStore;
     return yield* effect;
   }),
 ).layer;
@@ -870,7 +870,7 @@ const serve = <E>(
       ? []
       : (options.signOutClearSiteData ?? DEFAULT_SIGN_OUT_CLEAR_SITE_DATA);
   const sessionDpop = options.sessionDpop !== undefined && options.sessionDpop !== false;
-  const dpopOriginOption = P.isObject(options.sessionDpop)
+  const dpopOriginOption = Predicate.isObject(options.sessionDpop)
     ? Option.fromUndefinedOr(options.sessionDpop.origin)
     : Option.none<string>();
   if (Option.exists(dpopOriginOption, (origin) => !URL.canParse(origin))) {
@@ -1050,7 +1050,7 @@ const readBodyWithin = (
     Stream.runCollect,
     Effect.flatMap((chunks) => {
       const bytes = new Uint8Array(received);
-      Arr.reduce(chunks, 0, (offset, chunk) => {
+      Array.reduce(chunks, 0, (offset, chunk) => {
         bytes.set(chunk, offset);
         return offset + chunk.byteLength;
       });
@@ -1067,7 +1067,7 @@ const deviceBoundSettings = (
 ): Option.Option<DeviceBoundSessionsSettings> => {
   const option = options.deviceBoundSessions;
   if (option === undefined || option === false) return Option.none();
-  const settings = P.isObject(option) ? option : {};
+  const settings = Predicate.isObject(option) ? option : {};
   const wholeSeconds = (
     name: "boundCookieMaxAge" | "registrationWindow",
     fallbackSeconds: number,
@@ -1269,6 +1269,7 @@ export const makeAsync = <E = never>(options: AuthWebHandlerOptions<E>): Promise
         ),
         Effect.onError(() => releaseRefusedServices(servicesScope)),
       );
+
       return serve(options, Layer.succeedContext(services), Scope.close(servicesScope, Exit.void));
     }),
   );

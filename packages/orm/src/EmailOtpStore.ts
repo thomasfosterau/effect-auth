@@ -3,7 +3,7 @@
  * address's failure budget beside it.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,7 @@ export interface EmailOtpTables {
 }
 
 const firstRecord = (rows: ReadonlyArray<unknown>) =>
-  Arr.head(rowsAs<Auth.Email.EmailOtpRecord>()(rows));
+  Array.head(rowsAs<Auth.Email.EmailOtpRecord>()(rows));
 
 interface FailuresRow {
   readonly failures: number;
@@ -95,7 +95,7 @@ export const make = (
         ).pipe(
           Effect.map((rows) =>
             Option.map(
-              Arr.head(rowsAs<{ readonly attempts: number }>()(rows)),
+              Array.head(rowsAs<{ readonly attempts: number }>()(rows)),
               (row) => row.attempts,
             ),
           ),
@@ -109,7 +109,9 @@ export const make = (
             .limit(1)
             .primary()
             .asEffect(),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(rowsAs<FailuresRow>()(rows)), toFailures))),
+        ).pipe(
+          Effect.map((rows) => Option.map(Array.head(rowsAs<FailuresRow>()(rows)), toFailures)),
+        ),
       // One upsert: concurrent wrong codes are all counted.
       recordFailure: (email, purpose, lastFailureAt) =>
         query("emailOtp.recordFailure", (db) =>
@@ -123,7 +125,7 @@ export const make = (
             .returning(failureColumns),
         ).pipe(
           Effect.flatMap((rows) =>
-            Option.match(Arr.head(rowsAs<FailuresRow>()(rows)), {
+            Option.match(Array.head(rowsAs<FailuresRow>()(rows)), {
               onNone: () =>
                 Effect.fail(
                   new Auth.Errors.AuthError({ message: "OTP failure count not returned" }),

@@ -1,3 +1,4 @@
+import * as Record from "effect/Record";
 /**
  * The per-package task triple every workspace package declares in its own
  * `vite.config.ts`: `build`, `check` (the type gates), `test:unit` and
@@ -87,8 +88,6 @@ export const packageTasks = (commands: {
         cache: { input: [...cacheInputs, "!coverage/**"] },
       },
     }),
-    ...Object.fromEntries(
-      Object.entries(commands.extra ?? {}).map(([name, task]) => [name, extraTask(task)]),
-    ),
+    ...Record.map(commands.extra ?? {}, extraTask),
   },
 });

@@ -8,8 +8,8 @@
  */
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -324,7 +324,7 @@ export const roleAtLeast = <Rung extends string>(
   },
 ): DeclarativePolicy => {
   const ladderCondition = roleAtLeastCondition(ladder, min, options);
-  const name = P.isString(min) ? min : min.name;
+  const name = Predicate.isString(min) ? min : min.name;
   return permit({
     id: options?.id ?? `ladder:${name}`,
     ...definedKeys({
@@ -382,8 +382,8 @@ export class AuthorizationDeniedError extends Schema.TaggedError<
   message: Schema.String,
   // Carried as decided, not re-checked: an invalid request (an empty entity
   // id or type) is denied too, and `PolicyRequest` would refuse it.
-  request: Schema.declare((u): u is PolicyRequest => P.isObject(u)),
-  decision: Schema.declare((u): u is Decision => P.isObject(u)),
+  request: Schema.declare((input): input is PolicyRequest => Predicate.isObject(input)),
+  decision: Schema.declare((input): input is Decision => Predicate.isObject(input)),
 }) {}
 
 const combineOutcomes = (outcomes: ReadonlyArray<PolicyOutcome>): Decision => {
@@ -393,13 +393,13 @@ const combineOutcomes = (outcomes: ReadonlyArray<PolicyOutcome>): Decision => {
     (outcome) =>
       outcome.effect === "forbid" && (outcome.result === "matched" || outcome.result === "error"),
   );
-  if (Arr.isReadonlyArrayNonEmpty(denying)) {
+  if (Array.isReadonlyArrayNonEmpty(denying)) {
     return { allowed: false, reason: "forbid", determining: denying, outcomes };
   }
   const permitting = outcomes.filter(
     (outcome) => outcome.effect === "permit" && outcome.result === "matched",
   );
-  if (Arr.isReadonlyArrayNonEmpty(permitting)) {
+  if (Array.isReadonlyArrayNonEmpty(permitting)) {
     return { allowed: true, reason: "permit", determining: permitting, outcomes };
   }
   return { allowed: false, reason: "default-deny", determining: [], outcomes };
@@ -507,7 +507,7 @@ const evaluatePolicy = <E, R>(
   req: PolicyRequest,
   slice: Entity.EntitySlice,
 ): Effect.Effect<PolicyOutcome, never, R> => {
-  if (P.isTagged(policy, "DeclarativePolicy")) {
+  if (Predicate.isTagged(policy, "DeclarativePolicy")) {
     return Effect.succeed(evaluateDeclarative(slice, req, policy));
   }
   // A custom permit cannot name a system principal in a way the kernel can
@@ -564,7 +564,7 @@ export class CombinedPolicyError extends Schema.TaggedError<
 export const all = <E = never, R = never>(options: {
   readonly id: string;
   readonly description?: string;
-  readonly policies: Arr.NonEmptyReadonlyArray<Policy<E, R>>;
+  readonly policies: Array.NonEmptyReadonlyArray<Policy<E, R>>;
 }): CustomPolicy<CombinedPolicyError, R> => ({
   _tag: "CustomPolicy",
   id: options.id,
@@ -576,11 +576,11 @@ export const all = <E = never, R = never>(options: {
       const failed = outcomes.filter(
         (outcome) => outcome.effect === "forbid" || outcome.result === "error",
       );
-      return Arr.isReadonlyArrayNonEmpty(failed)
+      return Array.isReadonlyArrayNonEmpty(failed)
         ? Effect.fail(
             new CombinedPolicyError({
-              message: Arr.join(
-                Arr.map(
+              message: Array.join(
+                Array.map(
                   failed,
                   (outcome) =>
                     `policy ${outcome.policyId}: ${outcome.error ?? "a forbid cannot be combined"}`,
@@ -601,8 +601,8 @@ export const all = <E = never, R = never>(options: {
 export const declarativePolicies = <E, R>(
   policies: ReadonlyArray<Policy<E, R>>,
 ): ReadonlyArray<DeclarativePolicy> =>
-  Arr.flatMap(policies, (policy) =>
-    P.isTagged(policy, "DeclarativePolicy") ? [policy] : (policy.declarative ?? []),
+  Array.flatMap(policies, (policy) =>
+    Predicate.isTagged(policy, "DeclarativePolicy") ? [policy] : (policy.declarative ?? []),
   );
 
 /** Decide and return only whether the request is allowed. */

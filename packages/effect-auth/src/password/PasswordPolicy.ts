@@ -3,7 +3,7 @@
  * reset). Internal: `EmailPasswordService` and `PasswordResetService` share it.
  */
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Errors from "../Errors.ts";
 import { normalizePassword } from "./Password.ts";
 
@@ -54,8 +54,10 @@ const MIN_WITHOUT_SECOND_FACTOR = 15;
 export const resolvePasswordPolicy = (options: PasswordPolicyOptions): PasswordPolicy => {
   const min = options.minPasswordLength;
   return {
-    minWithSecondFactor: P.isNumber(min) ? min : (min?.withSecondFactor ?? MIN_WITH_SECOND_FACTOR),
-    minWithoutSecondFactor: P.isNumber(min)
+    minWithSecondFactor: Predicate.isNumber(min)
+      ? min
+      : (min?.withSecondFactor ?? MIN_WITH_SECOND_FACTOR),
+    minWithoutSecondFactor: Predicate.isNumber(min)
       ? min
       : (min?.withoutSecondFactor ?? MIN_WITHOUT_SECOND_FACTOR),
     max: options.maxPasswordLength ?? 128,

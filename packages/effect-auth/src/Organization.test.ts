@@ -12,9 +12,9 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   IdentifierStore,
@@ -67,7 +67,7 @@ const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
 const invitations = MutableHashMap.empty<string, Invitation>();
 const storedInvitation = () =>
-  Option.getOrElse(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))), () =>
+  Option.getOrElse(Array.head(Array.fromIterable(MutableHashMap.values(invitations))), () =>
     assert.fail("expected a stored invitation"),
   );
 const teams = MutableHashMap.empty<string, Team>();
@@ -111,7 +111,7 @@ const organizationStore = {
 
   getOrganizationBySlug: (slug: string) =>
     Effect.sync(() =>
-      Arr.findFirst(
+      Array.findFirst(
         MutableHashMap.values(organizations),
         (organization) => organization.slug === slug,
       ),
@@ -150,8 +150,8 @@ const organizationStore = {
     }),
 
   createMember: (member: Member) =>
-    Arr.some(
-      Arr.fromIterable(MutableHashMap.values(members)),
+    Array.some(
+      Array.fromIterable(MutableHashMap.values(members)),
       (existing) =>
         existing.organizationId === member.organizationId && existing.userId === member.userId,
     )
@@ -163,7 +163,7 @@ const organizationStore = {
 
   getMember: (organizationId: string, userId: string) =>
     Effect.sync(() =>
-      Arr.findFirst(
+      Array.findFirst(
         MutableHashMap.values(members),
         (member) => member.organizationId === organizationId && member.userId === userId,
       ),
@@ -184,20 +184,22 @@ const organizationStore = {
 
   listMembersByOrganization: (organizationId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(members)).filter(
+      globalThis.Array.from(MutableHashMap.values(members)).filter(
         (member) => member.organizationId === organizationId,
       ),
     ),
 
   listMembersByUser: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(members)).filter((member) => member.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(members)).filter(
+        (member) => member.userId === userId,
+      ),
     ),
 
   countMembersByOrganization: (organizationId: string) =>
     Effect.sync(
       () =>
-        Array.from(MutableHashMap.values(members)).filter(
+        globalThis.Array.from(MutableHashMap.values(members)).filter(
           (member) => member.organizationId === organizationId,
         ).length,
     ),
@@ -219,14 +221,14 @@ const organizationStore = {
 
   listInvitationsByOrganization: (organizationId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(invitations)).filter(
+      globalThis.Array.from(MutableHashMap.values(invitations)).filter(
         (invitation) => invitation.organizationId === organizationId,
       ),
     ),
 
   listInvitationsByEmail: (email: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(invitations)).filter(
+      globalThis.Array.from(MutableHashMap.values(invitations)).filter(
         (invitation) => invitation.email === email,
       ),
     ),
@@ -254,7 +256,7 @@ const organizationStore = {
 
   listTeams: (organizationId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(teams)).filter(
+      globalThis.Array.from(MutableHashMap.values(teams)).filter(
         (team) => team.organizationId === organizationId,
       ),
     ),
@@ -266,7 +268,7 @@ const organizationStore = {
     }),
 
   getTeamMemberById: (teamMemberId: string) =>
-    Effect.sync(() => Arr.findFirst(teamMembers, (teamMember) => teamMember.id === teamMemberId)),
+    Effect.sync(() => Array.findFirst(teamMembers, (teamMember) => teamMember.id === teamMemberId)),
 
   removeTeamMember: (teamId: string, userId: string) =>
     Effect.sync(() => {
@@ -299,12 +301,12 @@ const organizationStore = {
 
   getOrgRoleById: (orgRoleId: string) =>
     Effect.sync(() =>
-      Arr.findFirst(MutableHashMap.values(orgRoles), (orgRole) => orgRole.id === orgRoleId),
+      Array.findFirst(MutableHashMap.values(orgRoles), (orgRole) => orgRole.id === orgRoleId),
     ),
 
   listOrgRoles: (organizationId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(orgRoles)).filter(
+      globalThis.Array.from(MutableHashMap.values(orgRoles)).filter(
         (orgRole) => orgRole.organizationId === organizationId,
       ),
     ),
@@ -331,7 +333,7 @@ const testContext = Context.merge(
 
 /** The accounts the first-proof tests sign in; passwords live in `userTable`. */
 const userTable = Testing.memoryUserTable();
-const accountUsers = Arr.map(["invitee-user", "other-user"], (id) => Testing.fixtureUser({ id }));
+const accountUsers = Array.map(["invitee-user", "other-user"], (id) => Testing.fixtureUser({ id }));
 
 /** Invitations the service "emailed", with their secret tokens (newest last). */
 const sentInvitations: InvitationDelivery[] = [];
@@ -339,7 +341,7 @@ const sentInvitations: InvitationDelivery[] = [];
 /** The token the invitation's latest email carried. */
 const tokenFor = (invitationId: string): string =>
   Option.match(
-    Arr.findLast(sentInvitations, (sent) => sent.invitation.id === invitationId),
+    Array.findLast(sentInvitations, (sent) => sent.invitation.id === invitationId),
     { onNone: () => assert.fail(`no email for ${invitationId}`), onSome: (sent) => sent.token },
   );
 
@@ -602,6 +604,7 @@ describe("OrganizationService", () => {
           });
           const full = yield* service.getFullOrganization("user-1", organization.id);
           const listed = yield* service.listOrganizations("user-1");
+
           return { organization, full, listed };
         }),
       );
@@ -826,7 +829,7 @@ describe("OrganizationService", () => {
       // Only the token's digest is stored.
       expect(result.invitation.tokenHash).toBe(sha256Hex(delivery.token));
       const { sentAt, ...stored } = result.invitation;
-      expect([...R.values(stored), sentAt]).not.toContain(delivery.token);
+      expect([...Record.values(stored), sentAt]).not.toContain(delivery.token);
       expect(result.duplicate._tag).toBe("Failure");
       expect(result.userInvitations).toHaveLength(1);
       expect(result.member.userId).toBe("invitee-user");
@@ -887,6 +890,7 @@ describe("OrganizationService", () => {
             service.acceptInvitation("invitee-user", answer(invitation)),
           );
           const userInvitations = yield* service.listUserInvitations("invitee@example.com");
+
           return { accept, userInvitations };
         }),
       );
@@ -931,6 +935,7 @@ describe("OrganizationService", () => {
           );
           const after = yield* service.listInvitationsForUser("invitee-user");
           const stranger = yield* service.listInvitationsForUser("no-identifiers");
+
           return { home, work, before, after, stranger };
         }),
       );
@@ -1295,7 +1300,7 @@ describe("OrganizationService", () => {
     Effect.gen(function* () {
       const config: OrganizationConfig = {
         roles: {
-          founder: Option.match(R.get(defaultOrganizationRoles, "owner"), {
+          founder: Option.match(Record.get(defaultOrganizationRoles, "owner"), {
             onNone: () => assert.fail("missing the default owner role"),
             onSome: (role) => [...role],
           }),
@@ -1397,7 +1402,7 @@ describe("OrganizationService", () => {
       expect(result.added.userId).toBe("member-1");
       expect(result.added.teamId).toBe(result.engineering.id);
       expect(
-        Arr.sort(
+        Array.sort(
           result.listed.map((team) => team.name),
           Order.String,
         ),
@@ -1528,6 +1533,7 @@ describe("OrganizationService", () => {
           );
 
           const listedMembers = yield* service.listTeamMembers("owner-1", team.id);
+
           return {
             other,
             outsider,
@@ -1574,6 +1580,7 @@ describe("OrganizationService", () => {
             "member-1",
           );
           const gone = yield* Effect.result(service.listTeamMembers("owner-1", team.id));
+
           return { listed, forMember, gone };
         }),
       );
@@ -1644,6 +1651,7 @@ describe("OrganizationService", () => {
           );
           const remove = yield* Effect.result(service.deleteTeam("owner-1", "no-such-team"));
           const list = yield* Effect.result(service.listTeamMembers("owner-1", "no-such-team"));
+
           return { update, remove, list };
         }),
       );
@@ -1928,12 +1936,13 @@ describe("OrganizationService", () => {
           });
 
           yield* service.deleteOrganization("owner-1", organization.id);
+
           return kept;
         }),
       );
 
       expect(
-        Arr.fromIterable(MutableHashMap.values(orgRoles)).map((orgRole) => orgRole.role),
+        Array.fromIterable(MutableHashMap.values(orgRoles)).map((orgRole) => orgRole.role),
       ).toEqual(["auditor"]);
     }),
   );
@@ -1955,6 +1964,7 @@ describe("OrganizationService", () => {
             permissions: ["team:create", "team:delete"],
           });
           const listed = yield* service.listOrgRoles("owner-1", organization.id);
+
           return { first, second, listed };
         }),
       );
@@ -2020,6 +2030,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
             service.updateMemberRole("admin-1", organization.id, "member-1", "owner"),
           );
           const full = yield* service.getFullOrganization("owner-1", organization.id);
+
           return { self, other, full };
         }),
       );
@@ -2045,6 +2056,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
           );
           // At or below their own permissions, both still work.
           const peer = yield* service.addMember("admin-1", organization.id, "user-3", "admin");
+
           return { added, invited, peer };
         }),
       );
@@ -2083,6 +2095,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
             service.reactivateMember("admin-1", organization.id, "owner-2"),
           );
           const byOwner = yield* service.reactivateMember("owner-1", organization.id, "owner-2");
+
           return { byAdmin, byOwner };
         }),
       );
@@ -2115,6 +2128,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
             const remove = yield* refusal(
               service.removeMember("admin-1", organization.id, "billing-1"),
             );
+
             return { grant, change, deactivate, remove };
           }),
         );
@@ -2141,6 +2155,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
           );
           yield* service.addMember("owner-1", organization.id, "root-1", "root");
           const byRoot = yield* service.addMember("root-1", organization.id, "lead-1", "lead");
+
           return { byAdmin, byRoot };
         }),
       );
@@ -2169,6 +2184,7 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
           const update = yield* refusal(
             service.updateMemberRole("owner-1", organization.id, "member-1", "superadmin"),
           );
+
           return { add, invite, update };
         }),
       );
@@ -2246,6 +2262,7 @@ describe("OrganizationService - custom-role management follows the grant rule", 
               organization.id,
               "posts:write",
             );
+
             return { added, invited, writes };
           }),
         );
@@ -2279,6 +2296,7 @@ describe("OrganizationService - custom-role management follows the grant rule", 
             permissions: ["posts:read"],
           });
           const roles = yield* service.listOrgRoles("owner-1", organization.id);
+
           return { beyond, wildcard, within, roles };
         }),
       );
@@ -2323,6 +2341,7 @@ describe("OrganizationService - custom-role management follows the grant rule", 
               }),
             );
             const roles = yield* service.listOrgRoles("owner-1", organization.id);
+
             return { narrow, remove, shadowAdmin, roles };
           }),
         );
@@ -2362,6 +2381,7 @@ describe("OrganizationService - custom-role management follows the grant rule", 
           });
           yield* service.deleteOrgRole("owner-1", organization.id, "publisher");
           const roles = yield* service.listOrgRoles("owner-1", organization.id);
+
           return { edit, remove, byOwner, roles };
         }),
       );
@@ -2638,6 +2658,7 @@ describe("OrganizationService - the default role follows the grant rule", () => 
             service.setDefaultRole("manager-1", organization.id, "publisher"),
           );
           const within = yield* service.setDefaultRole("manager-1", organization.id, "manager");
+
           return { owner, publisher, within };
         }),
       );
@@ -2667,6 +2688,7 @@ describe("OrganizationService - a deactivated member keeps their rank", () => {
           // owner may still remove them.
           yield* service.removeMember("owner-1", organization.id, "owner-2");
           const full = yield* service.getFullOrganization("owner-1", organization.id);
+
           return { byAdmin, members: full.members.map((member) => member.userId) };
         }),
       );
@@ -2720,6 +2742,7 @@ describe("OrganizationService - invitations", () => {
               "invitee-user",
               answer(invitation),
             );
+
             return { invitation, resent, listed, firstToken, staleLink, accepted };
           }),
       );
@@ -2802,8 +2825,8 @@ describe("OrganizationService - invitations", () => {
 
 /** The invitee's stored email identifier. */
 const inviteeEmail = () =>
-  Arr.findFirst(
-    Arr.fromIterable(MutableHashMap.values(identifierRecords)),
+  Array.findFirst(
+    Array.fromIterable(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.userId === "invitee-user",
   );
 
@@ -2877,6 +2900,7 @@ describe("OrganizationService - invitation tokens", () => {
             );
             const reject = yield* Effect.flip(service.rejectInvitation("invitee-user", forged));
             const full = yield* service.getFullOrganization("owner-1", invitation.organizationId);
+
             return { accept, empty, reject, full };
           }),
         ),
@@ -2901,6 +2925,7 @@ describe("OrganizationService - invitation tokens", () => {
               ...answer(invitation),
               currentSessionId: current.id,
             });
+
             return { member, sessions: yield* alive([current, other]) };
           }),
         ),
@@ -2985,6 +3010,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
             const { member } = yield* service.acceptInvitation("invitee-user", {
               invitationId: invitation.id,
             });
+
             return { member, sessions: yield* alive(issued) };
           }),
         ),
@@ -3026,6 +3052,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
               ...answer(invitation),
               currentSessionId: current.id,
             });
+
             return { accept, reject, pending, member };
           }),
         ),
@@ -3056,6 +3083,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
             const unknown = yield* refusal(
               service.acceptInvitation("invitee-user", { invitationId: "no-such-invitation" }),
             );
+
             return { accept, reject, unknown };
           }),
         ),
@@ -3181,6 +3209,7 @@ describe("OrganizationService - domains", () => {
               domain: "acme.test",
             });
             const real = yield* service.addDomain("owner-2", owner.id, { domain: "acme.test" });
+
             return { squatter, owner, squat, real };
           }),
         );
@@ -3237,7 +3266,7 @@ describe("OrganizationService - domains", () => {
           Effect.sync(() => (MutableHashMap.set(ssoRows, provider.id, provider), provider)),
         getById: (id) => Effect.sync(() => MutableHashMap.get(ssoRows, id)),
         getByDomain: () => Effect.succeedNone,
-        list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(ssoRows))),
+        list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(ssoRows))),
         update: () => Effect.succeedNone,
         delete: (id) => Effect.sync(() => void MutableHashMap.remove(ssoRows, id)),
       };
@@ -3281,8 +3310,8 @@ describe("OrganizationService - domains", () => {
       );
 
       // No IdP keeps a binding to the deleted id; the other tenant's stay.
-      expect(Arr.fromIterable(MutableHashMap.keys(ssoRows))).toEqual(["keep-sso"]);
-      expect(Arr.fromIterable(MutableHashMap.keys(scimRows))).toEqual(["keep-scim"]);
+      expect(Array.fromIterable(MutableHashMap.keys(ssoRows))).toEqual(["keep-sso"]);
+      expect(Array.fromIterable(MutableHashMap.keys(scimRows))).toEqual(["keep-scim"]);
     }),
   );
 
@@ -3306,13 +3335,14 @@ describe("OrganizationService - domains", () => {
           // The domain is free again for whoever claims it next.
           const reclaimed = yield* service.addDomain("owner-1", kept.id, { domain: "acme.test" });
           const keptDomains = yield* service.listDomains("owner-1", kept.id);
+
           return { reclaimed, keptDomains };
         }),
       );
 
       expect(result.reclaimed.organizationId).toBeTypeOf("string");
       expect(
-        Arr.sort(
+        Array.sort(
           result.keptDomains.map((domain) => domain.domain),
           Order.String,
         ),
@@ -3336,6 +3366,7 @@ describe("OrganizationService - domains", () => {
           const withoutVerifier = yield* Effect.result(
             service.verifyDomain("owner-1", organization.id, claim.id),
           );
+
           return { organization, claim, withoutVerifier };
         }),
       );
@@ -3372,6 +3403,7 @@ describe("OrganizationService - domains", () => {
               result.organization.id,
               result.claim.id,
             );
+
             return { first, again };
           }),
       );
@@ -3389,6 +3421,7 @@ describe("OrganizationService - domains", () => {
             name: "Acme",
             slug: "acme",
           });
+
           return {
             organization: created,
             claim: yield* service.addDomain("owner-1", created.id, { domain: "acme.test" }),
@@ -3431,6 +3464,7 @@ describe("OrganizationService - domains", () => {
           );
           const stored = yield* service.getDomainById(claim.id);
           const jit = yield* service.provisionJitMembership("victim-1", "ceo@victim.test");
+
           return { claim, verify, stored, jit };
         }),
       );
@@ -3469,6 +3503,7 @@ describe("OrganizationService - domains", () => {
             service.verifyDomain("owner-1", organization.id, legacy.id),
           );
           const stored = yield* service.getDomainById(legacy.id);
+
           return { verify, stored };
         }),
       );
@@ -3495,6 +3530,7 @@ describe("OrganizationService - domains", () => {
           // With no claim yet, the attestation creates one.
           const created = yield* service.attestDomain(acme.id, "acme-corp.test");
           const listed = yield* service.listDomains("owner-1", acme.id);
+
           return { pending, attested, again, created, listed };
         }),
       );
@@ -3538,6 +3574,7 @@ describe("OrganizationService - domains", () => {
             const unknown = yield* Effect.result(service.attestDomain("org-nope", "x.test"));
             const invalid = yield* Effect.result(service.attestDomain(acme.id, "not-a-domain"));
             const taken = yield* Effect.result(service.attestDomain(globex.id, "acme.test"));
+
             return { unknown, invalid, taken };
           }),
         );
@@ -3568,6 +3605,7 @@ describe("OrganizationService - domains", () => {
           });
           const anonymous = yield* service.attestDomain(acme.id, "acme-corp.test");
           const stored = yield* service.getDomainById(pending.id);
+
           return { pending, attested, again, anonymous, stored };
         }),
       );
@@ -3617,6 +3655,7 @@ describe("OrganizationService - domains", () => {
           });
 
           const acmeDomains = yield* service.listDomains("owner-1", acme.id);
+
           return {
             pending,
             verified,
@@ -3667,6 +3706,7 @@ describe("OrganizationService - domains", () => {
             // Another organization's claim is never released through this one.
             const unclaimed = yield* Effect.result(service.releaseDomain(globex.id, "acme.test"));
             const acmeDomains = yield* service.listDomains("owner-1", acme.id);
+
             return { unknown, invalid, unclaimed, acmeDomains };
           }),
         );
@@ -3704,6 +3744,7 @@ describe("OrganizationService - domains", () => {
           const claims = yield* service.listDomainClaims(" ACME.test ");
           const none = yield* service.listDomainClaims("unclaimed.test");
           const invalid = yield* Effect.result(service.listDomainClaims("not-a-domain"));
+
           return { verified, pending, claims, none, invalid };
         }),
       );
@@ -3733,6 +3774,7 @@ describe("OrganizationService - domains", () => {
           const lookup = yield* Effect.result(service.listDomainClaims("acme.test"));
           // JIT is a no-op rather than a failure: it runs on a sign-in path.
           const jit = yield* service.provisionJitMembership("user-1", "user@acme.test");
+
           return { list, add, attest, release, lookup, jit };
         }),
       );
@@ -3755,6 +3797,7 @@ const withVerifiedDomain = (service: OrganizationServices) =>
       slug: "acme",
     });
     yield* service.attestDomain(organization.id, "acme.test");
+
     return organization;
   });
 
@@ -3830,6 +3873,7 @@ describe("OrganizationService - JIT provisioning", () => {
 
           const pending = yield* service.provisionJitMembership("user-1", "new@acme.test");
           const full = yield* service.getFullOrganization("owner-1", organization.id);
+
           return { pending, members: full };
         }),
       );
@@ -3857,6 +3901,7 @@ describe("OrganizationService - JIT provisioning", () => {
           });
           const claim = yield* service.addDomain("owner-1", acme.id, { domain: "acme.test" });
           yield* service.updateOrganization("owner-1", acme.id, { jitProvisioning: true });
+
           return { acme, claim, beforeProof };
         }),
       );
@@ -3884,7 +3929,7 @@ const pagedStore = (
   listMembersByOrganizationPage: (organizationId, { offset, limit }) =>
     Effect.map(organizationStore.listMembersByOrganization(organizationId), (listed) =>
       slice(
-        Arr.sort(
+        Array.sort(
           listed,
           Order.mapInput(DateTime.Order, (member: Member) => member.createdAt),
         ),
@@ -3996,6 +4041,7 @@ describe("OrganizationService - role names that are prototype members", () => {
           const asAssigned = yield* Effect.exit(
             service.addMember("owner-1", organization.id, "user-1", role),
           );
+
           return { asDefault, asAssigned };
         }),
       ),
@@ -4014,6 +4060,7 @@ const acme = (service: OrganizationServices) =>
       slug: "acme",
     });
     yield* service.addMember("owner-1", organization.id, "admin-1", "admin");
+
     return organization;
   });
 
@@ -4063,6 +4110,7 @@ describe("OrganizationService membership and invitation limits", () => {
           });
           const byDomain = yield* service.addMember("owner-1", organization.id, "domain-user");
           const stamped = yield* service.addMember("owner-1", organization.id, "managed-1");
+
           return { refused, byDomain, stamped };
         }),
       );
@@ -4104,6 +4152,7 @@ describe("OrganizationService membership and invitation limits", () => {
           yield* service.updateMemberRole("owner-1", organization.id, "admin-1", "owner");
           yield* service.leaveOrganization("owner-1", organization.id);
           const full = yield* service.getFullOrganization("admin-1", organization.id);
+
           return { teamsAfter, leftAgain, stranger, lastOwner, full };
         }),
       );
@@ -4141,6 +4190,7 @@ describe("OrganizationService membership and invitation limits", () => {
             yield* invite("c@acme.test");
             // ...and reviving it takes one back.
             const revived = yield* Effect.flip(service.resendInvitation("owner-1", first.id));
+
             return { third, revived };
           }),
       );
@@ -4183,6 +4233,7 @@ describe("OrganizationService membership and invitation limits", () => {
             email: "new@acme.test",
             role: "member",
           });
+
           return { resend, reinvite, later };
         }),
       );
@@ -4217,6 +4268,7 @@ describe("OrganizationService membership and invitation limits", () => {
           // A resend makes the owner the inviter, so it stands again.
           const resent = yield* service.resendInvitation("owner-1", fromAdmin.id);
           const { member } = yield* service.acceptInvitation("invitee-user", answer(fromAdmin));
+
           return { demoted, removed, resent, member };
         }),
       );
@@ -4299,13 +4351,13 @@ describe("OrganizationService - over a store that compares loosely", () => {
       ...organizationStore,
       listInvitationsByEmail: (email: string) =>
         Effect.sync(() =>
-          Array.from(MutableHashMap.values(invitations)).filter(
+          globalThis.Array.from(MutableHashMap.values(invitations)).filter(
             (invitation) => loosely(invitation.email) === loosely(email),
           ),
         ),
       getOrgRole: (organizationId: string, role: string) =>
         Effect.sync(() =>
-          Arr.findFirst(
+          Array.findFirst(
             MutableHashMap.values(orgRoles),
             (orgRole) =>
               orgRole.organizationId === organizationId && loosely(orgRole.role) === loosely(role),
@@ -4333,6 +4385,7 @@ describe("OrganizationService - over a store that compares loosely", () => {
             email: "josé@corp.example",
             role: "member",
           });
+
           return {
             theirs,
             another,

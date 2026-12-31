@@ -1,8 +1,8 @@
 /** An aggregate with what a backend needs to store it: its lookups and unique constraints. */
 import * as Effect from "effect/Effect";
 import type * as Context from "effect/Context";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "@thomasfosterau/effect-domain/Aggregate";
 import * as Decision from "@thomasfosterau/effect-domain/Decision";
@@ -61,7 +61,7 @@ export interface Model<
   /** The fields `Records.find` is asked for. */
   readonly lookups: ReadonlyArray<Lookup>;
   /** Unique constraints: the fields each covers, by logical name. */
-  readonly unique: R.ReadonlyRecord<string, ReadonlyArray<Lookup>>;
+  readonly unique: Record.ReadonlyRecord<string, ReadonlyArray<Lookup>>;
 }
 
 /** Pair `aggregate` with its lookups and unique constraints. */
@@ -76,7 +76,7 @@ export const make = <
   aggregate: Aggregate.Aggregate<Name, string, State, Event, Command, Rejection>,
   options: {
     readonly lookups: ReadonlyArray<Lookup>;
-    readonly unique?: R.ReadonlyRecord<string, ReadonlyArray<NoInfer<Lookup>>>;
+    readonly unique?: Record.ReadonlyRecord<string, ReadonlyArray<NoInfer<Lookup>>>;
   },
 ): Model<Name, State, Lookup, Event, Command, Rejection> => ({
   aggregate,
@@ -125,7 +125,7 @@ export const wholeRecord = <
   state: Schema.Codec<State, unknown>,
   options: {
     readonly lookups: ReadonlyArray<Lookup>;
-    readonly unique?: R.ReadonlyRecord<string, ReadonlyArray<NoInfer<Lookup>>>;
+    readonly unique?: Record.ReadonlyRecord<string, ReadonlyArray<NoInfer<Lookup>>>;
   },
 ) => {
   type Event = RecordEvent<`${Name}Created` | `${Name}Updated`>;
@@ -164,7 +164,7 @@ export const withUnique = <
   Rejection,
 >(
   aggregate: Aggregate.Aggregate<Name, string, State, Event, Command, Rejection>,
-  unique: R.ReadonlyRecord<string, unknown>,
+  unique: Record.ReadonlyRecord<string, unknown>,
 ): Aggregate.Aggregate<Name, string, State, Event, Command, Rejection | DuplicateRecord> => {
   const widened: Aggregate.Aggregate<
     Name,
@@ -174,7 +174,7 @@ export const withUnique = <
     Command,
     Rejection | DuplicateRecord
   > = aggregate;
-  return Arr.reduce(R.keys(unique), widened, (declared, constraint) =>
+  return Array.reduce(Record.keys(unique), widened, (declared, constraint) =>
     declared.onConstraint(constraint, duplicate),
   );
 };

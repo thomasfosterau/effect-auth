@@ -72,6 +72,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const created = yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             created,
             byValue: yield* store.getByValue("email", "ada@example.com"),
@@ -96,6 +97,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const bob = yield* store.create(emailFor(USER.ada, "bob@example.com"));
+
           return {
             bob,
             // An IDN look-alike, a case variant and a full-width variant.
@@ -165,6 +167,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             listed: yield* store.listByUser(USER.ada),
             graceNone: yield* store.listByUser(USER.grace),
@@ -184,6 +187,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const created = yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             verified: yield* store.setVerified(
               created.id,
@@ -258,6 +262,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
             ada,
             emailFor(USER.ada, "ada-new@example.com", true),
           );
+
           return {
             replaced,
             listed: yield* store.listByUser(USER.ada),
@@ -297,6 +302,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
           const taken = yield* Effect.flip(
             Auth.Identifier.replaceIdentifier(store, ada, emailFor(USER.ada, "grace@example.com")),
           );
+
           return {
             refused,
             taken,
@@ -321,6 +327,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const ada = yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           // The same record with an address the user does not hold: a stale read.
           const stale: Auth.Identifier.Identifier = { ...ada, value: "ada-old@example.com" };
           return {
@@ -349,6 +356,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const ada = yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             otherUser: yield* Effect.flip(
               store.replace(ada, emailFor(USER.grace, "grace@example.com")),
@@ -399,6 +407,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const created = yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             created,
             listed: yield* store.listByUser(USER.ada),
@@ -426,6 +435,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
               now: DateTime.nowUnsafe(),
             }),
           );
+
           return {
             created,
             reloaded: yield* store.getByValue("email", "ada@example.com"),
@@ -464,6 +474,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
               }),
             ),
           );
+
           return {
             username,
             phone,
@@ -497,6 +508,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
           const claim = yield* Effect.flip(
             Auth.Identifier.claimIdentifier(store, emailFor(USER.ada, "ada@work.example.com")),
           );
+
           return {
             second,
             claim,
@@ -518,6 +530,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const error = yield* Effect.flip(store.create(emailFor(USER.ghost, "ghost@example.com")));
+
           return {
             error,
             lookup: yield* store.getByValue("email", "ghost@example.com"),
@@ -553,6 +566,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
+
           return {
             listed: yield* store.listByUser(USER.grace),
             verified: yield* store.setVerified(
@@ -586,6 +600,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
             store,
             emailFor(USER.grace, "ada@example.com", true),
           );
+
           return {
             cleared,
             afterDelete,
@@ -623,6 +638,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
+
           return {
             ada: yield* store.getByValue("email", "ada@example.com"),
             adaListed: yield* store.listByUser(USER.ada),
@@ -638,6 +654,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
+
           return {
             refused: yield* Effect.flip(store.delete(USER.ada)),
             still: yield* store.getByValue("email", "ada@example.com"),
@@ -659,6 +676,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           yield* store.delete(USER.ghost);
+
           return "ok" as const;
         }),
       );
@@ -671,6 +689,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           const ada = yield* store.getByValue("email", "ada@example.com");
+
           assert(Option.isSome(ada), "ada's email is seeded");
           return {
             replaced: yield* store.replace(
@@ -720,6 +739,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           yield* store.deleteByUser(USER.ada);
+
           return {
             // Still held: deleteByUser does not write NULL.
             held: yield* store.getByValue("email", "ada@example.com"),
@@ -739,6 +759,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
       const after = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
+
           return {
             gone: yield* store.getByValue("email", "ada@example.com"),
             listed: yield* store.listByUser(USER.ada),
@@ -806,6 +827,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
           yield* store.create(emailFor(USER.ada, "ada@example.com"));
+
           return {
             verified: yield* store.setVerified(USER.ada, verifiedAt),
             reloaded: yield* store.getByValue("email", "ada@example.com"),
@@ -880,6 +902,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
             verified.value,
             emailFor(USER.ada, "ada-other@example.com"),
           );
+
           return { verified, storedVerifiedAt, unverified };
         }),
       );
@@ -898,6 +921,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
           yield* store.create(emailFor(USER.ada, "ada@example.com"));
           yield* store.setVerified(USER.ada, verifiedAt);
           yield* store.delete(USER.ada);
+
           return { listed: yield* store.listByUser(USER.ada) };
         }),
       );

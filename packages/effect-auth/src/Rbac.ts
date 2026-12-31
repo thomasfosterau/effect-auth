@@ -41,8 +41,8 @@
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
 import {
   Authorizer,
@@ -134,13 +134,13 @@ const isMap = <V>(source: StringKeyed<V>): source is ReadonlyMap<string, V> =>
   source instanceof Map;
 
 const entries = <V>(source: StringKeyed<V>): ReadonlyArray<readonly [string, V]> =>
-  isMap(source) ? Arr.fromIterable(source) : R.toEntries(source);
+  isMap(source) ? Array.fromIterable(source) : Record.toEntries(source);
 
 const lookup = <V>(source: StringKeyed<V>, key: string): Option.Option<V> =>
-  isMap(source) ? Option.fromUndefinedOr(source.get(key)) : R.get(source, key);
+  isMap(source) ? Option.fromUndefinedOr(source.get(key)) : Record.get(source, key);
 
 const dedupeRefs = (refs: ReadonlyArray<Entity.EntityRef>): ReadonlyArray<Entity.EntityRef> =>
-  Arr.dedupeWith(refs, (a, b) => Entity.refKey(a) === Entity.refKey(b));
+  Array.dedupeWith(refs, (left, right) => Entity.refKey(left) === Entity.refKey(right));
 
 // ---------------------------------------------------------------------------
 // Policies
@@ -168,11 +168,11 @@ export const policyId = (role: string, permission: PermissionRef): string =>
  * matches its parent's policy through `in` instead of duplicating the grant.
  */
 export const policies = (config: RbacConfig): ReadonlyArray<Policy.DeclarativePolicy> => {
-  const grants = Arr.flatMap(entries(config.rolePermissions), ([role, permissions]) =>
-    Arr.map(permissions, (permission) => ({ role, permission, id: policyId(role, permission) })),
+  const grants = Array.flatMap(entries(config.rolePermissions), ([role, permissions]) =>
+    Array.map(permissions, (permission) => ({ role, permission, id: policyId(role, permission) })),
   );
-  return Arr.map(
-    Arr.dedupeWith(grants, (a, b) => a.id === b.id),
+  return Array.map(
+    Array.dedupeWith(grants, (left, right) => left.id === right.id),
     ({ role, permission, id }) =>
       Policy.permit({
         id,
@@ -192,10 +192,10 @@ export const policies = (config: RbacConfig): ReadonlyArray<Policy.DeclarativePo
 // ---------------------------------------------------------------------------
 
 const roleNames = (config: RbacConfig): ReadonlyArray<string> =>
-  Arr.dedupe([
-    ...Arr.flatMap(entries(config.userRoles), ([, roles]) => roles),
-    ...Arr.map(entries(config.rolePermissions), ([role]) => role),
-    ...Arr.flatMap(entries(config.roleHierarchy ?? {}), ([role, parents]) => [role, ...parents]),
+  Array.dedupe([
+    ...Array.flatMap(entries(config.userRoles), ([, roles]) => roles),
+    ...Array.map(entries(config.rolePermissions), ([role]) => role),
+    ...Array.flatMap(entries(config.roleHierarchy ?? {}), ([role, parents]) => [role, ...parents]),
   ]);
 
 /**
@@ -239,9 +239,9 @@ export const entityResolverLayer = (config: RbacConfig): Layer.Layer<EntityResol
   Layer.succeed(EntityResolver)(entityResolver(config));
 
 const resourcesOf = (scoped: ReadonlyArray<PermissionRef>): Array<string> =>
-  Arr.dedupe(
-    Arr.map(
-      Arr.filter(scoped, ({ resource }) => resource !== "*"),
+  Array.dedupe(
+    Array.map(
+      Array.filter(scoped, ({ resource }) => resource !== "*"),
       ({ resource }) => resource,
     ),
   );
@@ -269,10 +269,10 @@ interface EntityDecls {
  */
 export const model = (config: RbacConfig): AuthorizationModel.Model => {
   const principalType = principalTypeOf(config);
-  const grants = Arr.flatMap(entries(config.rolePermissions), ([, permissions]) => permissions);
-  const actions = Arr.dedupe(
-    Arr.map(
-      Arr.filter(grants, ({ action }) => action !== "*"),
+  const grants = Array.flatMap(entries(config.rolePermissions), ([, permissions]) => permissions);
+  const actions = Array.dedupe(
+    Array.map(
+      Array.filter(grants, ({ action }) => action !== "*"),
       ({ action }) => action,
     ),
   );
@@ -281,17 +281,17 @@ export const model = (config: RbacConfig): AuthorizationModel.Model => {
     [principalType]: { memberOf: [RoleEntityType] },
     [RoleEntityType]: { memberOf: [RoleEntityType] },
   };
-  const entityDecls = Arr.reduce(resourcesOf(grants), baseEntityDecls, (decls, resource) => {
+  const entityDecls = Array.reduce(resourcesOf(grants), baseEntityDecls, (decls, resource) => {
     decls[resource] ??= {};
     return decls;
   });
 
   const baseActionDecls: Record<string, AuthorizationModel.ActionDecl> = {};
-  const actionDecls = Arr.reduce(actions, baseActionDecls, (decls, action) => {
+  const actionDecls = Array.reduce(actions, baseActionDecls, (decls, action) => {
     decls[action] = {
       appliesTo: {
         principal: [principalType],
-        resource: resourcesOf(Arr.filter(grants, (grant) => grant.action === action)),
+        resource: resourcesOf(Array.filter(grants, (grant) => grant.action === action)),
       },
     };
     return decls;

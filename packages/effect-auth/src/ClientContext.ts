@@ -13,7 +13,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { networkPrefix } from "./ClientIP.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -193,6 +193,7 @@ const summarize = Effect.fnUntraced(function* (
     Option.isSome(hasher) && Option.isSome(prefix)
       ? Option.some(yield* hasher.value(prefix.value))
       : Option.none<string>();
+
   const userAgent = Option.flatMap(Option.fromNullishOr(request.userAgent), userAgentFamily);
   const country = Option.flatMap(Option.fromNullishOr(request.country), normalizeCountry);
   if (Option.isNone(userAgent) && Option.isNone(network) && Option.isNone(country)) {
@@ -233,9 +234,10 @@ export type ClientGeo = (request: GeoRequest) => Option.Option<string>;
  */
 export const cloudflareCountry: ClientGeo = (request) => {
   const { source } = request;
-  if (!P.hasProperty(source, "cf") || !P.hasProperty(source.cf, "country")) return Option.none();
+  if (!Predicate.hasProperty(source, "cf") || !Predicate.hasProperty(source.cf, "country"))
+    return Option.none();
   const { country } = source.cf;
-  return P.isString(country) ? Option.some(country) : Option.none();
+  return Predicate.isString(country) ? Option.some(country) : Option.none();
 };
 
 /**

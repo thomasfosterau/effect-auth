@@ -33,6 +33,7 @@ export const getOrganizationOrFail = (
     if (Option.isNone(found)) {
       return yield* new OrganizationError({ message: "Organization not found" });
     }
+
     return found.value;
   });
 

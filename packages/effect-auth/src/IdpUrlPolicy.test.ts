@@ -17,22 +17,22 @@ const privateUrl = Arbitrary.map(
     d: Arbitrary.schema(octet),
     h: Arbitrary.schema(hextet),
   }),
-  ({ family, a, b, c, d, h }) => {
+  ({ family, a: first, b: second, c: third, d: delta, h }) => {
     const hex = h.toString(16);
-    const decimal = (((127 * 256 + b) * 256 + c) * 256 + d) >>> 0;
+    const decimal = (((127 * 256 + second) * 256 + third) * 256 + delta) >>> 0;
     const hosts = [
-      `10.${b}.${c}.${d}`,
-      `127.${b}.${c}.${d}`,
-      `169.254.${c}.${d}`,
-      `172.${16 + (a % 16)}.${c}.${d}`,
-      `192.168.${c}.${d}`,
-      `100.${64 + (a % 64)}.${c}.${d}`,
+      `10.${second}.${third}.${delta}`,
+      `127.${second}.${third}.${delta}`,
+      `169.254.${third}.${delta}`,
+      `172.${16 + (first % 16)}.${third}.${delta}`,
+      `192.168.${third}.${delta}`,
+      `100.${64 + (first % 64)}.${third}.${delta}`,
       "::1",
       `fd00::${hex}`,
       `fe80::${hex}`,
       "::ffff:127.0.0.1",
       String(decimal),
-      `0177.0${b.toString(8)}.0${c.toString(8)}.0${d.toString(8)}`,
+      `0177.0${second.toString(8)}.0${third.toString(8)}.0${delta.toString(8)}`,
       "::ffff:7f00:1",
     ];
     const host = hosts[family] ?? "127.0.0.1";

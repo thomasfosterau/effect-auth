@@ -1,8 +1,8 @@
 /** Mutated requests to the OIDC provider, with proofs and assertions signed by the right key. */
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { describe, expect } from "vite-plus/test";
@@ -38,7 +38,9 @@ const signed = (parts: Schema.Json, privateKeyPem: string, jti: string): string 
 
 /** `value`'s members as the strings a query or form carries. */
 const parameters = (value: Schema.Json) =>
-  R.map(jsonMembers(value), (member) => (P.isString(member) ? member : encodeJson(member)));
+  Record.map(jsonMembers(value), (member) =>
+    Predicate.isString(member) ? member : encodeJson(member),
+  );
 
 const provider = Effect.fn("provider")(function* () {
   yield* atTestEpoch;
@@ -82,7 +84,7 @@ describe("mutated OIDC requests", () => {
               return (
                 jsonMembers(header)["typ"] === "dpop+jwt" &&
                 htm === "POST" &&
-                P.isString(htu) &&
+                Predicate.isString(htu) &&
                 new URL(htu).href.startsWith(TOKEN_ENDPOINT)
               );
             }),
@@ -126,7 +128,7 @@ describe("mutated OIDC requests", () => {
                 iss === clientId &&
                 sub === clientId &&
                 aud === ISSUER &&
-                P.isNumber(exp) &&
+                Predicate.isNumber(exp) &&
                 exp > NOW_S
               );
             }),

@@ -17,8 +17,8 @@ import { requireSession } from "./RequestSession.ts";
 import { resolveAdmin } from "./OptionalServices.ts";
 
 /** `409`: the user to delete is the last owner of an organization with other members. */
-export const lastOwnerConflict = (e: LastOrganizationOwnerError) =>
-  Effect.fail(new S.Conflict({ message: e.message, code: e.code }));
+export const lastOwnerConflict = (error: LastOrganizationOwnerError) =>
+  Effect.fail(new S.Conflict({ message: error.message, code: error.code }));
 
 /**
  * An admin call's failures as the client sees them: a refusal (`isAdmin`
@@ -41,6 +41,7 @@ export const adminActor = (
   Effect.gen(function* () {
     const resolved = yield* requireSession(request, cfg);
     const admin = yield* resolveAdmin;
+
     return { admin: admin.service, actor: resolved.user, session: resolved.session };
   });
 
@@ -65,6 +66,7 @@ export const requireAdminCaller = (
     } else if (!isAdmin(resolved.user)) {
       return yield* new S.Forbidden({ message: "Admin privileges required" });
     }
+
     return resolved.user;
   });
 

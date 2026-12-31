@@ -76,8 +76,8 @@ describe("prototype-member names", () => {
         rolePermissions: {},
         roleHierarchy: { admin: ["editor"] },
       };
-      const roleEntity = Rbac.entities(config).find((e) =>
-        Entity.refEquals(e.ref, Rbac.roleRef(role)),
+      const roleEntity = Rbac.entities(config).find((entity) =>
+        Entity.refEquals(entity.ref, Rbac.roleRef(role)),
       );
       expect(roleEntity?.parents).toEqual([]);
     });

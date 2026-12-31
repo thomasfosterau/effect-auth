@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
 import { stampAuthentication } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { Hex } from "effect/encoding";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
@@ -522,8 +522,8 @@ export const hashBackupCode = (code: string): Effect.Effect<string, never, Diges
  * Scans the full list (no early exit) to avoid leaking the match position.
  */
 const findBackupCodeIndex = (hashes: readonly string[], candidateHash: string): number =>
-  Arr.reduce(hashes, -1, (match, hash, i) =>
-    constantTimeHashEqual(hash, candidateHash) && match === -1 ? i : match,
+  Array.reduce(hashes, -1, (match, hash, index) =>
+    constantTimeHashEqual(hash, candidateHash) && match === -1 ? index : match,
   );
 
 /**
@@ -655,6 +655,7 @@ export const make = (
           yield* pendingStore.delete(pendingToken);
           return yield* new MultiFactorError({ message });
         }
+
         return attempts;
       });
 
@@ -703,6 +704,7 @@ export const make = (
       if (Option.isNone(matchedCounter)) {
         return yield* new MultiFactorError({ message: invalidTotpCode });
       }
+
       return matchedCounter.value;
     });
 
@@ -798,6 +800,7 @@ export const make = (
       Effect.gen(function* () {
         const foundSpent = yield* pendingStore.consume(pendingToken);
         if (Option.isNone(foundSpent)) return yield* new MultiFactorError({ message: invalidCode });
+
         const spent = foundSpent.value;
         return spent;
       });
@@ -823,6 +826,7 @@ export const make = (
           stampAuthentication(options?.sessionAttributes ?? {}, [method]),
         );
         if (Option.isSome(ssoLink)) yield* ssoLinks.toSession(ssoLink.value, session);
+
         return { userId, session, token } satisfies MultiFactorVerifyResult;
       });
 
@@ -838,6 +842,7 @@ export const make = (
             message: "Two-factor authentication is not enabled for this user",
           });
         }
+
         return foundRecord.value;
       });
 
@@ -865,7 +870,7 @@ export const make = (
         const storedSecret = yield* sealer.seal(secret, userId);
 
         const backupCodes = yield* Effect.all(
-          Array.from({ length: backupCodeCount }, () => generateBackupCode()),
+          globalThis.Array.from({ length: backupCodeCount }, () => generateBackupCode()),
           { concurrency: 1 },
         );
 
@@ -971,6 +976,7 @@ export const make = (
 
       isEnabled: Effect.fn("MultiFactorService.isEnabled")(function* (userId: string) {
         const record = yield* store.get(userId);
+
         return Option.exists(record, (found) => found.verified);
       }),
 
@@ -1084,7 +1090,7 @@ export const make = (
               ...(yield* pepperCandidates(normalizeBackupCode(code))),
               yield* legacyHashBackup(code),
             ];
-            const index = Arr.reduce(candidates, -1, (found, candidate) => {
+            const index = Array.reduce(candidates, -1, (found, candidate) => {
               const at = findBackupCodeIndex(record.backupCodes, candidate);
               return found === -1 ? at : found;
             });
@@ -1123,7 +1129,7 @@ export const make = (
         yield* getVerifiedRecord(userId);
 
         const backupCodes = yield* Effect.all(
-          Array.from({ length: backupCodeCount }, () => generateBackupCode()),
+          globalThis.Array.from({ length: backupCodeCount }, () => generateBackupCode()),
           { concurrency: 1 },
         );
 
@@ -1227,6 +1233,7 @@ export const MultiFactorGateLayer: Layer.Layer<SecondFactorGate, never, MultiFac
     SecondFactorGate,
     Effect.gen(function* () {
       const multiFactor = yield* MultiFactorService;
+
       return totpSecondFactorGate(multiFactor);
     }),
   );

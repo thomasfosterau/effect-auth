@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { type AuthenticateAttempt, Hooks, composePlugins, makePlugin } from "./Hooks.ts";
@@ -345,7 +345,7 @@ describe("RateLimitPlugin - dependency composition + short-circuit", () => {
         const hooks = yield* Hooks;
         // login preset allows 5 requests per window.
         return yield* Effect.forEach(
-          Arr.range(1, 6),
+          Array.range(1, 6),
           () =>
             Effect.result(
               hooks.beforeAuthenticate({
@@ -407,7 +407,7 @@ describe("Hooks - integration with EmailPasswordService", () => {
           }),
         listByUserId: (userId: string) =>
           Effect.sync(() =>
-            Array.from(MutableHashMap.values(sessions)).filter(
+            globalThis.Array.from(MutableHashMap.values(sessions)).filter(
               (session) => session.userId === userId,
             ),
           ),
@@ -527,11 +527,12 @@ describe("the Hooks base's per-account token buckets", () => {
     Effect.gen(function* () {
       const result = yield* run(
         Effect.gen(function* () {
-          const burst = yield* fire(Arr.makeBy(7, () => ada));
+          const burst = yield* fire(Array.makeBy(7, () => ada));
           const hooks = yield* Hooks;
           const refused = yield* Effect.flip(hooks.beforeAuthenticate(ada));
           yield* TestClock.adjust("1 minute");
           const later = yield* fire([ada, ada]);
+
           return { burst, refused, later };
         }),
       );
@@ -579,8 +580,8 @@ describe("the Hooks base's per-account token buckets", () => {
       const result = yield* run(
         Effect.gen(function* () {
           return {
-            unknown: yield* fire(Arr.makeBy(6, () => unknown)),
-            code: yield* fire(Arr.makeBy(6, () => code)),
+            unknown: yield* fire(Array.makeBy(6, () => unknown)),
+            code: yield* fire(Array.makeBy(6, () => code)),
             password: yield* fire([ada]),
           };
         }),
@@ -595,28 +596,28 @@ describe("the Hooks base's per-account token buckets", () => {
     Effect.gen(function* () {
       const result = yield* run(
         fire([
-          ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "magic-link" })),
-          ...Arr.makeBy(6, (): AuthenticateAttempt => ({
+          ...Array.makeBy(6, (): AuthenticateAttempt => ({ method: "magic-link" })),
+          ...Array.makeBy(6, (): AuthenticateAttempt => ({
             method: "passkey",
             identifier: { type: "user", value: "u-ada" },
             userId: "u-ada",
           })),
-          ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "second-factor" })),
+          ...Array.makeBy(6, (): AuthenticateAttempt => ({ method: "second-factor" })),
         ]),
       );
-      expect(result).toEqual(Arr.makeBy(18, () => "ok"));
+      expect(result).toEqual(Array.makeBy(18, () => "ok"));
     }),
   );
 
   it.effect("turns a bucket off with false, and draws nothing from Hooks.Unthrottled", () =>
     Effect.gen(function* () {
       const configured = yield* run(
-        fire(Arr.makeBy(7, () => ada)),
+        fire(Array.makeBy(7, () => ada)),
         Hooks.layer({ password: false }),
       );
-      const unthrottled = yield* run(fire(Arr.makeBy(7, () => ada)), Hooks.Unthrottled);
-      expect(configured).toEqual(Arr.makeBy(7, () => "ok"));
-      expect(unthrottled).toEqual(Arr.makeBy(7, () => "ok"));
+      const unthrottled = yield* run(fire(Array.makeBy(7, () => ada)), Hooks.Unthrottled);
+      expect(configured).toEqual(Array.makeBy(7, () => "ok"));
+      expect(unthrottled).toEqual(Array.makeBy(7, () => "ok"));
     }),
   );
 
@@ -627,7 +628,7 @@ describe("the Hooks base's per-account token buckets", () => {
         Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
       );
       const result = yield* run(
-        fire(Arr.makeBy(6, () => ada)),
+        fire(Array.makeBy(6, () => ada)),
         Hooks.layerRateLimited().pipe(Layer.provide(limiter)),
       );
       expect(result).toEqual([...five, "RateLimitError"]);

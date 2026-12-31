@@ -10,16 +10,16 @@
  *
  * @module cedar-json
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type * as Wasm from "@cedar-policy/cedar-wasm";
 import { Condition, Entity, Policy, PolicyStore } from "@thomasfosterau/effect-auth";
 import { fromCedarExpr, inAny, toCedarExpr } from "./internal/Expression.ts";
@@ -66,7 +66,9 @@ const excludesSystem = (scope: PolicyStore.TemplateScope): boolean =>
 
 /** Whether the scope could match a system principal at all. */
 const couldMatchSystem = (scope: PolicyStore.TemplateScope): boolean =>
-  P.isTagged(scope, "any") || P.isTagged(scope, "in") || P.isTagged(scope, "inSlot");
+  Predicate.isTagged(scope, "any") ||
+  Predicate.isTagged(scope, "in") ||
+  Predicate.isTagged(scope, "inSlot");
 
 // ---------------------------------------------------------------------------
 // Export
@@ -94,7 +96,7 @@ const toScope = (
   });
 
 const actionUid = (ref: Entity.EntityRef): Checked<Wasm.TypeAndId> =>
-  Option.contains(Arr.last(Str.split(ref.type, "::")), "Action")
+  Option.contains(Array.last(String.split(ref.type, "::")), "Action")
     ? cedarUid(ref)
     : unsupported("action scope", `a Cedar action is an \`Action\` entity, not "${ref.type}"`);
 
@@ -120,6 +122,7 @@ const toJson = (
       policy.when === undefined
         ? []
         : [{ kind: "when" as const, body: yield* toCedarExpr(policy.when) }];
+
     return {
       effect: policy.effect,
       principal: yield* toScope("?principal", policy.principal),
@@ -302,9 +305,9 @@ const fromEntitiesScope = (
   position: Position,
   entities: Extract<ScopeJson, { readonly entities: unknown }>["entities"],
 ): Checked<ImportedScope> =>
-  Result.map(Result.all(Arr.map(entities, toRef(position))), (refs) =>
+  Result.map(Result.all(Array.map(entities, toRef(position))), (refs) =>
     refs.length === 1
-      ? just(Policy.inScope(Arr.getUnsafe(refs, 0)))
+      ? just(Policy.inScope(Array.getUnsafe(refs, 0)))
       : { scope: Policy.any, also: [inAny(scopeOperands[position], refs)] },
   );
 
@@ -329,14 +332,14 @@ const annotationsOf = (
   annotations: Readonly<Record<string, string | null>>,
   id: Option.Option<string>,
 ): Checked<{ readonly id: string; readonly description?: string }> => {
-  const other = Arr.findFirst(
-    R.toEntries(annotations),
+  const other = Array.findFirst(
+    Record.toEntries(annotations),
     ([name, value]) => (name !== "id" && name !== "description") || value === null,
   );
   if (Option.isSome(other)) {
     return unsupported("annotation", `the kernel has no \`@${other.value[0]}\` annotation`);
   }
-  const annotated = Option.filter(R.get(annotations, "id"), P.isString);
+  const annotated = Option.filter(Record.get(annotations, "id"), Predicate.isString);
   const conflicting = Option.exists(annotated, (own) => Option.exists(id, (key) => key !== own));
   if (conflicting) {
     return unsupported("annotation", "the policy's `@id` is not the id it is stored under");
@@ -348,17 +351,20 @@ const annotationsOf = (
       onSome: (own) =>
         Result.succeed({
           id: own,
-          ...Option.match(Option.filter(R.get(annotations, "description"), P.isString), {
-            onNone: () => ({}),
-            onSome: (description) => ({ description }),
-          }),
+          ...Option.match(
+            Option.filter(Record.get(annotations, "description"), Predicate.isString),
+            {
+              onNone: () => ({}),
+              onSome: (description) => ({ description }),
+            },
+          ),
         }),
     },
   );
 };
 
 const isGuard = (clause: { readonly kind: string; readonly body: unknown }): boolean =>
-  Eq.equals(clause, systemGuard);
+  Equal.equals(clause, systemGuard);
 
 const fromJson = (
   json: unknown,
@@ -374,21 +380,21 @@ const fromJson = (
     // The guard says what the kernel does unasked. Anywhere else it means more
     // than that, and is refused below with every other `is`.
     const implied = policy.effect === "permit" && excludesSystem(principal.scope);
-    const clauses = Arr.filter(policy.conditions, (clause) => !(implied && isGuard(clause)));
+    const clauses = Array.filter(policy.conditions, (clause) => !(implied && isGuard(clause)));
     const conditions = [
       ...principal.also,
       ...action.also,
       ...resource.also,
       ...(yield* Result.all(
-        Arr.map(clauses, ({ kind, body }) =>
+        Array.map(clauses, ({ kind, body }) =>
           Result.map(fromCedarExpr(body), (condition) =>
             kind === "when" ? condition : Condition.not(condition),
           ),
         ),
       )),
     ];
-    const when = conditions.length === 1 ? Arr.head(conditions) : Option.none();
-    const whole = Arr.isReadonlyArrayNonEmpty(conditions)
+    const when = conditions.length === 1 ? Array.head(conditions) : Option.none();
+    const whole = Array.isReadonlyArrayNonEmpty(conditions)
       ? Option.some(Option.getOrElse(when, () => Condition.and(...conditions)))
       : Option.none<Condition.Condition>();
     if (Option.exists(whole, (condition) => !Condition.isWithinBounds(condition))) {
@@ -396,6 +402,7 @@ const fromJson = (
     }
     const actionScope = action.scope;
     if (!isFixed(actionScope)) return yield* unsupported("slot", "an action scope has no slot");
+
     return {
       ...(yield* annotationsOf(policy.annotations ?? {}, id)),
       effect: policy.effect,
@@ -484,7 +491,7 @@ const checkLink = (
   link: PolicyStore.TemplateLink,
 ): Checked<PolicyStore.TemplateLink> =>
   Option.match(
-    Arr.findFirst(templates, (template) => template.id === link.templateId),
+    Array.findFirst(templates, (template) => template.id === link.templateId),
     {
       onNone: () =>
         unsupported("template link", `link "${link.id}" names no template "${link.templateId}"`),
@@ -492,7 +499,7 @@ const checkLink = (
         const instantiated = PolicyStore.instantiate(template, link);
         if (!instantiated.ok) return unsupported("template link", instantiated.error.message);
         return template.effect === "permit" &&
-          P.isTagged(template.principal, "inSlot") &&
+          Predicate.isTagged(template.principal, "inSlot") &&
           link.principal?.type === Entity.systemType
           ? unsupported("template link", "a system principal cannot fill `in ?principal`")
           : Result.succeed(link);
@@ -503,8 +510,8 @@ const checkLink = (
 const keyed = <A>(
   entries: ReadonlyArray<readonly [string, A]>,
 ): Checked<{ readonly [id: string]: A }> =>
-  Arr.dedupe(Arr.map(entries, ([id]) => id)).length === entries.length
-    ? Result.succeed(R.fromEntries(entries))
+  Array.dedupe(Array.map(entries, ([id]) => id)).length === entries.length
+    ? Result.succeed(Record.fromEntries(entries))
     : unsupported("duplicate id", "a Cedar policy set holds each id once");
 
 /**
@@ -527,9 +534,9 @@ const hasSlot = (template: PolicyStore.PolicyTemplate): boolean =>
 const exported = (all: ReadonlyArray<Policy.DeclarativePolicy | PolicyStore.PolicyTemplate>) =>
   Result.map(
     Result.all(
-      Arr.map(all, (policy) => Result.map(toJson(policy), (json) => [policy.id, json] as const)),
+      Array.map(all, (policy) => Result.map(toJson(policy), (json) => [policy.id, json] as const)),
     ),
-    R.fromEntries,
+    Record.fromEntries,
   );
 
 /**
@@ -541,20 +548,20 @@ const exported = (all: ReadonlyArray<Policy.DeclarativePolicy | PolicyStore.Poli
  */
 export const toCedarPolicySet = (set: PolicySet): Checked<CedarPolicySet> =>
   Result.gen(function* () {
-    const slotless = Arr.findFirst(set.templates, (template) => !hasSlot(template));
+    const slotless = Array.findFirst(set.templates, (template) => !hasSlot(template));
     if (Option.isSome(slotless)) {
       return yield* unsupported(
         "template",
         `Cedar templates have a slot, and "${slotless.value.id}" has none`,
       );
     }
-    const links = yield* Result.all(Arr.map(set.links, (link) => checkLink(set.templates, link)));
+    const links = yield* Result.all(Array.map(set.links, (link) => checkLink(set.templates, link)));
     const templateLinks = yield* Result.all(
-      Arr.map(links, (link) =>
+      Array.map(links, (link) =>
         Result.map(
           Result.all(
-            Arr.map(
-              Arr.getSomes([
+            Array.map(
+              Array.getSomes([
                 Option.map(
                   Option.fromUndefinedOr(link.principal),
                   (filled) => ["?principal", filled] as const,
@@ -570,15 +577,16 @@ export const toCedarPolicySet = (set: PolicySet): Checked<CedarPolicySet> =>
           (values): Wasm.TemplateLink => ({
             templateId: link.templateId,
             newId: `${link.templateId}#${link.id}`,
-            values: R.fromEntries(values),
+            values: Record.fromEntries(values),
           }),
         ),
       ),
     );
     yield* keyed([
-      ...Arr.map([...set.policies, ...set.templates], ({ id }) => [id, id] as const),
-      ...Arr.map(templateLinks, ({ newId }) => [newId, newId] as const),
+      ...Array.map([...set.policies, ...set.templates], ({ id }) => [id, id] as const),
+      ...Array.map(templateLinks, ({ newId }) => [newId, newId] as const),
     ]);
+
     return {
       staticPolicies: yield* exported(set.policies),
       templates: yield* exported(set.templates),
@@ -605,21 +613,21 @@ export const fromCedarPolicySet = (
   Result.gen(function* () {
     const set = yield* decodePolicySet(json);
     const policies = yield* Result.all(
-      Arr.map(R.toEntries(set.staticPolicies ?? {}), ([id, policy]) =>
+      Array.map(Record.toEntries(set.staticPolicies ?? {}), ([id, policy]) =>
         importPolicy(policy, Option.some(id)),
       ),
     );
     const templates = yield* Result.all(
-      Arr.map(R.toEntries(set.templates ?? {}), ([id, template]) =>
+      Array.map(Record.toEntries(set.templates ?? {}), ([id, template]) =>
         importTemplate(template, Option.some(id)),
       ),
     );
     const links = yield* Result.all(
-      Arr.map(set.templateLinks ?? [], ({ templateId, newId, values }) =>
+      Array.map(set.templateLinks ?? [], ({ templateId, newId, values }) =>
         Result.gen(function* () {
-          const slots = yield* Result.all(R.map(values, toRef("principal")));
+          const slots = yield* Result.all(Record.map(values, toRef("principal")));
           const { "?principal": principal, "?resource": resource, ...others } = slots;
-          if (!R.isEmptyReadonlyRecord(others)) {
+          if (!Record.isEmptyReadonlyRecord(others)) {
             return yield* unsupported("slot", "a link fills `?principal` and `?resource` only");
           }
           const prefix = `${templateId}#`;
@@ -633,6 +641,7 @@ export const fromCedarPolicySet = (
         }),
       ),
     );
-    yield* keyed(Arr.map(links, ({ id }) => [id, id] as const));
+    yield* keyed(Array.map(links, ({ id }) => [id, id] as const));
+
     return { policies, templates, links };
   });

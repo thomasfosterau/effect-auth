@@ -2,12 +2,12 @@
  * Conditions to and from Cedar JSON expressions. Both directions are exact:
  * what the other side would read differently is a `CedarUnsupported`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import type { CedarValueJson, Expr, TypeAndId } from "@cedar-policy/cedar-wasm";
 import { Condition, Entity } from "@thomasfosterau/effect-auth";
@@ -32,10 +32,10 @@ type Imported<A> = Result.Result<A, CedarUnsupported>;
 const literalHolds = (
   operand: Condition.Operand,
   test: (value: Entity.AttributeValue) => boolean,
-): boolean => P.isTagged(operand, "Lit") && test(operand.value);
+): boolean => Predicate.isTagged(operand, "Lit") && test(operand.value);
 
 const holdsNestedArray = (value: Entity.AttributeValue): boolean =>
-  isValueArray(value) ? Arr.some(value, holdsArray) : holdsArray(value);
+  isValueArray(value) ? Array.some(value, holdsArray) : holdsArray(value);
 
 /**
  * The kernel compares arrays in order; Cedar has only sets, which ignore order
@@ -52,7 +52,7 @@ const comparesArray = (condition: Condition.Condition): boolean =>
     ContainsAny: ({ collection, values }) =>
       literalHolds(collection, holdsNestedArray) || literalHolds(values, holdsNestedArray),
     // The kernel's `in` takes one entity on the right; Cedar's takes a set too.
-    In: ({ right }) => literalHolds(right, Arr.isArray),
+    In: ({ right }) => literalHolds(right, Array.isArray),
     And: () => false,
     Or: () => false,
     Not: () => false,
@@ -88,14 +88,14 @@ const binary = {
 };
 
 const isCedarEntity = (value: CedarValueJson): value is { __entity: TypeAndId } =>
-  P.hasProperty(value, "__entity");
+  Predicate.hasProperty(value, "__entity");
 
 /** A checked value as the expression Cedar's own parser gives for it. */
 const valueExpr = (value: CedarValueJson): Expr => {
-  if (Arr.isArray(value)) return { Set: Arr.map(value, valueExpr) };
+  if (Array.isArray(value)) return { Set: Array.map(value, valueExpr) };
   // `toCedarValue` gives neither `null` nor an extension value.
-  return P.isObject(value) && !isCedarEntity(value)
-    ? { Record: R.map(value, valueExpr) }
+  return Predicate.isObject(value) && !isCedarEntity(value)
+    ? { Record: Record.map(value, valueExpr) }
     : { Value: value };
 };
 
@@ -106,8 +106,8 @@ const operandExpr = (operand: Condition.Operand): Exported =>
     Lit: ({ value }) => Result.map(toCedarValue(value), valueExpr),
     SlotRef: ({ of }): Exported => Result.succeed({ Var: of }),
     Attr: ({ of, path }) =>
-      Result.map(Result.all(Arr.map(path, cedarString)), (attrs) =>
-        Arr.reduce(attrs, slotExpr(of), (left, attr): Expr => ({ ".": { left, attr } })),
+      Result.map(Result.all(Array.map(path, cedarString)), (attrs) =>
+        Array.reduce(attrs, slotExpr(of), (left, attr): Expr => ({ ".": { left, attr } })),
       ),
   });
 
@@ -116,18 +116,18 @@ const operands = (
   left: Condition.Operand,
   right: Condition.Operand,
 ): Exported =>
-  Result.map(Result.all([operandExpr(left), operandExpr(right)]), ([l, r]) =>
-    binary[operator](l, r),
+  Result.map(Result.all([operandExpr(left), operandExpr(right)]), ([firstExpr, secondExpr]) =>
+    binary[operator](firstExpr, secondExpr),
   );
 
 /** The value an empty `&&` or `||` has. */
 const unitOf = { "&&": true, "||": false } as const;
 
 const isUnit = (operator: "&&" | "||", expr: unknown): boolean =>
-  P.hasProperty(expr, "Value") && expr.Value === unitOf[operator];
+  Predicate.hasProperty(expr, "Value") && expr.Value === unitOf[operator];
 
 const chainFrom = (operator: "&&" | "||", head: Expr, rest: ReadonlyArray<Expr>): Expr =>
-  Arr.reduce(rest, head, (left, right) => binary[operator](left, right));
+  Array.reduce(rest, head, (left, right) => binary[operator](left, right));
 
 /**
  * An n-ary `and` / `or` as a left-nested chain, as Cedar parses `a && b && c`.
@@ -137,12 +137,12 @@ const chainFrom = (operator: "&&" | "||", head: Expr, rest: ReadonlyArray<Expr>)
  */
 const toChain = (operator: "&&" | "||", exprs: ReadonlyArray<Expr>): Expr => {
   const plain = Option.filter(
-    Arr.head(exprs),
+    Array.head(exprs),
     (first) => exprs.length > 1 && !(operator in first) && !isUnit(operator, first),
   );
   return Option.match(plain, {
     onNone: () => chainFrom(operator, { Value: unitOf[operator] }, exprs),
-    onSome: (first) => chainFrom(operator, first, Arr.drop(exprs, 1)),
+    onSome: (first) => chainFrom(operator, first, Array.drop(exprs, 1)),
   });
 };
 
@@ -152,11 +152,15 @@ const conditionExpr = (condition: Condition.Condition): Exported =>
   Result.flatMap(comparable(condition), (checked) =>
     Match.valueTags(checked, {
       And: ({ conditions }) =>
-        Result.map(Result.all(Arr.map(conditions, conditionExpr)), (exprs) => toChain("&&", exprs)),
+        Result.map(Result.all(Array.map(conditions, conditionExpr)), (exprs) =>
+          toChain("&&", exprs),
+        ),
       Or: ({ conditions }) =>
-        Result.map(Result.all(Arr.map(conditions, conditionExpr)), (exprs) => toChain("||", exprs)),
+        Result.map(Result.all(Array.map(conditions, conditionExpr)), (exprs) =>
+          toChain("||", exprs),
+        ),
       Not: ({ condition: negated }) =>
-        P.isTagged(negated, "Eq")
+        Predicate.isTagged(negated, "Eq")
           ? comparesArray(negated)
             ? setComparison
             : operands("!=", negated.left, negated.right)
@@ -168,10 +172,10 @@ const conditionExpr = (condition: Condition.Condition): Exported =>
       ContainsAny: ({ collection, values }) => operands("containsAny", collection, values),
       In: ({ left, right }) => operands("in", left, right),
       Has: ({ of, path }) =>
-        Result.map(Result.all(Arr.map(path, cedarString)), (attrs): Expr => ({
+        Result.map(Result.all(Array.map(path, cedarString)), (attrs): Expr => ({
           has:
             attrs.length === 1
-              ? { left: { Var: of }, attr: Arr.getUnsafe(attrs, 0) }
+              ? { left: { Var: of }, attr: Array.getUnsafe(attrs, 0) }
               : { left: { Var: of }, attr: attrs },
         })),
     }),
@@ -193,14 +197,14 @@ export const toCedarExpr = (condition: Condition.Condition): Exported =>
 
 /** A Cedar JSON expression node: one operator and its body. */
 const operatorOf = (json: unknown): Option.Option<readonly [string, unknown]> =>
-  P.isObject(json)
-    ? Option.filter(Arr.head(R.toEntries(json)), () => R.size(json) === 1)
+  Predicate.isObject(json)
+    ? Option.filter(Array.head(Record.toEntries(json)), () => Record.size(json) === 1)
     : Option.none();
 
 const malformed = unsupported("expression", "not a Cedar JSON expression");
 
 const fieldOf = (body: unknown, name: string): unknown =>
-  P.hasProperty(body, name) ? body[name] : undefined;
+  Predicate.hasProperty(body, name) ? body[name] : undefined;
 
 interface Spine {
   readonly root: unknown;
@@ -217,15 +221,15 @@ const spine = (operator: string, json: unknown): Spine => {
       Option.filter(operatorOf(node), ([name]) => name === operator),
       ([, body]) => body,
     );
-  const bodies = Arr.unfold(json, (node) =>
+  const bodies = Array.unfold(json, (node) =>
     Option.map(step(node), (body) => [body, fieldOf(body, "left")] as const),
   );
   return {
-    root: Option.match(Arr.last(bodies), {
+    root: Option.match(Array.last(bodies), {
       onNone: () => json,
       onSome: (body) => fieldOf(body, "left"),
     }),
-    bodies: Arr.reverse(bodies),
+    bodies: Array.reverse(bodies),
   };
 };
 
@@ -236,9 +240,9 @@ const attributePath = (
   json: unknown,
 ): Imported<{ readonly of: Condition.RequestSlot; readonly path: ReadonlyArray<string> }> => {
   const { root, bodies } = spine(".", json);
-  const slot = Arr.findFirst(slotNames, (name) => fieldOf(root, "Var") === name);
-  const path = Arr.map(bodies, (body) => fieldOf(body, "attr"));
-  return Option.isSome(slot) && Arr.every(path, P.isString)
+  const slot = Array.findFirst(slotNames, (name) => fieldOf(root, "Var") === name);
+  const path = Array.map(bodies, (body) => fieldOf(body, "attr"));
+  return Option.isSome(slot) && Array.every(path, Predicate.isString)
     ? Result.succeed({ of: slot.value, path })
     : unsupported(
         ".",
@@ -252,19 +256,19 @@ const literalOf = (json: unknown, depth: number): Imported<Entity.AttributeValue
     onNone: () => malformed,
     onSome: ([operator, body]): Imported<Entity.AttributeValue> => {
       if (operator === "Value") return fromCedarValue(body, depth);
-      if (operator === "Set" && Arr.isArray(body)) {
-        return Result.all(Arr.map(body, (item: unknown) => literalOf(item, depth + 1)));
+      if (operator === "Set" && Array.isArray(body)) {
+        return Result.all(Array.map(body, (item: unknown) => literalOf(item, depth + 1)));
       }
-      if (operator === "Record" && P.isObject(body)) {
+      if (operator === "Record" && Predicate.isObject(body)) {
         return "__entity" in body || "__extn" in body
           ? unsupported("Record", "an attribute record cannot hold the key `__entity` or `__extn`")
           : Result.map(
               Result.all(
-                Arr.map(R.toEntries(body), ([key, member]) =>
+                Array.map(Record.toEntries(body), ([key, member]) =>
                   Result.map(literalOf(member, depth + 1), (value) => [key, value] as const),
                 ),
               ),
-              R.fromEntries,
+              Record.fromEntries,
             );
       }
       return unsupported(operator, `the kernel cannot use \`${operator}\` inside a literal`);
@@ -273,10 +277,12 @@ const literalOf = (json: unknown, depth: number): Imported<Entity.AttributeValue
 };
 
 const isPath = (path: ReadonlyArray<string>): path is readonly [string, ...string[]] =>
-  Arr.isReadonlyArrayNonEmpty(path);
+  Array.isReadonlyArrayNonEmpty(path);
 
 const isStringPath = (names: unknown): names is readonly [string, ...string[]] =>
-  Arr.isArray(names) && Arr.isReadonlyArrayNonEmpty(names) && Arr.every(names, P.isString);
+  Array.isArray(names) &&
+  Array.isReadonlyArrayNonEmpty(names) &&
+  Array.every(names, Predicate.isString);
 
 const operandOf = (json: unknown, depth: number): Imported<Condition.Operand> =>
   Option.match(operatorOf(json), {
@@ -305,29 +311,29 @@ export const inAny = (
   left: Condition.Operand,
   refs: ReadonlyArray<Entity.EntityRef>,
 ): Condition.Condition => {
-  const each = Arr.map(refs, (ref) => Condition.isIn(left, Condition.entityLit(ref)));
-  return each.length === 1 ? Arr.getUnsafe(each, 0) : Condition.or(...each);
+  const each = Array.map(refs, (ref) => Condition.isIn(left, Condition.entityLit(ref)));
+  return each.length === 1 ? Array.getUnsafe(each, 0) : Condition.or(...each);
 };
 
 const membership = (
   left: Condition.Operand,
   right: Condition.Operand,
 ): Imported<Condition.Condition> => {
-  if (!P.isTagged(right, "Lit") || !Arr.isArray(right.value)) {
+  if (!Predicate.isTagged(right, "Lit") || !Array.isArray(right.value)) {
     return comparable(Condition.isIn(left, right));
   }
-  const refs = Arr.map(right.value, entityRefOf);
-  return Arr.isReadonlyArrayNonEmpty(refs) && Arr.every(refs, Option.isSome)
-    ? Result.succeed(inAny(left, Arr.getSomes(refs)))
+  const refs = Array.map(right.value, entityRefOf);
+  return Array.isReadonlyArrayNonEmpty(refs) && Array.every(refs, Option.isSome)
+    ? Result.succeed(inAny(left, Array.getSomes(refs)))
     : unsupported("in", "the right of `in` must be entities");
 };
 
 const presence = (body: unknown): Imported<Condition.Condition> => {
   const attr = fieldOf(body, "attr");
-  const names = P.isString(attr) ? [attr] : attr;
+  const names = Predicate.isString(attr) ? [attr] : attr;
   if (!isStringPath(names)) return malformed;
   return Result.flatMap(attributePath(fieldOf(body, "left")), ({ of, path }) =>
-    Arr.isReadonlyArrayNonEmpty(path)
+    Array.isReadonlyArrayNonEmpty(path)
       ? unsupported(
           "has",
           // Cedar errors when `principal.a` is absent; the kernel's `has` answers false.
@@ -358,10 +364,10 @@ const fromChain = (
   depth: number,
 ): Imported<Condition.Condition> => {
   const { root, bodies } = spine(operator, json);
-  const rest = Arr.map(bodies, (body) => fieldOf(body, "right"));
+  const rest = Array.map(bodies, (body) => fieldOf(body, "right"));
   const members = isUnit(operator, root) ? rest : [root, ...rest];
   return Result.map(
-    Result.all(Arr.map(members, (member) => conditionOf(member, depth + 1))),
+    Result.all(Array.map(members, (member) => conditionOf(member, depth + 1))),
     (conditions) =>
       operator === "&&" ? Condition.and(...conditions) : Condition.or(...conditions),
   );
@@ -377,7 +383,7 @@ const conditionOf = (json: unknown, depth: number): Imported<Condition.Condition
         return Result.map(conditionOf(fieldOf(body, "arg"), depth + 1), Condition.not);
       }
       if (operator === "has") return presence(body);
-      if (operator === "Value" && P.isBoolean(body)) {
+      if (operator === "Value" && Predicate.isBoolean(body)) {
         return Result.succeed(body ? Condition.and() : Condition.or());
       }
       if (operator === "." || operator === "Var" || operator === "Value") {
@@ -405,13 +411,13 @@ const conditionOf = (json: unknown, depth: number): Imported<Condition.Condition
 export const fromCedarExpr = (json: unknown): Imported<Condition.Condition> => conditionOf(json, 1);
 
 const read = (...values: ReadonlyArray<Condition.Operand>): ReadonlyArray<string> =>
-  Arr.flatMap(values, (operand) => (P.isTagged(operand, "Attr") ? operand.path : []));
+  Array.flatMap(values, (operand) => (Predicate.isTagged(operand, "Attr") ? operand.path : []));
 
 /** The names of every attribute a condition reads, at any depth of its paths. */
 export const attributeNames = (condition: Condition.Condition): ReadonlyArray<string> => {
   return Match.valueTags(condition, {
-    And: ({ conditions }) => Arr.flatMap(conditions, attributeNames),
-    Or: ({ conditions }) => Arr.flatMap(conditions, attributeNames),
+    And: ({ conditions }) => Array.flatMap(conditions, attributeNames),
+    Or: ({ conditions }) => Array.flatMap(conditions, attributeNames),
     Not: ({ condition: negated }) => attributeNames(negated),
     Eq: ({ left, right }) => read(left, right),
     Compare: ({ left, right }) => read(left, right),

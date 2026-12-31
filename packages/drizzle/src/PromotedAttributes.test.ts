@@ -14,7 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { defineSchema } from "./Columns.ts";
@@ -194,7 +194,7 @@ const withDatabase = async <A>(
 
 describe("promoted attributes", () => {
   it("rejects a promoted column that does not read back as an attribute value", () => {
-    expect(P.isFunction(promotedRejects)).toBe(true);
+    expect(Predicate.isFunction(promotedRejects)).toBe(true);
   });
 
   it("presents each promoted column in user.attributes, with no attribute bag at all", async () => {
@@ -216,6 +216,7 @@ describe("promoted attributes", () => {
       return Effect.runPromise(
         Effect.gen(function* () {
           const store = yield* Auth.UserStore.UserStore;
+
           return [
             yield* store.get(ids.moderator),
             yield* store.get(ids.plain),
@@ -261,6 +262,7 @@ describe("promoted attributes", () => {
       return Effect.runPromise(
         Effect.gen(function* () {
           const store = yield* Auth.UserStore.UserStore;
+
           return [yield* store.get(ids.moderator), yield* store.get(ids.plain)] as const;
         }).pipe(Effect.provide(storesLayer(withBag).pipe(Layer.provide(databaseLayer(db))))),
       );

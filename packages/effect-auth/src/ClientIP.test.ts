@@ -1,9 +1,9 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { HttpServerRequest } from "effect/http";
 import {
   ClientIP,
@@ -258,11 +258,11 @@ describe("resolveClientIP — hopCount", () => {
   );
 
   it("uses custom header name", () => {
-    const r: IPResolvableRequest = {
+    const ipResolvableRequest: IPResolvableRequest = {
       headers: { "x-real-ip": "1.2.3.4" },
       remoteAddress: Option.some("9.10.11.12"),
     };
-    const result = resolveClientIP(r, { header: "x-real-ip", hopCount: 1 });
+    const result = resolveClientIP(ipResolvableRequest, { header: "x-real-ip", hopCount: 1 });
     // Chain: [1.2.3.4, 9.10.11.12(remote)] — hopCount:1 → index 0 → 1.2.3.4
     expect(result).toEqual(Option.some("1.2.3.4"));
   });
@@ -280,9 +280,9 @@ describe("resolveClientIP — hopCount without a socket address", () => {
   });
 
   it("is not moved by a value the client prepends", () => {
-    Arr.forEach(Arr.range(1, 13), (i) => {
+    Array.forEach(Array.range(1, 13), (index) => {
       expect(
-        resolveClientIP(req(Option.some(`10.9.9.${i}, 203.0.113.9`), Option.none()), oneHop),
+        resolveClientIP(req(Option.some(`10.9.9.${index}, 203.0.113.9`), Option.none()), oneHop),
       ).toEqual(Option.some("203.0.113.9"));
     });
   });
@@ -355,6 +355,7 @@ describe("resolveClientIP — hopCount without a socket address", () => {
       );
       const resolved = yield* Effect.gen(function* () {
         const { ip } = yield* ClientIP;
+
         return ip;
       }).pipe(
         Effect.provide(clientIPLayer(oneHop)),
@@ -444,11 +445,11 @@ describe("resolveClientIP — trustedProxyCidrs", () => {
   });
 
   it("uses a custom header", () => {
-    const r: IPResolvableRequest = {
+    const ipResolvableRequest: IPResolvableRequest = {
       headers: { "cf-connecting-ip": "1.2.3.4" },
       remoteAddress: Option.some("10.0.0.50"),
     };
-    const result = resolveClientIP(r, {
+    const result = resolveClientIP(ipResolvableRequest, {
       header: "cf-connecting-ip",
       trustedProxyCidrs: ["10.0.0.0/8"],
     });
@@ -456,11 +457,11 @@ describe("resolveClientIP — trustedProxyCidrs", () => {
   });
 
   it("falls back to remote address when XFF header is absent", () => {
-    const r: IPResolvableRequest = {
+    const ipResolvableRequest: IPResolvableRequest = {
       headers: {},
       remoteAddress: Option.some("9.10.11.12"),
     };
-    expect(resolveClientIP(r, trusted10)).toEqual(Option.some("9.10.11.12"));
+    expect(resolveClientIP(ipResolvableRequest, trusted10)).toEqual(Option.some("9.10.11.12"));
   });
 });
 
@@ -486,7 +487,7 @@ describe("resolveClientIP — IPv6", () => {
   });
 
   it("canonicalises the socket address as it does a header entry", () => {
-    Arr.forEach(["2001:DB8:0:0:0:0:0:1", "2001:db8::0:1", "2001:db8:0000::1"], (spelling) => {
+    Array.forEach(["2001:DB8:0:0:0:0:0:1", "2001:db8::0:1", "2001:db8:0000::1"], (spelling) => {
       expect(fromSocket(spelling)).toEqual(Option.some("2001:db8::1"));
       expect(fromSocket(spelling)).toEqual(fromHeader(spelling));
     });
@@ -618,7 +619,7 @@ describe("ClientIP.cloudflare (opt-in single trusted header)", () => {
     const headers = new Headers();
     headers.append("cf-connecting-ip", "203.0.113.7");
     headers.append("cf-connecting-ip", "6.6.6.6");
-    expect(resolveClientIP(edge(R.fromEntries(headers)), ClientIP.cloudflare)).toEqual(
+    expect(resolveClientIP(edge(Record.fromEntries(headers)), ClientIP.cloudflare)).toEqual(
       Option.some("10.0.0.50"),
     );
   });
@@ -723,8 +724,10 @@ describe("rateLimitAddressKey", () => {
   });
 
   it("keys every address of one /64 alike by default", () => {
-    const keys = Arr.makeBy(14, (i) => rateLimitAddressKey(`2001:db8:1:1::${i.toString(16)}`));
-    expect(Arr.dedupe(keys)).toEqual(["2001:db8:1:1::/64"]);
+    const keys = Array.makeBy(14, (index) =>
+      rateLimitAddressKey(`2001:db8:1:1::${index.toString(16)}`),
+    );
+    expect(Array.dedupe(keys)).toEqual(["2001:db8:1:1::/64"]);
     expect(rateLimitAddressKey("2001:DB8:1:1:ffff:ffff:ffff:ffff")).toBe("2001:db8:1:1::/64");
     expect(rateLimitAddressKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
   });

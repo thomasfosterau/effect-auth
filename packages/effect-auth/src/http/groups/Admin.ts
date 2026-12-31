@@ -4,7 +4,7 @@
  * @internal
  */
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { HttpApiBuilder } from "effect/http-api";
 import { Handlers } from "@thomasfosterau/effect-jsonapi";
 import { AuthApi } from "../HttpApi.ts";
@@ -61,6 +61,7 @@ export const adminUsersGroupLayer = HttpApiBuilder.group(AuthApi, "admin-users",
           const users = yield* Effect.forEach(result.users, loadAdminUserResource, {
             concurrency: 1,
           });
+
           return Handlers.collection(users, { meta: { total: result.total } });
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -70,6 +71,7 @@ export const adminUsersGroupLayer = HttpApiBuilder.group(AuthApi, "admin-users",
           const user = yield* asAdmin(
             admin.setRole(actor, params.id, payload.data.attributes.role),
           );
+
           return Handlers.data(yield* loadAdminUserResource(user));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -97,8 +99,8 @@ const userBanResource = (user: Types.User): R.UserBan => {
   return R.UserBan.make({
     id: user.id,
     attributes: {
-      reason: P.isString(reason) ? reason : "",
-      ...(P.isNumber(expiresAt) && { expiresAt }),
+      reason: Predicate.isString(reason) ? reason : "",
+      ...(Predicate.isNumber(expiresAt) && { expiresAt }),
     },
     relationships: { user: { data: R.User.ref(user.id) } },
   });
@@ -123,6 +125,7 @@ export const userBansGroupLayer = HttpApiBuilder.group(AuthApi, "user-bans", (ha
               banOptions(definedKeys(payload.data.attributes ?? {})),
             ),
           );
+
           return Handlers.data(userBanResource(banned), {
             included: [yield* loadAdminUserResource(banned)],
           });
@@ -162,6 +165,7 @@ export const impersonationsGroupLayer = HttpApiBuilder.group(
               .pipe(Effect.catch(internalServerError));
             // The session cookie becomes the impersonation's session.
             yield* issueSession(issued, cfg, undefined, undefined);
+
             return Handlers.data(
               R.Impersonation.make({
                 id: session.id,
@@ -187,10 +191,10 @@ export const impersonationsGroupLayer = HttpApiBuilder.group(
             }
             yield* admin.service.stopImpersonating(resolved.session, token).pipe(
               // A hook or store failure is a `500`, as signing out answers it.
-              Effect.catch((e): Effect.Effect<never, S.NotFound | S.InternalServerError> =>
-                P.isTagged(e, "AdminError")
+              Effect.catch((error): Effect.Effect<never, S.NotFound | S.InternalServerError> =>
+                Predicate.isTagged(error, "AdminError")
                   ? Effect.fail(new S.NotFound({ message: "This session is not an impersonation" }))
-                  : internalServerError(e),
+                  : internalServerError(error),
               ),
             );
             return yield* clearSessionCookies(request, cfg, token);

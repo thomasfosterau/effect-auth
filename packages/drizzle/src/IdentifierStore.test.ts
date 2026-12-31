@@ -197,6 +197,7 @@ describe("IdentifierStore", () => {
             const store = yield* Auth.Identifier.IdentifierStore;
             yield* store.create(identifier());
             const verified = yield* store.setVerified("identifier-1", at(9000));
+
             return {
               verified,
               reloaded: yield* store.getByValue("email", "ada@example.com"),

@@ -13,9 +13,9 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Cacheability from "./Cacheability.ts";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -104,7 +104,7 @@ describe("publiclyServeable", () => {
   });
 
   it("refuses a present axis whose value is anything but the serveable literal", () => {
-    Arr.forEach(["private", "followers", "", null, "PUBLIC", "unlisted"], (visibility) => {
+    Array.forEach(["private", "followers", "", null, "PUBLIC", "unlisted"], (visibility) => {
       expect(serveable({ visibility }), String(visibility)).toBe(false);
     });
     expect(serveable({ visibility: "public", moderationState: "pending" })).toBe(false);
@@ -124,7 +124,7 @@ describe("publiclyServeable", () => {
   });
 
   it("refuses anything that is not an attribute record", () => {
-    Arr.forEach([null, undefined, "public", 1, [], ["public"]], (notARecord) => {
+    Array.forEach([null, undefined, "public", 1, [], ["public"]], (notARecord) => {
       expect(serveable(notARecord)).toBe(false);
     });
   });
@@ -152,8 +152,8 @@ describe("OwnedAccess.serveableAxes", () => {
     );
 
   it("admit a row exactly when every viewer, anonymous included, may see it", () => {
-    Arr.forEach(["public", "followers", "private"] as const, (visibility) => {
-      Arr.forEach([undefined, false, true], (draft) => {
+    Array.forEach(["public", "followers", "private"] as const, (visibility) => {
+      Array.forEach([undefined, false, true], (draft) => {
         const row: OwnedAccess.OwnedRow = {
           ownerId: Option.some("owner"),
           visibility,
@@ -197,7 +197,7 @@ describe("Cacheability.publicReach", () => {
   });
 
   it("detects a type moving from public to owned: the drift a pinned map fails on", () => {
-    const narrowed = Arr.map(policies, (policy) =>
+    const narrowed = Array.map(policies, (policy) =>
       policy.id === "species"
         ? Policy.permit({
             id: "species",
@@ -215,7 +215,7 @@ describe("Cacheability.publicReach", () => {
 
   it("gives the filter for a partly public type, admitting only public published rows", () => {
     const reach = Cacheability.publicReach(policies, ownedBinding);
-    assert(P.isTagged(reach, "Some"));
+    assert(Predicate.isTagged(reach, "Some"));
     const admits = (
       visibility: ReadScope.Row[string],
       draft: ReadScope.Row[string],

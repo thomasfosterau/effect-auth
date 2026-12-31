@@ -54,7 +54,7 @@ import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { RateLimiter as PersistenceRateLimiter } from "effect/persistence";
 import { AuthError, RateLimitError } from "./Errors.ts";
 import {
@@ -69,7 +69,7 @@ import {
 /** Map the persistence limiter's error onto effect-auth's error channel. */
 const toError = (error: PersistenceRateLimiter.RateLimiterError): RateLimitError | AuthError => {
   const reason = error.reason;
-  if (P.isTagged(reason, "RateLimitExceeded")) {
+  if (Predicate.isTagged(reason, "RateLimitExceeded")) {
     return new RateLimitError({
       message: RATE_LIMIT_EXCEEDED_MESSAGE,
       key: reason.key,
@@ -177,6 +177,7 @@ export const rateLimiterPersistence: Effect.Effect<
         const result = yield* limiter
           .consume({ ...consumeOptions(key, config), tokens: 0 })
           .pipe(Effect.mapError(toError));
+
         return result.remaining > 0;
       }),
 
@@ -191,6 +192,7 @@ export const rateLimiterPersistence: Effect.Effect<
         const blocked = yield* blockedFor(key, config);
         if (Option.isSome(blocked)) return 0;
         const result = yield* limiter.consume({ ...consumeOptions(key, config), tokens: 0 });
+
         return result.remaining;
       }).pipe(Effect.orElseSucceed(() => 0)),
 

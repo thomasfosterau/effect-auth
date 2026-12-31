@@ -5,7 +5,7 @@
  * takes each SET. `create` holds the receiver's stream limit in one transaction.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,7 +82,7 @@ const toStream = (row: StreamRow): Effect.Effect<Stream, Auth.Errors.AuthError> 
 const toStreams = (rows: ReadonlyArray<unknown>) =>
   Effect.forEach(rowsAs<StreamRow>()(rows), toStream, { concurrency: 1 });
 
-const firstStream = (rows: ReadonlyArray<unknown>) => Effect.map(toStreams(rows), Arr.head);
+const firstStream = (rows: ReadonlyArray<unknown>) => Effect.map(toStreams(rows), Array.head);
 
 const streamValues = (stream: Stream) => ({
   receiverId: stream.receiverId,
@@ -161,6 +161,7 @@ export const makeStreams = (
               )
               .returning({ id: streams.id });
           });
+
           return landed(refused) ? Option.none() : Option.some(stream);
         }),
       );
@@ -252,7 +253,7 @@ export const makeStreams = (
               .where(and(eq(subjects.streamId, streamId), eq(subjects.userId, userId)))
               .limit(1),
           ).asEffect(),
-        ).pipe(Effect.map((rows) => Arr.head(rowsAs<StreamSubject>()(rows)))),
+        ).pipe(Effect.map((rows) => Array.head(rowsAs<StreamSubject>()(rows)))),
       deleteByUserId: (userId) =>
         query("ssfStream.deleteByUserId", (db) =>
           db.deleteFrom(subjects).where(eq(subjects.userId, userId)),
@@ -295,7 +296,7 @@ export const makeStreams = (
               and(lte(pending.nextAttemptAt, now), sql`${pending.id} IN ${due}`.as(Schema.Boolean)),
             )
             .returning(pendingColumns);
-        }).pipe(Effect.map((rows) => Arr.sort(rowsAs<PendingSet>()(rows), oldestFirst))),
+        }).pipe(Effect.map((rows) => Array.sort(rowsAs<PendingSet>()(rows), oldestFirst))),
       reschedule: ({ id, attempts, nextAttemptAt }) =>
         query("ssfStream.reschedule", (db) =>
           db
@@ -340,7 +341,7 @@ export const makeReplays = (
         ).pipe(
           Effect.map((rows) =>
             Option.map(
-              Arr.head(rowsAs<{ readonly digest: string }>()(rows)),
+              Array.head(rowsAs<{ readonly digest: string }>()(rows)),
               ({ digest }) => digest,
             ),
           ),

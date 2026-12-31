@@ -13,10 +13,10 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
@@ -103,14 +103,22 @@ const makeOidcStores = () => {
   const jwtKeys: JwtKeyPair[] = [];
 
   const clientStore: typeof OidcClientStore.Service = {
-    create: (c) => Effect.sync(() => (MutableHashMap.set(clients, c.clientId, c), c)),
+    create: (oidcClient) =>
+      Effect.sync(() => (MutableHashMap.set(clients, oidcClient.clientId, oidcClient), oidcClient)),
     getByClientId: (id) => Effect.succeed(MutableHashMap.get(clients, id)),
-    update: (c) => Effect.sync(() => (MutableHashMap.set(clients, c.clientId, c), c)),
+    update: (oidcClient) =>
+      Effect.sync(() => (MutableHashMap.set(clients, oidcClient.clientId, oidcClient), oidcClient)),
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(clients, id)),
-    list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(clients))),
+    list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(clients))),
   };
   const codeStore: typeof OidcCodeStore.Service = {
-    create: (c) => Effect.sync(() => (MutableHashMap.set(codes, c.codeHash, c), c)),
+    create: (oidcAuthorizationCode) =>
+      Effect.sync(
+        () => (
+          MutableHashMap.set(codes, oidcAuthorizationCode.codeHash, oidcAuthorizationCode),
+          oidcAuthorizationCode
+        ),
+      ),
     // Reads yield the fiber, as a database round trip would, so concurrent
     // redemptions interleave between a read and the spend.
     get: (hash) =>
@@ -130,7 +138,8 @@ const makeOidcStores = () => {
       }),
   };
   const tokenStore: typeof OidcTokenStore.Service = {
-    create: (t) => Effect.sync(() => (MutableHashMap.set(tokens, t.tokenHash, t), t)),
+    create: (oidcToken) =>
+      Effect.sync(() => (MutableHashMap.set(tokens, oidcToken.tokenHash, oidcToken), oidcToken)),
     get: (hash) =>
       Effect.tap(Effect.succeed(MutableHashMap.get(tokens, hash)), () => Effect.yieldNow),
     consume: (hash) =>
@@ -142,7 +151,7 @@ const makeOidcStores = () => {
     delete: (hash) => Effect.sync(() => void MutableHashMap.remove(tokens, hash)),
     deleteByUserId: (userId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.keys(tokens)).forEach((hash) => {
+        Array.fromIterable(MutableHashMap.keys(tokens)).forEach((hash) => {
           if (Option.getOrUndefined(MutableHashMap.get(tokens, hash))?.userId === userId) {
             MutableHashMap.remove(tokens, hash);
           }
@@ -150,29 +159,41 @@ const makeOidcStores = () => {
       ),
     deleteByFamily: (familyId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(tokens))
-          .filter((t) => t.familyId === familyId)
-          .forEach((t) => MutableHashMap.remove(tokens, t.tokenHash)),
+        Array.fromIterable(MutableHashMap.values(tokens))
+          .filter((value) => value.familyId === familyId)
+          .forEach((oidcToken) => MutableHashMap.remove(tokens, oidcToken.tokenHash)),
       ),
     deleteByClientId: (clientId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(tokens))
-          .filter((t) => t.clientId === clientId)
-          .forEach((t) => MutableHashMap.remove(tokens, t.tokenHash)),
+        Array.fromIterable(MutableHashMap.values(tokens))
+          .filter((value) => value.clientId === clientId)
+          .forEach((oidcToken) => MutableHashMap.remove(tokens, oidcToken.tokenHash)),
       ),
   };
   const consentStore: typeof OidcConsentStore.Service = {
     get: (userId, clientId) =>
       Effect.succeed(MutableHashMap.get(consents, `${userId}:${clientId}`)),
-    upsert: (c) =>
-      Effect.sync(() => (MutableHashMap.set(consents, `${c.userId}:${c.clientId}`, c), c)),
+    upsert: (oidcConsent) =>
+      Effect.sync(
+        () => (
+          MutableHashMap.set(
+            consents,
+            `${oidcConsent.userId}:${oidcConsent.clientId}`,
+            oidcConsent,
+          ),
+          oidcConsent
+        ),
+      ),
     delete: (userId, clientId) =>
       Effect.sync(() => void MutableHashMap.remove(consents, `${userId}:${clientId}`)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        Arr.forEach(
-          Arr.filter(Arr.fromIterable(MutableHashMap.values(consents)), (c) => c.userId === userId),
-          (c) => void MutableHashMap.remove(consents, `${c.userId}:${c.clientId}`),
+        Array.forEach(
+          Array.filter(
+            Array.fromIterable(MutableHashMap.values(consents)),
+            (value) => value.userId === userId,
+          ),
+          (value) => void MutableHashMap.remove(consents, `${value.userId}:${value.clientId}`),
         );
       }),
   };
@@ -329,6 +350,7 @@ describe("OidcProviderService", () => {
           }),
         );
         const consent = yield* Effect.flip(service.consent(user.id, "any-code", true));
+
         return [authorize._tag, consent._tag];
       }).pipe(Effect.provideService(CurrentSession, impersonation), Effect.provide(layer));
       expect(refused).toEqual(["ImpersonationForbiddenError", "ImpersonationForbiddenError"]);
@@ -380,10 +402,11 @@ describe("OidcProviderService", () => {
           scope: "openid",
           codeChallenge: "challenge",
         });
+
         return { badResponseType, badScope, emptyScope, plainPkce, pkceWithoutMethod };
       }).pipe(Effect.provide(layer));
 
-      Arr.forEach(
+      Array.forEach(
         [
           [results.badResponseType, "unsupported_response_type"],
           [results.badScope, "invalid_scope"],
@@ -441,7 +464,7 @@ describe("OidcProviderService", () => {
       "http://192.168.1.1/cb",
       "ftp://example.com/cb",
     ];
-    await Arr.reduce(bad, Promise.resolve(), async (previous, uri) => {
+    await Array.reduce(bad, Promise.resolve(), async (previous, uri) => {
       await previous;
       const err = await Effect.runPromise(
         Effect.flip(service.registerClient({ name: "x", redirectUris: [uri] })).pipe(
@@ -458,7 +481,7 @@ describe("OidcProviderService", () => {
       "http://[::1]/cb",
       "http://localhost/cb",
     ];
-    await Arr.reduce(good, Promise.resolve(), async (previous, uri) => {
+    await Array.reduce(good, Promise.resolve(), async (previous, uri) => {
       await previous;
       const result = await Effect.runPromise(
         service.registerClient({ name: "x", redirectUris: [uri] }).pipe(Effect.provide(layer)),
@@ -537,7 +560,7 @@ describe("OidcProviderService", () => {
       yield* Effect.gen(function* () {
         const service = yield* OidcProvider.make({
           ...config,
-          resources: Arr.map([mcp, other], (uri) => ({ uri, scopes: ["read", "write"] })),
+          resources: Array.map([mcp, other], (uri) => ({ uri, scopes: ["read", "write"] })),
         });
         const user = makeUser("u1");
         const { client } = yield* service.registerClient({
@@ -558,6 +581,7 @@ describe("OidcProviderService", () => {
             const asked = yield* ask(scope, resource);
             assert(asked.type === "consent");
             yield* service.consent(user.id, asked.consentCode, true);
+
             return new URL(asked.redirectTo).searchParams.get("resource");
           });
         const typeOf = (scope: string, resource?: string) =>
@@ -671,6 +695,7 @@ describe("OidcProviderService", () => {
           });
           const idToken = tokens.idToken ?? "";
           const jwt = yield* JwtService;
+
           return {
             claims: yield* Effect.orDie(
               Schema.decodeEffect(
@@ -706,6 +731,7 @@ describe("OidcProviderService", () => {
             disabled: true,
             metadata: { team: "core" },
           });
+
           return { before: client, updated: updatedClient };
         }).pipe(Effect.provide(layer));
 
@@ -733,6 +759,7 @@ describe("OidcProviderService", () => {
             redirectUris: ["https://rp.test/callback"],
           });
           const updatedClient = yield* service.updateClient(client.clientId, {});
+
           return { before: client, updated: updatedClient };
         }).pipe(Effect.provide(layer));
 
@@ -802,6 +829,7 @@ const grant = (service: typeof OidcProviderService.Service, scope: string) =>
         ...credentials,
       }),
     );
+
     return { credentials, tokens };
   });
 
@@ -939,9 +967,9 @@ describe("OidcProviderService token state", () => {
       );
       expect(
         refusals.map((refusal) =>
-          P.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
+          Predicate.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
         ),
-      ).toEqual(Arr.replicate("invalid_client", 4));
+      ).toEqual(Array.replicate("invalid_client", 4));
       expect(yield* stillValid(service, credentials, issued)).toEqual([true, true]);
     }),
   );
@@ -1153,9 +1181,9 @@ describe("OidcProviderService token state", () => {
       const service = provider();
       const { tokens } = yield* grant(service, "openid offline_access");
       assert(Result.isSuccess(tokens));
-      const records = Arr.fromIterable(MutableHashMap.values(stores.tokens));
-      const access = records.find((t) => t.kind === "access");
-      const refreshRecord = records.find((t) => t.kind === "refresh");
+      const records = Array.fromIterable(MutableHashMap.values(stores.tokens));
+      const access = records.find((record) => record.kind === "access");
+      const refreshRecord = records.find((record) => record.kind === "refresh");
       expect(access?.familyId).toBeDefined();
       expect(access?.familyId).toBe(refreshRecord?.familyId);
       expect(service.getMetadata()["end_session_endpoint"]).toBeUndefined();
@@ -1247,6 +1275,7 @@ describe("OidcProviderService token state", () => {
           { clientId: client.clientId, clientSecret: clientSecret ?? "" },
           issued.refreshToken ?? "",
         );
+
         return { replay, info, refreshed };
       });
       expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
@@ -1272,10 +1301,11 @@ describe("OidcProviderService token state", () => {
           (redirectUris) => Effect.flip(service.updateClient(client.clientId, { redirectUris })),
           { concurrency: 1 },
         );
+
         return [registered, ...updates];
       });
       expect(errors.map((error) => error instanceof OidcProviderError)).toEqual(
-        Arr.replicate(true, 5),
+        Array.replicate(true, 5),
       );
     }),
   );
@@ -1356,6 +1386,7 @@ describe("OidcProviderService dynamic client registration", () => {
             name: "RP",
             redirectUris: ["https://rp.test/other"],
           });
+
           return {
             dynamic: yield* consentParams(dynamicClient.client.clientId, "https://rp.test/cb"),
             registered: yield* consentParams(client.clientId, "https://rp.test/other"),
@@ -1439,7 +1470,7 @@ describe("OidcProviderService dynamic client registration", () => {
       ["https://rp.test/cb#fragment"],
       ["not a url"],
     ];
-    await Arr.reduce(cases, Promise.resolve(), async (previous, redirectUris) => {
+    await Array.reduce(cases, Promise.resolve(), async (previous, redirectUris) => {
       await previous;
       const err = await Effect.runPromise(
         Effect.flip(service.registerDynamicClient({ ...publicMetadata, redirectUris })),
@@ -1532,7 +1563,7 @@ describe("OidcProviderService dynamic client registration", () => {
       // refresh_token without offline_access can never mint a refresh token.
       { grantTypes: ["authorization_code", "refresh_token"], scope: "openid" },
     ];
-    await Arr.reduce(cases, Promise.resolve(), async (previous, overrides) => {
+    await Array.reduce(cases, Promise.resolve(), async (previous, overrides) => {
       await previous;
       const err = await Effect.runPromise(
         Effect.flip(service.registerDynamicClient({ ...publicMetadata, ...overrides })),
@@ -1622,7 +1653,7 @@ describe("OidcProviderService dynamic client registration", () => {
     const read = await Effect.runPromise(service.readDynamicClient(clientId, rat));
     expect(read.name).toBe("MCP Client");
 
-    await Arr.reduce(
+    await Array.reduce(
       [
         [clientId, "wrong-token"],
         ["unknown-client", rat],
@@ -1851,9 +1882,11 @@ const makeHttpFixture = (
     delete: () => Effect.void,
   };
   const sessionStore: typeof SessionStore.Service = {
-    create: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    create: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     get: (id: string) => Effect.sync(() => MutableHashMap.get(sessions, id)),
-    update: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    update: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
       memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
@@ -1861,13 +1894,15 @@ const makeHttpFixture = (
     delete: (id: string) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),
     deleteByUserId: (userId: string) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(sessions, (s, id) => {
-          if (s.userId === userId) MutableHashMap.remove(sessions, id);
+        MutableHashMap.forEach(sessions, (session, id) => {
+          if (session.userId === userId) MutableHashMap.remove(sessions, id);
         });
       }),
     listByUserId: (userId: string) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
+          (value) => value.userId === userId,
+        ),
       ),
   };
 
@@ -2138,8 +2173,8 @@ const get = (
   options: { sessionId?: string; bearer?: string } = {},
 ): Request => {
   const url = new URL(`http://idp.test${path}`);
-  Arr.forEach(R.toEntries(query), ([k, v]) => {
-    url.searchParams.set(k, v);
+  Array.forEach(Record.toEntries(query), ([key, value]) => {
+    url.searchParams.set(key, value);
   });
   return new Request(url, {
     headers: {
@@ -3007,7 +3042,7 @@ describe("HTTP OIDC provider endpoints", () => {
     // RFC 6749 §4.1.2: a code presented twice is denied, and the tokens it
     // earned revoked, so whichever exchange answered first holds dead tokens.
     const raced = await newCode();
-    const exchanges = await Promise.all(Arr.makeBy(3, () => exchange(raced)));
+    const exchanges = await Promise.all(Array.makeBy(3, () => exchange(raced)));
     const earned = exchanges.filter((response) => response.status === 200);
     expect(earned.length).toBeLessThanOrEqual(1);
     const survivors = await Promise.all(
@@ -3024,7 +3059,7 @@ describe("HTTP OIDC provider endpoints", () => {
 
     // Concurrent refreshes of one token are reuse: the family is revoked,
     // never forked.
-    const rotations = await Promise.all(Arr.makeBy(3, () => rotate(refreshToken)));
+    const rotations = await Promise.all(Array.makeBy(3, () => rotate(refreshToken)));
     // At most one answered first, and its refresh token is dead too.
     const statuses = rotations.map((response) => response.status);
     expect(statuses.filter((status) => status === 400).length).toBeGreaterThanOrEqual(2);
@@ -3298,7 +3333,7 @@ describe("HTTP OIDC provider endpoints", () => {
       const resume = new URL(searchParam(login, "redirect_to"), "http://idp.test");
       const resumed = (sessionId: string) =>
         Effect.promise(() =>
-          fx.handler(get(resume.pathname, R.fromEntries(resume.searchParams), { sessionId })),
+          fx.handler(get(resume.pathname, Record.fromEntries(resume.searchParams), { sessionId })),
         );
       const second = locationOf(yield* resumed(fx.makeSession(userId)));
       expect(second.origin + second.pathname).toBe("https://rp.test/cb");
@@ -3347,7 +3382,7 @@ describe("HTTP OIDC provider endpoints", () => {
       expect(next.origin + next.pathname).toBe("http://idp.test/oauth2/authorize");
       const callback = locationOf(
         yield* Effect.promise(() =>
-          fx.handler(get(next.pathname, R.fromEntries(next.searchParams), { sessionId })),
+          fx.handler(get(next.pathname, Record.fromEntries(next.searchParams), { sessionId })),
         ),
       );
       expect(callback.searchParams.get("state")).toBe("a b&c");
@@ -3838,12 +3873,12 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     );
     const verify = (resource: string) =>
       Effect.runPromise(
-        Effect.flatMap(ResourceServer.AccessTokenVerifier, (v) =>
-          v.verify(tokens.access_token, { resource, method: "POST", url: resource }),
+        Effect.flatMap(ResourceServer.AccessTokenVerifier, (value) =>
+          value.verify(tokens.access_token, { resource, method: "POST", url: resource }),
         ).pipe(
           Effect.match({
             onSuccess: (accepted) => Option.getOrElse(accepted.userId, () => "no user"),
-            onFailure: (e) => e._tag,
+            onFailure: (entry) => entry._tag,
           }),
           Effect.provide(verifier),
         ),
@@ -3880,9 +3915,9 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
       trustedProxy: ClientIP.cloudflare,
     });
     const statuses = async (count: number, secret: string, headers: Record<string, string> = {}) =>
-      Arr.dedupe(
+      Array.dedupe(
         await Promise.all(
-          Arr.makeBy(count, async () => {
+          Array.makeBy(count, async () => {
             const request = new Request("http://idp.test/oauth2/introspect", {
               method: "POST",
               headers: { "content-type": "application/x-www-form-urlencoded", ...headers },

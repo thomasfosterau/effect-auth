@@ -69,6 +69,7 @@ describe("effect-auth/sql: createUser ignores the identifier", () => {
             ({ user }) => identifiers.listByUser(user.id),
             { concurrency: 1 },
           )).flat();
+
           return { created, held };
         }),
       );
@@ -91,6 +92,7 @@ describe("effect-auth/sql: createUser ignores the identifier", () => {
             identifierFor("ada@example.com"),
             (identifier) => store.createUser({ identifier }),
           );
+
           return { created, listed: yield* identifiers.listByUser(created.user.id) };
         }),
       );

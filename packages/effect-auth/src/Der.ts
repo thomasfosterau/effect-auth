@@ -6,10 +6,10 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { Base64, Hex } from "effect/encoding";
 
@@ -97,6 +97,7 @@ export const readTlv = (bytes: Uint8Array, offset: number, limit: number): Read<
     if (longForm && (octets === 0 || octets > 4)) return yield* Result.fail("unsupported length");
     const start = lengthAt + 1 + octets;
     if (start > limit) return yield* Result.fail("truncated length");
+
     const length = longForm
       ? bytes.subarray(lengthAt + 1, start).reduce((sum, byte) => sum * 256 + byte, 0)
       : first;
@@ -121,7 +122,7 @@ export const children = (bytes: Uint8Array, parent: Tlv): Read<ReadonlyArray<Tlv
   // Unfolded, not recursive: the sender picks how many there are, and each
   // would take a stack frame. A failed read is the last.
   Result.all(
-    Arr.unfold(parent.start, (offset) => {
+    Array.unfold(parent.start, (offset) => {
       if (offset >= parent.end) return Option.none();
       const child = readTlv(bytes, offset, parent.end);
       return Option.some([
@@ -148,7 +149,7 @@ export const nth = (
   what: string,
 ): Read<Tlv> =>
   Result.fromOption(
-    Option.filter(Arr.get(list, index), (tlv) => tlv.tag === tag),
+    Option.filter(Array.get(list, index), (tlv) => tlv.tag === tag),
     () => `expected ${what}`,
   );
 
@@ -217,7 +218,7 @@ export const dottedOid = (bytes: Uint8Array, tlv: Tlv): Read<string> => {
     }
   });
   return Result.map(
-    Result.fromOption(Arr.head(arcs), () => "empty object identifier"),
+    Result.fromOption(Array.head(arcs), () => "empty object identifier"),
     (first) => {
       const head = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80];
       return [...head, ...arcs.slice(1)].join(".");
@@ -261,7 +262,7 @@ const KEY_OID = {
   ed448: "2b6571",
 } as const;
 
-const CURVES: R.ReadonlyRecord<string, "P-256" | "P-384" | "P-521"> = {
+const CURVES: Record.ReadonlyRecord<string, "P-256" | "P-384" | "P-521"> = {
   "2a8648ce3d030107": "P-256",
   "2b81040022": "P-384",
   "2b81040023": "P-521",
@@ -278,6 +279,7 @@ const readRsaKey: KeyReader = (bytes, _parameters, keyBits) =>
     const rsaKey = yield* readTlv(bytes, keyBits.start, keyBits.end);
     const fields = yield* children(bytes, yield* ofTag(rsaKey, TAG.sequence, "an RSA key"));
     const modulus = yield* nth(fields, 0, TAG.integer, "an RSA modulus");
+
     return { type: "rsa", modulusBits: integerBits(bytes, modulus) } as const;
   });
 
@@ -285,12 +287,12 @@ const readEcKey: KeyReader = (bytes, parameters) =>
   Result.fromOption(
     Option.flatMap(
       Option.filter(parameters, (tlv) => tlv.tag === TAG.oid),
-      (curve) => R.get(CURVES, hexOf(bytes, curve)),
+      (curve) => Record.get(CURVES, hexOf(bytes, curve)),
     ),
     () => "unsupported elliptic curve",
   ).pipe(Result.map((curve) => ({ type: "ec", curve }) as const));
 
-const KEY_READERS: R.ReadonlyRecord<string, KeyReader> = {
+const KEY_READERS: Record.ReadonlyRecord<string, KeyReader> = {
   [KEY_OID.rsaEncryption]: readRsaKey,
   [KEY_OID.rsassaPss]: readRsaKey,
   [KEY_OID.ecPublicKey]: readEcKey,
@@ -306,10 +308,10 @@ export const readKey = (bytes: Uint8Array, spki: Tlv): Read<PublicKeyFacts> =>
     const keyBits = yield* bitStringBody(yield* nth(parts, 1, TAG.bitString, "a public key"));
     const oid = yield* nth(algorithm, 0, TAG.oid, "an algorithm");
     const reader = yield* Result.fromOption(
-      R.get(KEY_READERS, hexOf(bytes, oid)),
+      Record.get(KEY_READERS, hexOf(bytes, oid)),
       () => "unsupported key type",
     );
-    return yield* reader(bytes, Arr.get(algorithm, 1), keyBits);
+    return yield* reader(bytes, Array.get(algorithm, 1), keyBits);
   });
 
 const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([^-]*)-----END \1-----/g;
@@ -318,9 +320,9 @@ const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([^-]*)-----END \1-----/g;
 export const pemBlocks = (
   text: string,
 ): ReadonlyArray<{ readonly label: string; readonly body: string }> =>
-  Arr.getSomes(
-    Arr.map(Arr.fromIterable(text.matchAll(PEM_BLOCK)), (block) =>
-      Option.all({ label: Arr.get(block, 1), body: Arr.get(block, 2) }),
+  Array.getSomes(
+    Array.map(Array.fromIterable(text.matchAll(PEM_BLOCK)), (block) =>
+      Option.all({ label: Array.get(block, 1), body: Array.get(block, 2) }),
     ),
   );
 

@@ -3,7 +3,7 @@
  * table, its rows told apart by purpose.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -42,7 +42,7 @@ interface TokenStoreMethods {
 }
 
 const asRows = rowsAs<TokenRecord>();
-const first = (rows: ReadonlyArray<unknown>) => Arr.head(asRows(rows));
+const first = (rows: ReadonlyArray<unknown>) => Array.head(asRows(rows));
 
 const makeFor = (
   purpose: TokenPurpose,

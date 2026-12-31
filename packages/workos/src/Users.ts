@@ -7,13 +7,13 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { instant, List, WireUser } from "./Schemas.ts";
@@ -115,6 +115,7 @@ const REFUSED_ATTRIBUTES = HashSet.fromIterable([
  */
 export const makeUsers = Effect.fn("WorkOS.Users.make")(function* () {
   const workos = yield* WorkOSClient;
+
   const getWire = (userId: string) =>
     orNone(
       workos.request({
@@ -134,7 +135,7 @@ export const makeUsers = Effect.fn("WorkOS.Users.make")(function* () {
         schema: List(WireUser),
       })
       .pipe(
-        Effect.map((page) => Arr.head(page.data)),
+        Effect.map((page) => Array.head(page.data)),
         Effect.mapError(toAuthError),
       );
   const update = (userId: string, body: Schema.JsonObject) =>
@@ -203,12 +204,14 @@ export const identifierStoreLayer: Layer.Layer<
           email: to.value,
           email_verified: to.verified,
         });
+
         return Option.map(user, toIdentifier);
       }),
       setVerified: Effect.fn("WorkOS.IdentifierStore.setVerified")(function* (id: string) {
         const userId = userIdOf(id);
         if (Option.isNone(userId)) return Option.none();
         const user = yield* update(userId.value, { email_verified: true });
+
         return Option.map(user, toIdentifier);
       }),
       delete: () => Effect.fail(unsupported("Removing a WorkOS user's email")),
@@ -235,6 +238,7 @@ export const userServiceLayer: Layer.Layer<Auth.User.UserService, never, WorkOSC
     Effect.gen(function* () {
       const { getWire, update } = yield* makeUsers();
       const workos = yield* WorkOSClient;
+
       return Auth.User.UserService.of({
         getUser: (userId) => Effect.flatMap(getWire(userId), found(userId)),
         updateUser: (userId, updates) => {
@@ -253,7 +257,7 @@ export const userServiceLayer: Layer.Layer<Auth.User.UserService, never, WorkOSC
           userId: string,
           attributes: Auth.Types.Attributes,
         ) {
-          const refused = Arr.findFirst(R.keys(attributes), (key) =>
+          const refused = Array.findFirst(Record.keys(attributes), (key) =>
             HashSet.has(REFUSED_ATTRIBUTES, key),
           );
           if (Option.isSome(refused)) {
@@ -262,8 +266,8 @@ export const userServiceLayer: Layer.Layer<Auth.User.UserService, never, WorkOSC
               field: refused.value,
             });
           }
-          const entries = R.toEntries(attributes);
-          const invalid = entries.find(([, value]) => !P.isString(value));
+          const entries = Record.toEntries(attributes);
+          const invalid = entries.find(([, value]) => !Predicate.isString(value));
           if (invalid !== undefined) {
             return yield* new Auth.Errors.InvalidInputError({
               message: "WorkOS user metadata holds only string values",
@@ -276,7 +280,10 @@ export const userServiceLayer: Layer.Layer<Auth.User.UserService, never, WorkOSC
           }
           return yield* Effect.flatMap(
             update(userId, {
-              metadata: { ...current.value.metadata, ...R.filter(attributes, P.isString) },
+              metadata: {
+                ...current.value.metadata,
+                ...Record.filter(attributes, Predicate.isString),
+              },
             }),
             found(userId),
           );

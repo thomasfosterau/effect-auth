@@ -135,9 +135,9 @@ describe("HTTP domain claims", () => {
       domain: "shared.test",
     });
     expect(claim.verificationState).toBe("pending");
-    expect((await second.client.organization.listDomains(secondOrg.id)).map((d) => d.id)).toEqual([
-      claim.id,
-    ]);
+    expect(
+      (await second.client.organization.listDomains(secondOrg.id)).map((domain) => domain.id),
+    ).toEqual([claim.id]);
   });
 
   it("lets a platform admin attest a domain for an organization", async () => {
@@ -164,9 +164,9 @@ describe("HTTP domain claims", () => {
       ...attestation(org.id, "acme-corp.test"),
     });
     expect(created.status).toBe(201);
-    expect((await owner.client.organization.listDomains(org.id)).map((d) => d.domain)).toEqual(
-      expect.arrayContaining(["acme.test", "acme-corp.test"]),
-    );
+    expect(
+      (await owner.client.organization.listDomains(org.id)).map((domain) => domain.domain),
+    ).toEqual(expect.arrayContaining(["acme.test", "acme-corp.test"]));
 
     // A refusal (an unknown organization) is a 400.
     const unknown = await post(
@@ -286,9 +286,9 @@ describe("HTTP domain claims", () => {
     ]);
     // What a dispute needs: the id to release.
     await operator.client.admin.releaseDomain(held.id);
-    expect((await operator.client.admin.lookupDomain("acme.test")).map((c) => c.id)).toEqual([
-      pending.id,
-    ]);
+    expect(
+      (await operator.client.admin.lookupDomain("acme.test")).map((current) => current.id),
+    ).toEqual([pending.id]);
     expect(await operator.client.admin.lookupDomain("unclaimed.test")).toEqual([]);
 
     // A missing or invalid domain is a 400.

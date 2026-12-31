@@ -7,12 +7,12 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import { type CryptoError, Digest, KeyFormat, Signature } from "effect/crypto";
@@ -97,7 +97,7 @@ export const KEY_USAGE = {
 } as const;
 
 /** The signature algorithms certificates and CRLs may be signed with, by OID hex. */
-const SIGNATURE_ALGORITHMS: R.ReadonlyRecord<
+const SIGNATURE_ALGORITHMS: Record.ReadonlyRecord<
   string,
   {
     readonly jws: Jwk.AsymmetricAlgorithm;
@@ -208,7 +208,7 @@ export interface Crl extends Signed {
 const STRING_TAGS: ReadonlyArray<number> = [TAG.utf8String, TAG.printableString, TAG.ia5String];
 
 const text = (bytes: Uint8Array, tlv: Tlv): Option.Option<string> =>
-  Arr.contains(STRING_TAGS, tlv.tag)
+  Array.contains(STRING_TAGS, tlv.tag)
     ? Option.some(new TextDecoder().decode(contents(bytes, tlv)))
     : Option.none();
 
@@ -225,11 +225,12 @@ const readExtension = (bytes: Uint8Array, extension: Tlv): Read<ExtensionRead> =
     const parts = yield* children(bytes, yield* ofTag(extension, TAG.sequence, "an extension"));
     const oid = yield* nth(parts, 0, TAG.oid, "an extension id");
     const critical = Option.exists(
-      Arr.get(parts, 1),
+      Array.get(parts, 1),
       (flag) => flag.tag === TAG.boolean && booleanOf(bytes, flag),
     );
     const wrapper = yield* nth(parts, parts.length - 1, TAG.octetString, "an extension value");
     const value = yield* inner(bytes, wrapper);
+
     return { id: hexOf(bytes, oid), oid, critical, value };
   });
 
@@ -241,7 +242,7 @@ const extensionList = (bytes: Uint8Array, wrapper: Option.Option<Tlv>) =>
       Result.gen(function* () {
         const list = yield* ofTag(yield* inner(bytes, explicit), TAG.sequence, "extensions");
         return yield* Result.all(
-          Arr.map(yield* children(bytes, list), (extension) => readExtension(bytes, extension)),
+          Array.map(yield* children(bytes, list), (extension) => readExtension(bytes, extension)),
         );
       }),
   });
@@ -250,7 +251,7 @@ const oidList = (bytes: Uint8Array, value: Tlv, what: string): Read<ReadonlyArra
   Result.gen(function* () {
     const list = yield* children(bytes, yield* ofTag(value, TAG.sequence, what));
     return yield* Result.all(
-      Arr.map(list, (item) =>
+      Array.map(list, (item) =>
         Result.flatMap(ofTag(item, TAG.oid, what), (oid) => dottedOid(bytes, oid)),
       ),
     );
@@ -259,12 +260,13 @@ const oidList = (bytes: Uint8Array, value: Tlv, what: string): Read<ReadonlyArra
 const readBasicConstraints = (bytes: Uint8Array, value: Tlv): Read<BasicConstraints> =>
   Result.gen(function* () {
     const fields = yield* children(bytes, yield* ofTag(value, TAG.sequence, "basic constraints"));
+
     // `cA` is DEFAULT FALSE, so DER omits it unless it is true.
     const isCa = Option.exists(
-      Arr.get(fields, 0),
+      Array.get(fields, 0),
       (flag) => flag.tag === TAG.boolean && booleanOf(bytes, flag),
     );
-    const length = Arr.findFirst(fields, (field) => field.tag === TAG.integer);
+    const length = Array.findFirst(fields, (field) => field.tag === TAG.integer);
     return {
       isCa,
       pathLength: Option.isSome(length)
@@ -278,7 +280,7 @@ const readPolicies = (bytes: Uint8Array, value: Tlv): Read<ReadonlyArray<string>
   Result.gen(function* () {
     const list = yield* children(bytes, yield* ofTag(value, TAG.sequence, "certificate policies"));
     return yield* Result.all(
-      Arr.map(list, (information) =>
+      Array.map(list, (information) =>
         Result.gen(function* () {
           const fields = yield* children(
             bytes,
@@ -301,6 +303,7 @@ const readOtherName = (bytes: Uint8Array, name: Tlv): Read<Partial<AlternativeNa
       bytes,
       yield* nth(fields, 1, CONTEXT.explicit0, "an otherName value"),
     );
+
     if (typeId === OTHER_NAME.upn) {
       return { userPrincipalNames: Option.toArray(text(bytes, value)) };
     }
@@ -321,12 +324,13 @@ const readGeneralName = (bytes: Uint8Array, name: Tlv): Read<Partial<Alternative
 const readAlternativeNames = (bytes: Uint8Array, value: Tlv): Read<AlternativeNames> =>
   Result.gen(function* () {
     const list = yield* children(bytes, yield* ofTag(value, TAG.sequence, "alternative names"));
-    const parts = yield* Result.all(Arr.map(list, (name) => readGeneralName(bytes, name)));
+    const parts = yield* Result.all(Array.map(list, (name) => readGeneralName(bytes, name)));
+
     return {
-      emails: Arr.flatMap(parts, (part) => part.emails ?? []),
-      userPrincipalNames: Arr.flatMap(parts, (part) => part.userPrincipalNames ?? []),
-      fascNs: Arr.flatMap(parts, (part) => part.fascNs ?? []),
-      uris: Arr.flatMap(parts, (part) => part.uris ?? []),
+      emails: Array.flatMap(parts, (part) => part.emails ?? []),
+      userPrincipalNames: Array.flatMap(parts, (part) => part.userPrincipalNames ?? []),
+      fascNs: Array.flatMap(parts, (part) => part.fascNs ?? []),
+      uris: Array.flatMap(parts, (part) => part.uris ?? []),
     };
   });
 
@@ -335,16 +339,17 @@ const readDistributionPoints = (bytes: Uint8Array, value: Tlv): Read<ReadonlyArr
   Result.gen(function* () {
     const points = yield* children(bytes, yield* ofTag(value, TAG.sequence, "distribution points"));
     const names = yield* Result.all(
-      Arr.map(points, (point) =>
+      Array.map(points, (point) =>
         Result.map(children(bytes, point), (fields) =>
           Option.map(
-            Arr.findFirst(fields, (field) => field.tag === CONTEXT.distributionPoint),
+            Array.findFirst(fields, (field) => field.tag === CONTEXT.distributionPoint),
             (name) => encoded(bytes, name),
           ),
         ),
       ),
     );
-    return Arr.getSomes(names);
+
+    return Array.getSomes(names);
   });
 
 const NO_EXTENSIONS: Extensions = {
@@ -407,7 +412,7 @@ const applyExtension = (
       set("subjectKeyIdentifier")(Option.some(hexOf(bytes, identifier))),
     );
   }
-  if (Arr.contains(IGNORED, id)) return Result.succeed(extensions);
+  if (Array.contains(IGNORED, id)) return Result.succeed(extensions);
   return Result.map(dottedOid(bytes, extension.oid), (dotted) => {
     const withOther: Extensions = {
       ...extensions,
@@ -425,15 +430,20 @@ const applyExtension = (
 const readCommonName = (bytes: Uint8Array, name: Tlv): Read<Option.Option<string>> =>
   Result.gen(function* () {
     const sets = yield* children(bytes, name);
-    const attributes = Arr.flatten(yield* Result.all(Arr.map(sets, (set) => children(bytes, set))));
-    const pairs = yield* Result.all(Arr.map(attributes, (attribute) => children(bytes, attribute)));
-    return Arr.findFirst(pairs, (pair) =>
+    const attributes = Array.flatten(
+      yield* Result.all(Array.map(sets, (set) => children(bytes, set))),
+    );
+    const pairs = yield* Result.all(
+      Array.map(attributes, (attribute) => children(bytes, attribute)),
+    );
+
+    return Array.findFirst(pairs, (pair) =>
       Option.flatMap(
         Option.filter(
-          Arr.get(pair, 0),
+          Array.get(pair, 0),
           (oid) => oid.tag === TAG.oid && hexOf(bytes, oid) === COMMON_NAME,
         ),
-        () => Option.flatMap(Arr.get(pair, 1), (value) => text(bytes, value)),
+        () => Option.flatMap(Array.get(pair, 1), (value) => text(bytes, value)),
       ),
     );
   });
@@ -442,6 +452,7 @@ const readCommonName = (bytes: Uint8Array, name: Tlv): Read<Option.Option<string
 const readAlgorithm = (bytes: Uint8Array, tlv: Tlv): Read<string> =>
   Result.gen(function* () {
     const fields = yield* children(bytes, yield* ofTag(tlv, TAG.sequence, "an algorithm"));
+
     return hexOf(bytes, yield* nth(fields, 0, TAG.oid, "an algorithm id"));
   });
 
@@ -467,6 +478,7 @@ const readSigned = (
     if (bits.end <= bits.start || byteAt(bytes, bits.start) !== 0) {
       return yield* Result.fail("malformed signature");
     }
+
     return { tbs, signatureAlgorithm, signature: bytes.slice(bits.start + 1, bits.end) };
   });
 
@@ -475,8 +487,11 @@ export const readCertificate = (der: Uint8Array): Read<Certificate> =>
   Result.gen(function* () {
     const { tbs, signatureAlgorithm, signature } = yield* readSigned(der, "a certificate");
     const fields = yield* children(der, tbs);
-    const versioned = Option.exists(Arr.get(fields, 0), (field) => field.tag === CONTEXT.explicit0);
-    const rest = versioned ? Arr.drop(fields, 1) : fields;
+    const versioned = Option.exists(
+      Array.get(fields, 0),
+      (field) => field.tag === CONTEXT.explicit0,
+    );
+    const rest = versioned ? Array.drop(fields, 1) : fields;
     // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo, …
     const serial = yield* nth(rest, 0, TAG.integer, "a serial number");
     const innerAlgorithm = yield* readAlgorithm(
@@ -492,15 +507,19 @@ export const readCertificate = (der: Uint8Array): Read<Certificate> =>
     const spki = yield* nth(rest, 5, TAG.sequence, "a public key");
     const timeAt = (index: number) =>
       Result.flatMap(
-        Result.fromOption(Option.filter(Arr.get(validity, index), isTime), () => "expected a time"),
+        Result.fromOption(
+          Option.filter(Array.get(validity, index), isTime),
+          () => "expected a time",
+        ),
         (time) => readTime(der, time),
       );
     const notBefore = yield* timeAt(0);
     const notAfter = yield* timeAt(1);
     const extensions = yield* extensionList(
       der,
-      Arr.findFirst(Arr.drop(rest, 6), (field) => field.tag === TAG.explicit3),
+      Array.findFirst(Array.drop(rest, 6), (field) => field.tag === TAG.explicit3),
     );
+
     return {
       der,
       tbs: encoded(der, tbs),
@@ -514,7 +533,7 @@ export const readCertificate = (der: Uint8Array): Read<Certificate> =>
       notAfter,
       spki: encoded(der, spki),
       key: yield* readKey(der, spki),
-      extensions: yield* Arr.reduce(extensions, START_EXTENSIONS, (read, extension) =>
+      extensions: yield* Array.reduce(extensions, START_EXTENSIONS, (read, extension) =>
         Result.flatMap(read, (found) => applyExtension(der, found, extension)),
       ),
     };
@@ -526,14 +545,15 @@ const readScope = (bytes: Uint8Array, value: Tlv): Read<CrlScope> =>
       bytes,
       yield* ofTag(value, TAG.sequence, "an issuing distribution point"),
     );
+
     const flag = (tag: number) =>
       Option.exists(
-        Arr.findFirst(fields, (field) => field.tag === tag),
+        Array.findFirst(fields, (field) => field.tag === tag),
         (field) => booleanOf(bytes, field),
       );
     return {
       distributionPoint: Option.map(
-        Arr.findFirst(fields, (field) => field.tag === CONTEXT.distributionPoint),
+        Array.findFirst(fields, (field) => field.tag === CONTEXT.distributionPoint),
         (name) => encoded(bytes, name),
       ),
       onlyUserCerts: flag(CONTEXT.onlyUserCerts),
@@ -559,8 +579,11 @@ const criticalOids = (
   handled: ReadonlyArray<string>,
 ): Read<ReadonlyArray<string>> =>
   Result.all(
-    Arr.map(
-      Arr.filter(extensions, (extension) => extension.critical && !handled.includes(extension.id)),
+    Array.map(
+      Array.filter(
+        extensions,
+        (extension) => extension.critical && !handled.includes(extension.id),
+      ),
       (extension) => dottedOid(bytes, extension.oid),
     ),
   );
@@ -574,15 +597,16 @@ const readEntry = (
     const fields = yield* children(bytes, yield* ofTag(entry, TAG.sequence, "a revoked entry"));
     const serial = yield* nth(fields, 0, TAG.integer, "a revoked serial");
     const entryExtensions = yield* Option.match(
-      Arr.findFirst(Arr.drop(fields, 2), (field) => field.tag === TAG.sequence),
+      Array.findFirst(Array.drop(fields, 2), (field) => field.tag === TAG.sequence),
       {
         onNone: () => Result.succeed([]),
         onSome: (list) =>
           Result.flatMap(children(bytes, list), (items) =>
-            Result.all(Arr.map(items, (item) => readExtension(bytes, item))),
+            Result.all(Array.map(items, (item) => readExtension(bytes, item))),
           ),
       },
     );
+
     return {
       serial: hexOf(bytes, serial),
       unhandledCritical: yield* criticalOids(bytes, entryExtensions, [EXT.reasonCode]),
@@ -594,8 +618,8 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
   Result.gen(function* () {
     const { tbs, signatureAlgorithm, signature } = yield* readSigned(der, "a CRL");
     const fields = yield* children(der, tbs);
-    const rest = Option.exists(Arr.get(fields, 0), (field) => field.tag === TAG.integer)
-      ? Arr.drop(fields, 1)
+    const rest = Option.exists(Array.get(fields, 0), (field) => field.tag === TAG.integer)
+      ? Array.drop(fields, 1)
       : fields;
     const innerAlgorithm = yield* readAlgorithm(
       der,
@@ -607,28 +631,28 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
     const issuer = yield* nth(rest, 1, TAG.sequence, "an issuer");
     const thisUpdate = yield* readTime(
       der,
-      yield* Result.fromOption(Option.filter(Arr.get(rest, 2), isTime), () => "expected a time"),
+      yield* Result.fromOption(Option.filter(Array.get(rest, 2), isTime), () => "expected a time"),
     );
-    const nextField = Option.filter(Arr.get(rest, 3), isTime);
+    const nextField = Option.filter(Array.get(rest, 3), isTime);
     const nextUpdate = Option.isSome(nextField)
       ? Option.some(yield* readTime(der, nextField.value))
       : Option.none<number>();
-    const tail = Arr.drop(rest, Option.isSome(nextField) ? 4 : 3);
+    const tail = Array.drop(rest, Option.isSome(nextField) ? 4 : 3);
     const entries = yield* Option.match(
-      Arr.findFirst(tail, (field) => field.tag === TAG.sequence),
+      Array.findFirst(tail, (field) => field.tag === TAG.sequence),
       {
         onNone: () => Result.succeed([]),
         onSome: (list) =>
           Result.flatMap(children(der, list), (items) =>
-            Result.all(Arr.map(items, (item) => readEntry(der, item))),
+            Result.all(Array.map(items, (item) => readEntry(der, item))),
           ),
       },
     );
     const extensions = yield* extensionList(
       der,
-      Arr.findFirst(tail, (field) => field.tag === CONTEXT.explicit0),
+      Array.findFirst(tail, (field) => field.tag === CONTEXT.explicit0),
     );
-    const scopeExtension = Arr.findFirst(
+    const scopeExtension = Array.findFirst(
       extensions,
       (extension) => extension.id === EXT.issuingDistributionPoint,
     );
@@ -641,6 +665,7 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
       EXT.issuingDistributionPoint,
     ];
     const unhandledCritical = yield* criticalOids(der, extensions, handled);
+
     return {
       tbs: encoded(der, tbs),
       signatureAlgorithm,
@@ -648,11 +673,11 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
       issuer: encoded(der, issuer),
       thisUpdate,
       nextUpdate,
-      revoked: Arr.map(entries, (entry) => entry.serial),
+      revoked: Array.map(entries, (entry) => entry.serial),
       scope,
       unhandledCritical: [
         ...unhandledCritical,
-        ...Arr.flatMap(entries, (entry) => entry.unhandledCritical),
+        ...Array.flatMap(entries, (entry) => entry.unhandledCritical),
       ],
     };
   });
@@ -665,18 +690,18 @@ export const derItems = (
   input: string | Uint8Array,
   label: string,
 ): Read<ReadonlyArray<Uint8Array>> => {
-  if (!P.isString(input)) return Result.succeed([input]);
+  if (!Predicate.isString(input)) return Result.succeed([input]);
   const blocks = pemBlocks(input);
-  if (!Arr.isReadonlyArrayNonEmpty(blocks)) return Result.map(decodeBase64(input), Arr.of);
+  if (!Array.isReadonlyArrayNonEmpty(blocks)) return Result.map(decodeBase64(input), Array.of);
   if (blocks.some((block) => block.label !== label)) {
     return Result.fail(`holds a PEM block that is not a ${label}`);
   }
-  return Result.all(Arr.map(blocks, (block) => decodeBase64(block.body)));
+  return Result.all(Array.map(blocks, (block) => decodeBase64(block.body)));
 };
 
 /** The JWS name of the algorithm that signed `signed`, when it is one this module verifies. */
 export const signatureAlgorithmName = (signed: Signed): Option.Option<Jwk.AsymmetricAlgorithm> =>
-  Option.map(R.get(SIGNATURE_ALGORITHMS, signed.signatureAlgorithm), (known) => known.jws);
+  Option.map(Record.get(SIGNATURE_ALGORITHMS, signed.signatureAlgorithm), (known) => known.jws);
 
 const CURVE_SIZE = { "P-256": 32, "P-384": 48, "P-521": 66 } as const;
 
@@ -694,7 +719,7 @@ const ecdsaP1363 = (signature: Uint8Array, size: number): Option.Option<Uint8Arr
       const parts = yield* children(signature, outer);
       if (parts.length !== 2) return yield* Result.fail("expected two integers");
       const halves = yield* Result.all(
-        Arr.map(parts, (part) =>
+        Array.map(parts, (part) =>
           Result.flatMap(ofTag(part, TAG.integer, "an integer"), (integer) => {
             const raw = contents(signature, integer);
             const value = raw.length > 1 && raw[0] === 0 ? raw.subarray(1) : raw;
@@ -704,6 +729,7 @@ const ecdsaP1363 = (signature: Uint8Array, size: number): Option.Option<Uint8Arr
           }),
         ),
       );
+
       const out = new Uint8Array(size * 2);
       halves.forEach((half, index) => out.set(half, (index + 1) * size - half.length));
       return out;
@@ -720,7 +746,7 @@ const verifySignature = (
   issuer: Pick<Certificate, "spki" | "key">,
 ): Effect.Effect<boolean, CryptoError.CryptoError, Signature.Signature> =>
   Effect.gen(function* () {
-    const known = R.get(SIGNATURE_ALGORITHMS, signed.signatureAlgorithm);
+    const known = Record.get(SIGNATURE_ALGORITHMS, signed.signatureAlgorithm);
     if (Option.isNone(known) || known.value.key !== issuer.key.type) return false;
     const { hash } = known.value;
     const key = issuer.key;
@@ -744,6 +770,7 @@ const verifySignature = (
       );
       return yield* verifier.verify(publicKey, signed.signature, signed.tbs);
     }
+
     return false;
   });
 
@@ -761,12 +788,16 @@ export interface NameAttribute {
 export const nameAttributes = (name: Uint8Array): Read<ReadonlyArray<NameAttribute>> =>
   Result.gen(function* () {
     const sets = yield* children(name, yield* readWhole(name, TAG.sequence, "a name"));
-    const attributes = Arr.flatten(yield* Result.all(Arr.map(sets, (set) => children(name, set))));
-    const pairs = yield* Result.all(Arr.map(attributes, (attribute) => children(name, attribute)));
+    const attributes = Array.flatten(
+      yield* Result.all(Array.map(sets, (set) => children(name, set))),
+    );
+    const pairs = yield* Result.all(
+      Array.map(attributes, (attribute) => children(name, attribute)),
+    );
     const decoded = yield* Result.all(
-      Arr.map(pairs, (pair) => {
-        const type = Option.filter(Arr.get(pair, 0), (oid) => oid.tag === TAG.oid);
-        const value = Option.flatMap(Arr.get(pair, 1), (field) => text(name, field));
+      Array.map(pairs, (pair) => {
+        const type = Option.filter(Array.get(pair, 0), (oid) => oid.tag === TAG.oid);
+        const value = Option.flatMap(Array.get(pair, 1), (field) => text(name, field));
         return Option.isSome(type) && Option.isSome(value)
           ? Result.map(dottedOid(name, type.value), (dotted) => [
               { type: dotted, value: value.value },
@@ -774,7 +805,8 @@ export const nameAttributes = (name: Uint8Array): Read<ReadonlyArray<NameAttribu
           : Result.succeed([]);
       }),
     );
-    return Arr.flatten(decoded);
+
+    return Array.flatten(decoded);
   });
 
 // ---------------------------------------------------------------------------
@@ -795,15 +827,17 @@ export const allowsUse = (certificate: Certificate, bit: number): boolean =>
     onSome: (bits) => hasBit(bits, bit),
   });
 
-/** The first `Some` that `f` answers for `items`, in order. */
+/** The first `Some` that `transform` answers for `items`, in order. */
 export const firstSome = <A, B, E, R>(
   items: ReadonlyArray<A>,
-  f: (item: A) => Effect.Effect<Option.Option<B>, E, R>,
+  transform: (item: A) => Effect.Effect<Option.Option<B>, E, R>,
 ): Effect.Effect<Option.Option<B>, E, R> =>
-  Option.match(Arr.head(items), {
+  Option.match(Array.head(items), {
     onNone: () => Effect.succeedNone,
     onSome: (head) =>
-      Effect.filterOrElse(f(head), Option.isSome, () => firstSome(Arr.drop(items, 1), f)),
+      Effect.filterOrElse(transform(head), Option.isSome, () =>
+        firstSome(Array.drop(items, 1), transform),
+      ),
   });
 
 /** Where {@link buildPath} looks for issuers, and how it judges a signature. */
@@ -841,7 +875,7 @@ export const buildPath = Effect.fnUntraced(function* (leaf: Certificate, search:
     const current = path[path.length - 1];
     if (current === undefined || path.length > search.maxLength) return Effect.succeedNone;
     const issuersIn = (candidates: ReadonlyArray<Certificate>) =>
-      Arr.filter(
+      Array.filter(
         candidates,
         (candidate) =>
           sameBytes(candidate.subject, current.issuer) &&
@@ -850,14 +884,14 @@ export const buildPath = Effect.fnUntraced(function* (leaf: Certificate, search:
     return Effect.filterOrElse(
       firstSome(issuersIn(search.anchors), (anchor) =>
         Effect.map(signedBy(current, anchor), (ok) =>
-          ok ? Option.some(Arr.append(path, anchor)) : Option.none(),
+          ok ? Option.some(Array.append(path, anchor)) : Option.none(),
         ),
       ),
       Option.isSome,
       () =>
         firstSome(issuersIn(search.intermediates), (intermediate) =>
           Effect.flatMap(signedBy(current, intermediate), (ok) =>
-            ok ? extend(Arr.append(path, intermediate)) : Effect.succeedNone,
+            ok ? extend(Array.append(path, intermediate)) : Effect.succeedNone,
           ),
         ),
     );
@@ -908,7 +942,7 @@ export const pathViolation = (
   }
   if (
     path.some((certificate) =>
-      Arr.isReadonlyArrayNonEmpty(certificate.extensions.unhandledCritical),
+      Array.isReadonlyArrayNonEmpty(certificate.extensions.unhandledCritical),
     )
   ) {
     return violation(
@@ -927,7 +961,7 @@ export const pathViolation = (
  * may sign certificates by its key usage, and holds its `pathLen`.
  */
 export const issuersMayIssue = (path: Path): boolean =>
-  Arr.drop(path, 1).every(
+  Array.drop(path, 1).every(
     (issuer, index) =>
       isCa(issuer) &&
       allowsUse(issuer, KEY_USAGE.keyCertSign) &&

@@ -30,6 +30,7 @@ const createUser: (typeof Auth.Email.EmailPasswordStore.Service)["createUser"] =
         }),
       catch: (cause) => new Auth.Errors.AuthError({ message: "insert into users failed", cause }),
     });
+
     // A plain INSERT: when it succeeds, this call created the user.
     const user = {
       id,

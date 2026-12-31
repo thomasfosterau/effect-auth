@@ -6,9 +6,9 @@
  *
  * @module cache-control
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as Option from "effect/Option";
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -25,7 +25,7 @@ const hasNoStore = (value: string): boolean =>
  * with `no-store` appended.
  */
 export const mergeNoStore = (existing: Option.Option<string>): string => {
-  const trimmed = Option.getOrElse(Option.map(existing, Str.trim), () => "");
+  const trimmed = Option.getOrElse(Option.map(existing, String.trim), () => "");
   if (trimmed === "") return NO_STORE;
   return hasNoStore(trimmed) ? trimmed : `${trimmed}, ${NO_STORE}`;
 };
@@ -36,7 +36,7 @@ export const mergeNoStore = (existing: Option.Option<string>): string => {
  * rather than mutated, since a fetched response's headers are immutable.
  */
 export const noStoreWithSetCookie = (response: Response): Response => {
-  if (Arr.isReadonlyArrayEmpty(response.headers.getSetCookie())) return response;
+  if (Array.isReadonlyArrayEmpty(response.headers.getSetCookie())) return response;
   const existing = response.headers.get("cache-control");
   const merged = mergeNoStore(Option.fromNullishOr(existing));
   if (merged === existing) return response;

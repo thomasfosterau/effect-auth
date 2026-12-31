@@ -183,10 +183,12 @@ export const parseEmail = (
   policy: "normalize" | "strict",
   field = "email",
 ): Effect.Effect<string, Errors.InvalidInputError> =>
-  Result.match(checkEmail(email, policy), {
-    onSuccess: Effect.succeed,
-    onFailure: (message) => Effect.fail(new Errors.InvalidInputError({ message, field })),
-  });
+  Effect.fromResult(
+    Result.mapError(
+      checkEmail(email, policy),
+      (message) => new Errors.InvalidInputError({ message, field }),
+    ),
+  );
 
 // Whitespace, controls and the characters RFC 5322 reserves outside quoted
 // strings. A quoted local part is refused too: it is how a second `@` hides.

@@ -1,6 +1,6 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -57,6 +57,7 @@ interface SignerKeyPair {
 const keyPair = (id: string, retiredAt?: DateTime.Utc) =>
   Effect.gen(function* () {
     const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: id });
+
     return {
       key: {
         id,
@@ -90,12 +91,12 @@ const run = <A, E>(
 const write = (count: number) =>
   AuditLog.use((log) =>
     Effect.forEach(
-      Arr.range(1, count),
-      (i) =>
+      Array.range(1, count),
+      (index) =>
         log.record({
           event: "authn_login_success",
           level: "info",
-          fields: { userId: `u-${i}`, secondFactorPending: i % 2 === 0 },
+          fields: { userId: `u-${index}`, secondFactorPending: index % 2 === 0 },
         }),
       { concurrency: 1, discard: true },
     ),
@@ -103,7 +104,7 @@ const write = (count: number) =>
 
 /** Record `sequence` (from 1) of a chain a test holds. */
 const nth = (records: ReadonlyArray<AuditRecord>, sequence: number): AuditRecord =>
-  Arr.getUnsafe(records, sequence - 1);
+  Array.getUnsafe(records, sequence - 1);
 
 const digestOf = (record: Omit<AuditRecord, "digest">) =>
   recordDigest(record).pipe(Effect.provide(Digest.layerWebCrypto));
@@ -112,7 +113,7 @@ const verified = AuditLog.use((log) => log.verify());
 
 /** The chain rewritten from `from` on, every digest recomputed, as a database writer could. */
 const rewrite = (records: Array<AuditRecord>, from: number) =>
-  Arr.reduce(Arr.range(from, records.length), Promise.resolve(), async (done, sequence) => {
+  Array.reduce(Array.range(from, records.length), Promise.resolve(), async (done, sequence) => {
     await done;
     const record = nth(records, sequence);
     const changed = {
@@ -130,10 +131,10 @@ describe("AuditLog", () => {
       const result = yield* run(state, Effect.andThen(write(5), verified), { checkpointEvery: 2 });
 
       expect(result).toEqual({ _tag: "Intact", records: 5, lastSequence: 5, anchoredThrough: 4 });
-      expect(state.records.map((r) => r.sequence)).toEqual([1, 2, 3, 4, 5]);
+      expect(state.records.map((record) => record.sequence)).toEqual([1, 2, 3, 4, 5]);
       expect(nth(state.records, 1).previousDigest).toBe("0".repeat(64));
       expect(nth(state.records, 4).previousDigest).toBe(nth(state.records, 3).digest);
-      expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 4]);
+      expect(state.checkpoints.map((checkpoint) => checkpoint.sequence)).toEqual([2, 4]);
     }),
   );
 
@@ -145,11 +146,12 @@ describe("AuditLog", () => {
         Effect.gen(function* () {
           yield* write(3);
           const log = yield* AuditLog;
+
           return [yield* log.checkpoint, yield* log.checkpoint] as const;
         }),
         { checkpointEvery: 0 },
       );
-      expect(Option.map(first, (c) => c.sequence)).toEqual(Option.some(3));
+      expect(Option.map(first, (current) => current.sequence)).toEqual(Option.some(3));
       expect(second).toEqual(Option.none());
     }),
   );
@@ -178,7 +180,7 @@ describe("AuditLog", () => {
         ),
         Effect.scoped,
       );
-      expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 3]);
+      expect(state.checkpoints.map((checkpoint) => checkpoint.sequence)).toEqual([2, 3]);
     }),
   );
 
@@ -261,7 +263,7 @@ describe("AuditLog", () => {
       yield* atTestEpoch;
       const forged = tables();
       yield* run(forged, write(2), { checkpointEvery: 2 });
-      forged.checkpoints[0] = { ...Arr.getUnsafe(forged.checkpoints, 0), signedAt: 0 };
+      forged.checkpoints[0] = { ...Array.getUnsafe(forged.checkpoints, 0), signedAt: 0 };
       expect(yield* run(forged, verified)).toEqual({
         _tag: "Broken",
         sequence: 2,
@@ -302,7 +304,7 @@ describe("AuditLog", () => {
       const state = tables();
       const first = yield* keyPair("audit-1");
       yield* run(state, write(2), { checkpointEvery: 2 }, publicKeySigner([first]));
-      expect(Arr.getUnsafe(state.checkpoints, 0).keyId).toBe("audit-1");
+      expect(Array.getUnsafe(state.checkpoints, 0).keyId).toBe("audit-1");
 
       const second = yield* keyPair("audit-2");
       const rotatedSigner = publicKeySigner([
@@ -310,7 +312,10 @@ describe("AuditLog", () => {
         { ...first, key: { ...first.key, retiredAt: DateTime.makeUnsafe(1) } },
       ]);
       yield* run(state, write(2), { checkpointEvery: 2 }, rotatedSigner);
-      expect(Arr.map(state.checkpoints, (c) => c.keyId)).toEqual(["audit-1", "audit-2"]);
+      expect(Array.map(state.checkpoints, (checkpoint) => checkpoint.keyId)).toEqual([
+        "audit-1",
+        "audit-2",
+      ]);
       expect(yield* run(state, verified, {}, rotatedSigner)).toMatchObject({
         _tag: "Intact",
         records: 4,
@@ -331,7 +336,7 @@ describe("AuditLog", () => {
       const state = tables();
       const signer = publicKeySigner([yield* keyPair("audit-1")]);
       yield* run(state, write(2), { checkpointEvery: 2 }, signer);
-      state.checkpoints[0] = { ...Arr.getUnsafe(state.checkpoints, 0), signedAt: 0 };
+      state.checkpoints[0] = { ...Array.getUnsafe(state.checkpoints, 0), signedAt: 0 };
       expect(yield* run(state, verified, {}, signer)).toEqual({
         _tag: "Broken",
         sequence: 2,
@@ -344,7 +349,7 @@ describe("AuditLog", () => {
     Effect.gen(function* () {
       const state = tables();
       yield* run(state, write(5));
-      const log = AuditLog.use((l) => l.verify({ from: 3, to: 4, pageSize: 1 }));
+      const log = AuditLog.use((item) => item.verify({ from: 3, to: 4, pageSize: 1 }));
       expect(yield* run(state, log)).toEqual({
         _tag: "Intact",
         records: 2,
@@ -370,8 +375,8 @@ describe("AuditLog", () => {
         [write(20).pipe(Effect.provide(process())), write(20).pipe(Effect.provide(process()))],
         { concurrency: 2 },
       );
-      expect(state.records.map((r) => r.sequence)).toEqual(
-        Array.from({ length: 40 }, (_, i) => i + 1),
+      expect(state.records.map((record) => record.sequence)).toEqual(
+        globalThis.Array.from({ length: 40 }, (_, index) => index + 1),
       );
       expect(yield* run(state, verified)).toMatchObject({
         _tag: "Intact",

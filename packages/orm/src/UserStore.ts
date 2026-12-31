@@ -3,12 +3,12 @@
  * columns and the rest from the attribute bag.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -53,8 +53,8 @@ export interface UserRow {
 export const selection = (users: UserSchema): ColumnSelection => {
   const { passwordHash: _passwordHash, ...columns } = users.columns;
   return {
-    ...R.filter(columns, (column) => column !== undefined),
-    ...R.mapKeys(users.promoted, promotedKey),
+    ...Record.filter(columns, (column) => column !== undefined),
+    ...Record.mapKeys(users.promoted, promotedKey),
   };
 };
 
@@ -66,9 +66,12 @@ export const userFromRow =
   (users: UserSchema) =>
   (row: UserRow): Auth.Types.User => {
     const stored = valueOrElse(row.attributes, () => ({}));
-    const bag = R.filter(stored, (_value, attribute) => !R.has(users.promoted, attribute));
+    const bag = Record.filter(
+      stored,
+      (_value, attribute) => !Record.has(users.promoted, attribute),
+    );
     const promoted = presentKeys(
-      R.map(users.promoted, (_column, attribute) => row[promotedKey(attribute)]),
+      Record.map(users.promoted, (_column, attribute) => row[promotedKey(attribute)]),
     );
     return {
       id: row.id,
@@ -98,7 +101,7 @@ export const make = (
           read(
             db.select(projection).from(users.table).where(eq(users.columns.id, userId)).limit(1),
           ).asEffect(),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(asRows(rows)), toUser))),
+        ).pipe(Effect.map((rows) => Option.map(Array.head(asRows(rows)), toUser))),
     } satisfies typeof Auth.UserStore.UserStore.Service;
   });
 

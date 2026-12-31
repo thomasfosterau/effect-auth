@@ -6,7 +6,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -90,7 +90,7 @@ const readExtension = (bytes: Uint8Array, extension: Tlv): Read<Partial<Certific
       // `cA` is DEFAULT FALSE, so DER omits it unless it is true.
       return {
         isCa: Option.exists(
-          Arr.get(fields, 0),
+          Array.get(fields, 0),
           (flag) => flag.tag === TAG.boolean && byteAt(bytes, flag.start) !== 0,
         ),
       };
@@ -104,6 +104,7 @@ const readExtension = (bytes: Uint8Array, extension: Tlv): Read<Partial<Certific
         ),
       };
     }
+
     return {};
   });
 
@@ -114,9 +115,10 @@ const readExtensions = (bytes: Uint8Array, wrapper: Option.Option<Tlv>): Read<Ce
       Result.gen(function* () {
         const list = yield* nth(yield* children(bytes, explicit), 0, TAG.sequence, "extensions");
         const read = yield* Result.all(
-          Arr.map(yield* children(bytes, list), (extension) => readExtension(bytes, extension)),
+          Array.map(yield* children(bytes, list), (extension) => readExtension(bytes, extension)),
         );
-        return Arr.reduce(read, NO_EXTENSIONS, (use, part) => ({ ...use, ...part }));
+
+        return Array.reduce(read, NO_EXTENSIONS, (use, part) => ({ ...use, ...part }));
       }),
   });
 
@@ -124,20 +126,21 @@ const readCertificate = (bytes: Uint8Array, outer: Tlv): Read<PinnedKeyFacts> =>
   Result.gen(function* () {
     const tbs = yield* nth(yield* children(bytes, outer), 0, TAG.sequence, "a certificate body");
     const fields = yield* children(bytes, tbs);
-    const rest = Option.exists(Arr.get(fields, 0), (field) => field.tag === TAG.version)
-      ? Arr.drop(fields, 1)
+    const rest = Option.exists(Array.get(fields, 0), (field) => field.tag === TAG.version)
+      ? Array.drop(fields, 1)
       : fields;
     // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo, …
     const validity = yield* children(bytes, yield* nth(rest, 3, TAG.sequence, "a validity period"));
     const notAfter = yield* readTime(
       bytes,
-      yield* Result.fromOption(Arr.get(validity, 1), () => "expected a time"),
+      yield* Result.fromOption(Array.get(validity, 1), () => "expected a time"),
     );
     const key = yield* readKey(bytes, yield* nth(rest, 5, TAG.sequence, "a public key"));
     const use = yield* readExtensions(
       bytes,
-      Arr.findFirst(Arr.drop(rest, 6), (field) => field.tag === TAG.extensions),
+      Array.findFirst(Array.drop(rest, 6), (field) => field.tag === TAG.extensions),
     );
+
     return { key, certificate: Option.some({ ...use, notAfter }) };
   });
 
@@ -149,7 +152,7 @@ const readCertificate = (bytes: Uint8Array, outer: Tlv): Read<PinnedKeyFacts> =>
 export const readPinnedKey = (entry: string): Read<PinnedKeyFacts> => {
   const blocks = pemBlocks(entry);
   if (blocks.length > 1) return Result.fail("holds more than one PEM block");
-  const [label, body] = Option.match(Arr.head(blocks), {
+  const [label, body] = Option.match(Array.head(blocks), {
     onNone: () => ["CERTIFICATE", entry] as const,
     onSome: (block) => [block.label, block.body] as const,
   });
@@ -165,6 +168,7 @@ export const readPinnedKey = (entry: string): Read<PinnedKeyFacts> => {
         "a DER sequence",
       );
       if (outer.end !== bytes.length) return yield* Result.fail("trailing bytes");
+
       return label === "PUBLIC KEY"
         ? { key: yield* readKey(bytes, outer), certificate: Option.none() }
         : yield* readCertificate(bytes, outer);
@@ -228,9 +232,9 @@ export const assessPinnedCertificates = (
   entries: ReadonlyArray<string>,
   now: number,
 ): PinnedCertificateAssessment => {
-  const assessed = Arr.map(entries, (entry, index) => assessOne(entry, index, now));
+  const assessed = Array.map(entries, (entry, index) => assessOne(entry, index, now));
   return {
-    refusals: Arr.flatMap(assessed, (one) => one.refusals),
-    warnings: Arr.flatMap(assessed, (one) => one.warnings),
+    refusals: Array.flatMap(assessed, (one) => one.refusals),
+    warnings: Array.flatMap(assessed, (one) => one.warnings),
   };
 };

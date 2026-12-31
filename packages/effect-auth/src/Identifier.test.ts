@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { KeyValueStore } from "effect/persistence";
 import { readdir, readFile } from "node:fs/promises";
 import * as path from "node:path";
@@ -103,19 +103,19 @@ describe("IdentifierStoreKV", () => {
 
   it.effect("listByUser returns all identifiers for a user sorted by createdAt", () =>
     Effect.gen(function* () {
-      const a = mkIdentifier({
+      const firstMkIdentifierResult = mkIdentifier({
         id: "id-email",
         type: "email",
         value: "alice@example.com",
         createdAt: DateTime.makeUnsafe("2026-07-04T01:00:00.000Z"),
       });
-      const b = mkIdentifier({
+      const secondMkIdentifierResult = mkIdentifier({
         id: "id-username",
         type: "username",
         value: "alice",
         createdAt: DateTime.makeUnsafe("2026-07-04T02:00:00.000Z"),
       });
-      const c = mkIdentifier({
+      const thirdMkIdentifierResult = mkIdentifier({
         id: "id-phone",
         type: "phone",
         value: "+61400000000",
@@ -125,9 +125,9 @@ describe("IdentifierStoreKV", () => {
         run(
           Effect.gen(function* () {
             const store = yield* IdentifierStore;
-            yield* store.create(a);
-            yield* store.create(b);
-            yield* store.create(c);
+            yield* store.create(firstMkIdentifierResult);
+            yield* store.create(secondMkIdentifierResult);
+            yield* store.create(thirdMkIdentifierResult);
             return yield* store.listByUser("user-1");
           }),
         ),
@@ -142,14 +142,22 @@ describe("IdentifierStoreKV", () => {
 
   it.effect("listByUser only returns identifiers for the requested user", () =>
     Effect.gen(function* () {
-      const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
-      const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
+      const firstMkIdentifierResult = mkIdentifier({
+        id: "id-u1",
+        userId: "user-1",
+        value: "a@example.com",
+      });
+      const secondMkIdentifierResult = mkIdentifier({
+        id: "id-u2",
+        userId: "user-2",
+        value: "b@example.com",
+      });
       const result = yield* Effect.promise(() =>
         run(
           Effect.gen(function* () {
             const store = yield* IdentifierStore;
-            yield* store.create(a);
-            yield* store.create(b);
+            yield* store.create(firstMkIdentifierResult);
+            yield* store.create(secondMkIdentifierResult);
             return yield* store.listByUser("user-1");
           }),
         ),
@@ -230,6 +238,7 @@ describe("IdentifierStoreKV", () => {
             yield* store.delete("id-1");
             const byValue = yield* store.getByValue("email", "alice@example.com");
             const byUser = yield* store.listByUser("user-1");
+
             return { byValue, byUser };
           }),
         ),
@@ -258,18 +267,23 @@ describe("IdentifierStoreKV", () => {
 
   it.effect("deleteByUser removes all identifiers for a user", () =>
     Effect.gen(function* () {
-      const a = mkIdentifier({ id: "id-1", value: "a@example.com" });
-      const b = mkIdentifier({ id: "id-2", type: "username", value: "alice" });
+      const firstMkIdentifierResult = mkIdentifier({ id: "id-1", value: "a@example.com" });
+      const secondMkIdentifierResult = mkIdentifier({
+        id: "id-2",
+        type: "username",
+        value: "alice",
+      });
       const result = yield* Effect.promise(() =>
         run(
           Effect.gen(function* () {
             const store = yield* IdentifierStore;
-            yield* store.create(a);
-            yield* store.create(b);
+            yield* store.create(firstMkIdentifierResult);
+            yield* store.create(secondMkIdentifierResult);
             yield* store.deleteByUser("user-1");
             const byUser = yield* store.listByUser("user-1");
             const byEmail = yield* store.getByValue("email", "a@example.com");
             const byUsername = yield* store.getByValue("username", "alice");
+
             return { byUser, byEmail, byUsername };
           }),
         ),
@@ -282,14 +296,22 @@ describe("IdentifierStoreKV", () => {
 
   it.effect("deleteByUser does not affect other users", () =>
     Effect.gen(function* () {
-      const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
-      const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
+      const firstMkIdentifierResult = mkIdentifier({
+        id: "id-u1",
+        userId: "user-1",
+        value: "a@example.com",
+      });
+      const secondMkIdentifierResult = mkIdentifier({
+        id: "id-u2",
+        userId: "user-2",
+        value: "b@example.com",
+      });
       const result = yield* Effect.promise(() =>
         run(
           Effect.gen(function* () {
             const store = yield* IdentifierStore;
-            yield* store.create(a);
-            yield* store.create(b);
+            yield* store.create(firstMkIdentifierResult);
+            yield* store.create(secondMkIdentifierResult);
             yield* store.deleteByUser("user-1");
             return yield* store.listByUser("user-2");
           }),
@@ -332,7 +354,7 @@ const emailIdentifier = (userId: string, value: string, verified = false) =>
     now: DateTime.nowUnsafe(),
   });
 
-Arr.forEach(replaceStores, ([label, makeLayer]) => {
+Array.forEach(replaceStores, ([label, makeLayer]) => {
   const runOn = <A, E>(effect: Effect.Effect<A, E, IdentifierStore>) =>
     effect.pipe(Effect.provide(makeLayer()));
 
@@ -347,6 +369,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
               alice,
               emailIdentifier("user-1", "alice-new@example.com", true),
             );
+
             return {
               replaced,
               listed: yield* store.listByUser("user-1"),
@@ -355,7 +378,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
           }),
         );
         expect(Option.getOrUndefined(result.replaced)?.value).toBe("alice-new@example.com");
-        expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+        expect(result.listed.map((item) => [item.value, item.verified])).toEqual([
           ["alice-new@example.com", true],
         ]);
         expect(Option.isNone(result.old)).toBe(true);
@@ -373,6 +396,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
                 emailIdentifier("user-1", "alice@example.com", true),
               );
               yield* store.create(emailIdentifier("user-2", "bob@example.com"));
+
               return {
                 refused: yield* Effect.flip(
                   store.replace(alice, emailIdentifier("user-1", "bob@example.com")),
@@ -387,7 +411,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
           );
           expect(result.refused._tag).toBe("AuthError");
           expect(result.taken._tag).toBe("IdentifierTakenError");
-          expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+          expect(result.listed.map((item) => [item.value, item.verified])).toEqual([
             ["alice@example.com", true],
           ]);
           expect(Option.getOrUndefined(result.bob)?.userId).toBe("user-2");
@@ -402,6 +426,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
             Effect.gen(function* () {
               const store = yield* IdentifierStore;
               const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
+
               const stale = { ...alice, value: "alice-old@example.com" };
               return {
                 replaced: yield* store.replace(
@@ -421,7 +446,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
           );
           expect(Option.isNone(result.replaced)).toBe(true);
           expect(result.notFound._tag).toBe("IdentifierNotFoundError");
-          expect(result.listed.map((i) => i.value)).toEqual(["alice@example.com"]);
+          expect(result.listed.map((item) => item.value)).toEqual(["alice@example.com"]);
         }),
     );
 
@@ -433,6 +458,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
             Effect.gen(function* () {
               const store = yield* IdentifierStore;
               const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
+
               return {
                 otherUser: yield* Effect.flip(
                   store.replace(alice, emailIdentifier("user-2", "x@example.com")),
@@ -467,7 +493,7 @@ Arr.forEach(replaceStores, ([label, makeLayer]) => {
           expect(result.otherType._tag).toBe("AuthError");
           expect(result.sameId._tag).toBe("AuthError");
           expect(result.sameValue._tag).toBe("AuthError");
-          expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+          expect(result.listed.map((item) => [item.value, item.verified])).toEqual([
             ["alice@example.com", false],
           ]);
         }),

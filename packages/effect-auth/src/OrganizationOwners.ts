@@ -1,5 +1,5 @@
 /** Who can still administer an organization: the one reading every last-owner safeguard shares. */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 interface Membership {
   readonly role: string;
@@ -18,4 +18,4 @@ export const activeOwners = <M extends Membership>(
   members: ReadonlyArray<M>,
   ownerRole: string,
 ): ReadonlyArray<M> =>
-  Arr.filter(members, (member) => member.role === ownerRole && isActiveMember(member));
+  Array.filter(members, (member) => member.role === ownerRole && isActiveMember(member));

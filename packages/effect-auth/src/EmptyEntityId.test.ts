@@ -14,7 +14,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -61,7 +61,7 @@ const compiled = (
   principal: Entity.EntityRef,
 ): ReadScope.ReadScope => {
   const result = ReadScope.compile(policies, binding, { principal, action: read });
-  assert(P.isTagged(result, "Exact"), "the policy set compiles exactly");
+  assert(Predicate.isTagged(result, "Exact"), "the policy set compiles exactly");
   return result.scope;
 };
 

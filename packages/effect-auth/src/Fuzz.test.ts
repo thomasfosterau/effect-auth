@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type * as Arr from "effect/Array";
+import type * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
@@ -42,7 +42,7 @@ const COSE_KEY = `a5010203262001215820${"01".repeat(32)}225820${"02".repeat(32)}
 const AUTHENTICATOR_DATA = `${"03".repeat(32)}4500000001${"04".repeat(16)}000401020304${COSE_KEY}`;
 const ATTESTATION = `a363666d74646e6f6e656761747453746d74a068617574684461746158${(AUTHENTICATOR_DATA.length / 2).toString(16)}${AUTHENTICATOR_DATA}`;
 
-const RESPONSES: Arr.NonEmptyReadonlyArray<string> = [
+const RESPONSES: Array.NonEmptyReadonlyArray<string> = [
   `<samlp:Response xmlns:samlp="p" xmlns:saml="a" ID="_1" Destination='x'><saml:Issuer>i&amp;j</saml:Issuer><!-- c --><saml:Assertion><![CDATA[x]]></saml:Assertion></samlp:Response>`,
   `<?xml version="1.0"?><a b="1"/>`,
 ];

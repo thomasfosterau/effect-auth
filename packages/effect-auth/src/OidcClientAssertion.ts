@@ -3,10 +3,10 @@
  * assertion's header, signature and claims. The provider resolves the
  * client's keys and spends the `jti`. Internal.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { jwkSuitsAlgorithm, verifiesWithJwk } from "./JwsSignature.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
@@ -42,8 +42,8 @@ export const readAssertion = (assertion: string): Option.Option<UnverifiedAssert
   const segments = assertion.split(".");
   if (segments.length !== 3) return Option.none();
   return Option.all({
-    header: Option.flatMap(Arr.get(segments, 0), decodeSegment),
-    claims: Option.flatMap(Arr.get(segments, 1), decodeSegment),
+    header: Option.flatMap(Array.get(segments, 0), decodeSegment),
+    claims: Option.flatMap(Array.get(segments, 1), decodeSegment),
   });
 };
 
@@ -59,10 +59,10 @@ export const pickKey =
   (keys: ReadonlyArray<Types.JsonObject>): Option.Option<Types.JsonObject> => {
     const alg = header["alg"];
     if (!isAlgorithm(alg)) return Option.none();
-    const suitable = Arr.filter(keys, (key) => jwkSuitsAlgorithm(alg, key));
+    const suitable = Array.filter(keys, (key) => jwkSuitsAlgorithm(alg, key));
     const kid = header["kid"];
-    if (P.isString(kid)) return Arr.findFirst(suitable, (key) => key["kid"] === kid);
-    return suitable.length === 1 ? Arr.head(suitable) : Option.none();
+    if (Predicate.isString(kid)) return Array.findFirst(suitable, (key) => key["kid"] === kid);
+    return suitable.length === 1 ? Array.head(suitable) : Option.none();
   };
 
 /** What an assertion must satisfy, beyond its signature. */
@@ -97,16 +97,21 @@ export const checkClaims = (
     return { failure: "client_assertion iss and sub must be the client_id" };
   }
   const aud = claims["aud"];
-  const audiences = P.isString(aud)
+  const audiences = Predicate.isString(aud)
     ? [aud]
-    : Array.isArray(aud) && !expected.onlyAudience
+    : globalThis.Array.isArray(aud) && !expected.onlyAudience
       ? aud
       : [];
-  if (!Arr.some(audiences, (named) => P.isString(named) && expected.audiences.includes(named))) {
+  if (
+    !Array.some(
+      audiences,
+      (named) => Predicate.isString(named) && expected.audiences.includes(named),
+    )
+  ) {
     return { failure: "client_assertion aud does not name this server" };
   }
   const exp = claims["exp"];
-  if (!P.isNumber(exp)) return { failure: "client_assertion has no exp" };
+  if (!Predicate.isNumber(exp)) return { failure: "client_assertion has no exp" };
   const expiresAt = exp * 1000;
   if (expected.now > expiresAt + CLIENT_ASSERTION_CLOCK_SKEW_MS) {
     return { failure: "client_assertion has expired" };
@@ -117,17 +122,17 @@ export const checkClaims = (
   ) {
     return { failure: "client_assertion lives too long" };
   }
-  const begins = Arr.filter([claims["nbf"], claims["iat"]], P.isNotUndefined);
+  const begins = Array.filter([claims["nbf"], claims["iat"]], Predicate.isNotUndefined);
   if (
-    Arr.some(
+    Array.some(
       begins,
-      (at) => !P.isNumber(at) || at * 1000 > expected.now + CLIENT_ASSERTION_CLOCK_SKEW_MS,
+      (at) => !Predicate.isNumber(at) || at * 1000 > expected.now + CLIENT_ASSERTION_CLOCK_SKEW_MS,
     )
   ) {
     return { failure: "client_assertion is not yet valid" };
   }
   const jti = claims["jti"];
-  if (!P.isString(jti) || jti === "") return { failure: "client_assertion has no jti" };
+  if (!Predicate.isString(jti) || jti === "") return { failure: "client_assertion has no jti" };
   return { jti, expiresAt: expiresAt + CLIENT_ASSERTION_CLOCK_SKEW_MS };
 };
 
@@ -150,12 +155,12 @@ export const publicJwkSetKeys = (
   jwks: Types.JsonObject,
 ): Option.Option<ReadonlyArray<Types.JsonObject>> => {
   const keys = jwks["keys"];
-  if (!Array.isArray(keys) || Arr.isReadonlyArrayEmpty(keys)) return Option.none();
-  const objects = Arr.filter(keys, P.isObject).filter(
-    (key): key is Types.JsonObject => !Array.isArray(key),
+  if (!globalThis.Array.isArray(keys) || Array.isReadonlyArrayEmpty(keys)) return Option.none();
+  const objects = Array.filter(keys, Predicate.isObject).filter(
+    (key): key is Types.JsonObject => !globalThis.Array.isArray(key),
   );
   if (objects.length !== keys.length) return Option.none();
-  return Arr.some(objects, (key) => key["d"] !== undefined || key["k"] !== undefined)
+  return Array.some(objects, (key) => key["d"] !== undefined || key["k"] !== undefined)
     ? Option.none()
     : Option.some(objects);
 };
@@ -197,5 +202,6 @@ export const fetchClientJwks = (
       Effect.flatMap(decodeJwkSet),
       Effect.mapError(jwksError),
     );
+
     return document.keys;
   });

@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as DeviceBoundSession from "../DeviceBoundSession.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { SecureRandom } from "effect/crypto";
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -55,16 +55,16 @@ const signOutClearSiteDataValue = (
 ): Option.Option<string> => {
   const kept = Option.isNone(cfg.multiSession)
     ? directives
-    : Arr.flatMap(directives, (d): ReadonlyArray<ClearSiteDataDirective> =>
-        d === "cookies"
+    : Array.flatMap(directives, (directive): ReadonlyArray<ClearSiteDataDirective> =>
+        directive === "cookies"
           ? []
-          : d === "*"
+          : directive === "*"
             ? ["cache", "storage", "executionContexts", "clientHints"]
-            : [d],
+            : [directive],
       );
-  const unique = Arr.dedupe(kept);
-  return Arr.isReadonlyArrayNonEmpty(unique)
-    ? Option.some(unique.map((d) => `"${d}"`).join(", "))
+  const unique = Array.dedupe(kept);
+  return Array.isReadonlyArrayNonEmpty(unique)
+    ? Option.some(unique.map((clearSiteDataDirective) => `"${clearSiteDataDirective}"`).join(", "))
     : Option.none();
 };
 
@@ -213,6 +213,7 @@ export const answerSignIn = (
         meta,
       };
     }
+
     return { meta };
   });
 
@@ -290,6 +291,7 @@ export const decorateSessionResponse = (
     }
     // Device-bound sessions: ask the browser to bind the new session.
     response = yield* offerDeviceBinding(response, session.id);
+
     return withNoStore(response);
   }).pipe(Effect.orDie);
 
@@ -309,6 +311,7 @@ const offerDeviceBinding = (
       sessionId,
       yield* Clock.currentTimeMillis,
     ).pipe(Effect.provideService(RootSecret, rootSecret.value), PlatformCrypto.provide);
+
     return HttpServerResponse.setHeader(
       response,
       "secure-session-registration",

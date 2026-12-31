@@ -1,6 +1,6 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,6 +26,7 @@ const config: Jwt.JwtConfig = { issuer: "https://auth.example.com", expiresIn: 6
 const remoteKey = (algorithm: Jwk.AsymmetricAlgorithm, id: string, retiredAt?: DateTime.Utc) =>
   Effect.gen(function* () {
     const pair = yield* Jwk.generateKeyPair({ algorithm, kid: id });
+
     return {
       key: {
         id,
@@ -73,6 +74,7 @@ const failuresOver = (failure: Signer.SignerError | Errors.AuthError) =>
         }),
       ),
     );
+
     return {
       sign: yield* Effect.flip(jwt.sign(user)),
       rotate: yield* Effect.flip(jwt.rotateKey),
@@ -99,6 +101,7 @@ describe("JwtService over a Signer", () => {
               sub: "user-1",
               aud: "rp",
             });
+
             return {
               access,
               idToken: signedIdToken,
@@ -132,6 +135,7 @@ describe("JwtService over a Signer", () => {
         const now = yield* DateTime.now;
         const old = yield* remoteKey("ES256", "old");
         const current = yield* remoteKey("ES256", "current");
+
         const recent = {
           ...old,
           key: { ...old.key, retiredAt: DateTime.subtract(now, { milliseconds: 1_000 }) },
@@ -146,7 +150,8 @@ describe("JwtService over a Signer", () => {
             const jwt = yield* Jwt.makeWithSigner(config).pipe(
               Effect.provideService(Signer.Signer, signer),
             );
-            return Arr.map((yield* jwt.getJwks).keys, (key) => key.kid);
+
+            return Array.map((yield* jwt.getJwks).keys, (key) => key.kid);
           });
         return { recent: yield* jwksWith(recent), stale: yield* jwksWith(stale) };
       }).pipe(Effect.provideContext(testCryptoContext()));
@@ -174,7 +179,7 @@ describe("JwtService over a Signer", () => {
 
 /** A DER INTEGER holding the unsigned big-endian `bytes`. */
 const derInteger = (bytes: Uint8Array) => {
-  const trimmed = Arr.dropWhile(bytes, (byte) => byte === 0);
+  const trimmed = Array.dropWhile(bytes, (byte) => byte === 0);
   const padded = (trimmed[0] ?? 0) & 0x80 ? [0, ...trimmed] : trimmed;
   return [0x02, padded.length, ...padded];
 };
@@ -220,8 +225,8 @@ describe("ecdsaDerToJose", () => {
 
   it.effect("refuses what is not one DER signature at the curve's width", () =>
     Effect.gen(function* () {
-      const r = new Uint8Array(32).fill(0x11);
-      const valid = toDer(Uint8Array.from([...r, ...r]));
+      const bytes = new Uint8Array(32).fill(0x11);
+      const valid = toDer(Uint8Array.from([...bytes, ...bytes]));
       const cases = [
         Uint8Array.from([0x31, ...valid.subarray(1)]),
         Uint8Array.from([...valid, 0x00]),

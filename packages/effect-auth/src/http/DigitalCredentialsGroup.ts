@@ -4,7 +4,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { HttpServerRequest } from "effect/http";
@@ -82,6 +82,7 @@ const walletOwner = (request: HttpServerRequest.HttpServerRequest, cfg: Resolved
       "ImpersonationForbiddenError",
       forbiddenFor,
     );
+
     return { wallets, session, user };
   });
 
@@ -92,6 +93,7 @@ export const digitalCredentialRequestsGroupLayer = HttpApiBuilder.group(
   (handlers) =>
     Effect.gen(function* () {
       const cfg = yield* HttpCookieConfig;
+
       return handlers.handle("create", ({ payload, request }) =>
         Effect.gen(function* () {
           const wallets = yield* resolveWalletSignIn;
@@ -108,6 +110,7 @@ export const digitalCredentialRequestsGroupLayer = HttpApiBuilder.group(
             purpose === "sign-in" ? wallets.begin(policy, { ...from, purpose }) : begin(purpose),
             { DigitalCredentialError: badRequest, AuthError: internalServerError },
           );
+
           return Handlers.data(
             R.DigitalCredentialRequest.make({
               id: begun.state,
@@ -126,12 +129,14 @@ export const digitalCredentialLinksGroupLayer = HttpApiBuilder.group(
   (handlers) =>
     Effect.gen(function* () {
       const cfg = yield* HttpCookieConfig;
+
       return handlers
         .handle("list", ({ request }) =>
           Effect.gen(function* () {
             const { wallets, user } = yield* walletOwner(request, cfg);
             const links = yield* storeFailure(wallets.list(user.id));
-            return Handlers.collection(Arr.map(links, linkResource));
+
+            return Handlers.collection(Array.map(links, linkResource));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
         .handle("create", ({ payload, request }) =>
@@ -145,6 +150,7 @@ export const digitalCredentialLinksGroupLayer = HttpApiBuilder.group(
                 session,
               ),
             );
+
             return Handlers.data(linkResource(link));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )

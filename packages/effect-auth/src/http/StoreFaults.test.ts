@@ -98,6 +98,7 @@ const PublicLive = HttpApiBuilder.group(Api, "public", (handlers) =>
   handlers.handle("feed", () =>
     Effect.gen(function* () {
       const maybe = yield* MaybeCurrentSession;
+
       return { viewer: Option.isSome(maybe) ? maybe.value.user.id : null };
     }),
   ),

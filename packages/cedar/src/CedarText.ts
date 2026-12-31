@@ -58,6 +58,7 @@ export const toCedarText = (
     const { text } = yield* ask(textAnswer, () => wasm.policyToText(json));
     // cedar-wasm prints some policies its parser refuses (`has a."b c"`).
     yield* ask(jsonAnswer, () => wasm.policyToJson(text));
+
     return text;
   });
 
@@ -92,6 +93,7 @@ export const toCedarTemplateText = (
     const json = yield* Cedar.toCedarTemplateJson(template);
     const { text } = yield* ask(textAnswer, () => wasm.templateToText(json));
     yield* ask(jsonAnswer, () => wasm.templateToJson(text));
+
     return text;
   });
 

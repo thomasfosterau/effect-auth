@@ -166,6 +166,7 @@ describe("runAsViewer", () => {
         const viewer = yield* CurrentViewer;
         const principal = yield* Authorizer.CurrentPrincipal;
         const resolved = yield* SessionContext.MaybeCurrentSession;
+
         return { viewer, principal, resolved };
       }).pipe(Testing.runAsViewer(CurrentViewer, moderator));
 

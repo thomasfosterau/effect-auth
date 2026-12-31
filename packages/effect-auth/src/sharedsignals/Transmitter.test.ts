@@ -3,7 +3,7 @@
  * management, who is told about whom, and delivery with its retries.
  */
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -88,6 +88,7 @@ const endpoint = (respond: (attempt: number) => Effect.Effect<Response>) => {
         ...(request.body._tag === "Uint8Array" && { contentType: request.body.contentType }),
         claims: decodeClaims(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()),
       });
+
       return HttpClientResponse.fromWeb(request, yield* respond(pushes.length));
     }),
   );
@@ -136,6 +137,7 @@ const streamWithAda = Effect.fn("streamWithAda")(function* (overrides?: Partial<
   yield* seedUser("ada");
   const stream = yield* transmitter.createStream(acme, input(overrides));
   yield* transmitter.addSubject(acme, stream.stream_id, emailOf("ada"));
+
   return stream;
 });
 
@@ -194,7 +196,7 @@ describe("stream management", () => {
         (call: Effect.Effect<unknown, SsfStreamError | AuthError>) => failureCode(call),
         { concurrency: 1 },
       );
-      expect(Arr.dedupe(others)).toEqual(["stream_not_found"]);
+      expect(Array.dedupe(others)).toEqual(["stream_not_found"]);
       yield* transmitter.deleteStream(acme, id);
       expect(yield* transmitter.listStreams(acme)).toEqual([]);
     }).pipe(Effect.provide(world(endpoint(status(202)).layer))),
@@ -228,14 +230,14 @@ describe("stream management", () => {
         (stream) => failureCode(transmitter.createStream(acme, stream)),
         { concurrency: 1 },
       );
-      expect(Arr.dedupe(codes)).toEqual(["invalid_request"]);
+      expect(Array.dedupe(codes)).toEqual(["invalid_request"]);
       // At once: of 12 concurrent requests, the receiver's 10 streams.
       const burst = yield* Effect.forEach(
-        Arr.replicate(input(), 12),
+        Array.replicate(input(), 12),
         (stream) => Effect.result(transmitter.createStream(acme, stream)),
         { concurrency: "unbounded" },
       );
-      expect(Arr.getSuccesses(burst)).toHaveLength(10);
+      expect(Array.getSuccesses(burst)).toHaveLength(10);
       expect(yield* failureCode(transmitter.createStream(acme, input()))).toBe(
         "stream_limit_reached",
       );
@@ -367,11 +369,15 @@ describe("delivery", () => {
       );
       yield* Fiber.join(emitting);
       expect(pushes).toHaveLength(4);
-      const gaps = Arr.zipWith(pushes, Arr.drop(pushes, 1), (a, b) => b.at - a.at);
+      const gaps = Array.zipWith(
+        pushes,
+        Array.drop(pushes, 1),
+        (left, right) => right.at - left.at,
+      );
       expect(gaps[0]).toBeGreaterThanOrEqual(1000);
       expect(gaps[1]).toBeGreaterThanOrEqual(2000);
       expect(gaps[2]).toBeGreaterThanOrEqual(4000);
-      expect(Arr.dedupe(pushes.map(({ claims }) => claims["jti"]))).toHaveLength(1);
+      expect(Array.dedupe(pushes.map(({ claims }) => claims["jti"]))).toHaveLength(1);
       expect(pushes[0]).toMatchObject({ contentType: "application/secevent+jwt" });
       expect(pushes[0]?.claims).not.toHaveProperty("exp");
       expect(pushes[0]?.claims).not.toHaveProperty("sub");

@@ -139,5 +139,6 @@ export const userForProvenEmail = <E, R, E2>(
       { type: "email", value: email, verified: true, verifiedAt },
       create,
     ).pipe(Effect.catchTag("IdentifierTakenError", () => Effect.fail(taken())));
+
     return created.user;
   });

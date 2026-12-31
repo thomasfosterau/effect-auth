@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Hooks } from "./Hooks.ts";
 import {
   make as makeOneTimeTokenService,
@@ -109,7 +109,7 @@ describe("OneTimeTokenService", () => {
             metadata: { purpose: "invite" },
           });
 
-          expect(P.isString(rawToken)).toBe(true);
+          expect(Predicate.isString(rawToken)).toBe(true);
           expect(rawToken.length).toBeGreaterThan(0);
 
           const result = yield* service.verify(rawToken);
@@ -324,6 +324,7 @@ describe("redeemOneTimeTokenForSession", () => {
     Effect.gen(function* () {
       const subject = yield* Effect.gen(function* () {
         const rawToken = yield* (yield* OneTimeTokenService).generate("u-1");
+
         return (yield* redeemOneTimeTokenForSession(rawToken)).subject;
       }).pipe(Effect.provide(services));
       expect(subject).toBe("u-1");

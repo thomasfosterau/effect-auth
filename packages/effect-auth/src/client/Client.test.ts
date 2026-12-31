@@ -1,8 +1,8 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, it, expect, vi } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { type AuthResult, createAuthClient, AuthClientError, definePlugin } from "./Client.ts";
 import { makeCookieJarFetch, makeServerFixture } from "./testing/fixture.ts";
@@ -64,8 +64,8 @@ describe("createAuthClient", () => {
       fetch: async (input, init?) => {
         const response = await base(input, init);
         tokens.push(
-          ...Arr.getSomes(
-            Arr.map(response.headers.getSetCookie(), (line) =>
+          ...Array.getSomes(
+            Array.map(response.headers.getSetCookie(), (line) =>
               Option.fromNullishOr(/^conduit_session=([^;]+)/.exec(line)?.[1]),
             ),
           ),
@@ -279,10 +279,10 @@ describe("plugin extension", () => {
     }));
 
     const extended = client.extend(sessionPlugin);
-    expect(P.isFunction(extended.sessionCount)).toBe(true);
+    expect(Predicate.isFunction(extended.sessionCount)).toBe(true);
     expect(await extended.sessionCount()).toBe(1);
     // Core methods are still present.
-    expect(P.isFunction(extended.signOut)).toBe(true);
+    expect(Predicate.isFunction(extended.signOut)).toBe(true);
   });
 
   it("plugin receives mutating context that notifies the session observers", async () => {

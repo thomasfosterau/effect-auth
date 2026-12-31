@@ -13,7 +13,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
@@ -33,7 +33,7 @@ const sqlError = (cause: unknown, message: string, operation: string): SqlError.
 
 /** The rows of a D1 result envelope (`all()`, or one entry of `batch()`). */
 const resultRows = (result: { readonly results?: unknown } | undefined): ReadonlyArray<unknown> =>
-  Arr.isArray(result?.results) ? result.results : [];
+  Array.isArray(result?.results) ? result.results : [];
 
 /** Run one provider statement with the captured runtime context; a failed statement is a `SqlError`. */
 type Run = <A>(
@@ -64,7 +64,7 @@ const makeConnection = (
       const statements = tx === undefined ? [] : tx.pending.splice(0);
       if (tx !== undefined) tx.savepoints = tx.savepoints.map(([name]) => [name, 0] as const);
       if (last !== undefined) statements.push(last);
-      return Arr.match(statements, {
+      return Array.match(statements, {
         onEmpty: () => Effect.succeed([]),
         onNonEmpty: (batch) =>
           // One statement needs no batch; `last`'s rows are the last result's.
@@ -74,7 +74,7 @@ const makeConnection = (
                 Effect.map((results) =>
                   last === undefined
                     ? []
-                    : resultRows(Arr.last(results).pipe(Option.getOrUndefined)),
+                    : resultRows(Array.last(results).pipe(Option.getOrUndefined)),
                 ),
               ),
       });
@@ -92,7 +92,7 @@ const makeConnection = (
       }
       const savepoint = SAVEPOINT.exec(sql);
       if (savepoint !== null) {
-        const name = Arr.get(savepoint, 2);
+        const name = Array.get(savepoint, 2);
         if (Option.isNone(name)) return Effect.die("SAVEPOINT match has no name");
         tx.savepoints.push([name.value, tx.pending.length]);
         return Effect.succeed([]);

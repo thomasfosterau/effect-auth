@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Auth from "./index.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
@@ -41,7 +41,9 @@ describe("static service layers", () => {
         deleteByUserId: () => Effect.void,
         listByUserId: (userId) =>
           Effect.sync(() =>
-            Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+            Array.fromIterable(MutableHashMap.values(sessions)).filter(
+              (value) => value.userId === userId,
+            ),
           ),
       };
 
@@ -70,6 +72,7 @@ describe("static service layers", () => {
         const manager = yield* Auth.SessionService.SessionService;
         const session = yield* manager.createSession(user.id);
         const validated = yield* manager.validateSession(session.token);
+
         return validated;
       }).pipe(Effect.provide(layer));
 
@@ -89,7 +92,7 @@ describe("static service layers", () => {
       };
       const store: typeof Auth.User.UserServiceStore.Service = {
         get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
-        update: (u) => Effect.succeed(u),
+        update: (input) => Effect.succeed(input),
         updateProfile: () => Effect.succeedNone,
         updateAttributes: () => Effect.succeedNone,
         delete: () => Effect.void,

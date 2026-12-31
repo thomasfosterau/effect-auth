@@ -457,6 +457,7 @@ export const make = (
           "magic-link",
           options?.sessionAttributes,
         );
+
         return { user, ...issued } satisfies MagicLinkResult;
       }, reportFailure),
     };

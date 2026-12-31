@@ -563,6 +563,7 @@ export const make = (
           onFailure: (error) =>
             new EmailOtpError({ message: `Failed to send OTP to ${email}`, cause: error }),
         });
+
         return { attemptId } satisfies EmailOtpSent;
       }),
 
@@ -612,6 +613,7 @@ export const make = (
           "email-otp",
           options?.sessionAttributes,
         );
+
         return { user, ...issued } satisfies EmailOtpAuthResult;
       }, reportFailure),
 

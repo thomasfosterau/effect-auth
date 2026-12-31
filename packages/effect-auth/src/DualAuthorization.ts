@@ -5,15 +5,15 @@
  *
  * @since 0.13.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { SecureRandom } from "effect/crypto";
 import {
@@ -162,7 +162,9 @@ export const applyApproval = (
 ): Option.Option<DualAuthorizationRequest> =>
   request.status === "pending" &&
   DateTime.isGreaterThanOrEqualTo(request.expiresAt, now) &&
-  !Arr.some(request.approvals, (existing) => Entity.refEquals(existing.approver, approval.approver))
+  !Array.some(request.approvals, (existing) =>
+    Entity.refEquals(existing.approver, approval.approver),
+  )
     ? Option.some({ ...request, approvals: [...request.approvals, approval] })
     : Option.none();
 
@@ -280,7 +282,7 @@ export { DUAL_AUTHORIZATION_CONTEXT_KEYS };
 const withoutReservedKeys = (
   context: Readonly<Record<string, Entity.AttributeValue>>,
 ): Readonly<Record<string, Entity.AttributeValue>> =>
-  R.filter(context, (_, key) => !Arr.contains(DUAL_AUTHORIZATION_CONTEXT_KEYS, key));
+  Record.filter(context, (_, key) => !Array.contains(DUAL_AUTHORIZATION_CONTEXT_KEYS, key));
 
 /**
  * The context a held request adds to the decisions about it: the request's
@@ -294,8 +296,8 @@ export const approvalContext = (request: DualAuthorizationRequest) => ({
   dualAuthorizationRequest: request.id,
   requester: Entity.entityValue(request.requester),
   requestedAction: Entity.entityValue(request.action),
-  approvers: Arr.map(request.approvals, (approval) => Entity.entityValue(approval.approver)),
-  approvals: Arr.map(request.approvals, (approval) =>
+  approvers: Array.map(request.approvals, (approval) => Entity.entityValue(approval.approver)),
+  approvals: Array.map(request.approvals, (approval) =>
     definedKeys({
       approver: Entity.entityValue(approval.approver),
       approvedAt: DateTime.toEpochMillis(approval.approvedAt),
@@ -372,7 +374,7 @@ export class DualAuthorizationService extends Context.Service<
 }
 
 const toAction = (action: Entity.EntityRef | string): Entity.EntityRef =>
-  P.isString(action) ? Entity.ref("Action", action) : action;
+  Predicate.isString(action) ? Entity.ref("Action", action) : action;
 
 const refused = (code: DualAuthorizationError["code"], message: string) =>
   new DualAuthorizationError({ code, message });
@@ -391,7 +393,7 @@ const explain = (
         : DateTime.isLessThan(request.expiresAt, now)
           ? refused("EXPIRED", "The request has expired")
           : principal !== undefined &&
-              Arr.some(request.approvals, (approval) =>
+              Array.some(request.approvals, (approval) =>
                 Entity.refEquals(approval.approver, principal),
               )
             ? refused("ALREADY_APPROVED", "You have already approved this request")
@@ -475,6 +477,7 @@ const make = (
         if (request.status !== "pending" || DateTime.isLessThan(request.expiresAt, now)) {
           return yield* refuse(principal, request, explain(found, now));
         }
+
         return request;
       });
 
@@ -521,6 +524,7 @@ const make = (
           );
         }
         yield* report({ step, principal: settlement.decidedBy, request: settled.value });
+
         return settled.value;
       });
 
@@ -540,6 +544,7 @@ const make = (
           approvals: [],
         });
         yield* report({ step: "requested", principal: requester, request: created });
+
         return created;
       }),
 
@@ -566,7 +571,9 @@ const make = (
             refused("SELF_APPROVAL", "The requester cannot approve their own request"),
           );
         }
-        if (Arr.some(request.approvals, (a) => Entity.refEquals(a.approver, approver))) {
+        if (
+          Array.some(request.approvals, (approval) => Entity.refEquals(approval.approver, approver))
+        ) {
           return yield* refuse(approver, request, explain(Option.some(request), now, approver));
         }
         yield* decide(request, approveAction);
@@ -580,11 +587,13 @@ const make = (
             approvedAt: now,
             authenticationMethods: Option.match(proof, {
               onNone: () => [],
-              onSome: (p) => p.methods,
+              onSome: (sessionAuthentication) => sessionAuthentication.methods,
             }),
             ...Option.match(proof, {
               onNone: () => ({}),
-              onSome: (p) => ({ authenticatedAt: DateTime.makeUnsafe(p.at) }),
+              onSome: (sessionAuthentication) => ({
+                authenticatedAt: DateTime.makeUnsafe(sessionAuthentication.at),
+              }),
             }),
           },
           now,
@@ -598,6 +607,7 @@ const make = (
           );
         }
         yield* report({ step: "approved", principal: approver, request: approved.value });
+
         return approved.value;
       }),
 

@@ -9,8 +9,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as MutableHashMap from "effect/MutableHashMap";
 import type * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import { SecureRandom } from "effect/crypto";
 import { vi } from "vite-plus/test";
 import type * as Types from "../Types.ts";
@@ -25,7 +25,7 @@ export const observable = (
         readonly failure: { readonly _tag: string; readonly message: string };
       },
 ) =>
-  P.isTagged(result, "Failure")
+  Predicate.isTagged(result, "Failure")
     ? { _tag: "Failure", error: result.failure._tag, message: result.failure.message }
     : { _tag: "Success" };
 
@@ -113,14 +113,16 @@ export const runVerifySequence = <
     }
     const tries = sequence === "wrong codes" ? options.maxAttempts + 1 : 2;
     const attempts = yield* Effect.forEach(
-      Arr.makeBy(tries, () => options.verify),
+      Array.makeBy(tries, () => options.verify),
       (verify) =>
         Effect.gen(function* () {
           const result = yield* Effect.result(verify);
+
           return { answer: observable(result), record: yield* record };
         }),
       { concurrency: 1 },
     );
+
     return [sent, ...attempts];
   });
 

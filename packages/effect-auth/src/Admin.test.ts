@@ -11,10 +11,10 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   AdminUserStore,
@@ -100,7 +100,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -128,8 +130,8 @@ const userServiceStore = {
 /** Earliest email identifier value for a user, mirroring how a SQL store
  * would resolve the email-of-record from its identifier records. */
 const emailOf = (userId: string): string =>
-  Arr.sort(
-    Array.from(MutableHashMap.values(identifiers)).filter(
+  Array.sort(
+    globalThis.Array.from(MutableHashMap.values(identifiers)).filter(
       (identifier) => identifier.userId === userId && identifier.type === "email",
     ),
     Order.mapInput(Order.Number, (identifier: Identifier) =>
@@ -138,17 +140,17 @@ const emailOf = (userId: string): string =>
   )[0]?.value ?? "";
 
 /** `localeCompare` as an `Order`. */
-const localeOrder = Order.make<string>((a, b) => {
-  const c = a.localeCompare(b);
-  return c < 0 ? -1 : c > 0 ? 1 : 0;
+const localeOrder = Order.make<string>((left, right) => {
+  const localeCompareValue = left.localeCompare(right);
+  return localeCompareValue < 0 ? -1 : localeCompareValue > 0 ? 1 : 0;
 });
 
 const adminUserStore = {
   listUsers: (query: ListUsersQuery) =>
     Effect.sync(() => {
       const search = query.searchEmail?.toLowerCase();
-      const matching = Arr.sort(
-        Array.from(MutableHashMap.values(users)).filter((user) =>
+      const matching = Array.sort(
+        globalThis.Array.from(MutableHashMap.values(users)).filter((user) =>
           search ? emailOf(user.id).toLowerCase().includes(search) : true,
         ),
         Order.mapInput(localeOrder, (user: User) => emailOf(user.id)),
@@ -267,7 +269,7 @@ const sessionOf = (user: User, attributes: Attributes = {}): Session => {
 const expectAdminErrors = (
   outcomes: ReadonlyArray<Result.Result<unknown, { readonly _tag: string }>>,
 ) =>
-  Arr.forEach(outcomes, (outcome) => {
+  Array.forEach(outcomes, (outcome) => {
     assert(Result.isFailure(outcome));
     expect(outcome.failure._tag).toBe("AdminError");
   });
@@ -334,6 +336,7 @@ describe("AdminService", () => {
             service.setUserPassword(regular, "user-2", "newpass"),
           );
           const listSessions = yield* Effect.result(service.listUserSessions(regular, "user-2"));
+
           return {
             list,
             setRole,
@@ -348,9 +351,9 @@ describe("AdminService", () => {
         }),
       );
 
-      Arr.forEach(R.values(result), (outcome) => {
+      Array.forEach(Record.values(result), (outcome) => {
         expect(outcome._tag).toBe("Failure");
-        assert(P.isTagged(outcome, "Failure"));
+        assert(Predicate.isTagged(outcome, "Failure"));
         expect(outcome.failure._tag).toBe("AdminError");
       });
     }),
@@ -411,6 +414,7 @@ describe("AdminService", () => {
       const testContext = yield* Effect.promise(() => makeTestContext());
       const outcomes = yield* Effect.gen(function* () {
         const service = yield* Admin.make({ requireSecondFactor: true });
+
         return {
           admins: yield* Effect.forEach(
             [enrolled, pending, none, regular],
@@ -430,7 +434,7 @@ describe("AdminService", () => {
         Result.match(outcome, {
           onSuccess: () => "allowed",
           onFailure: (error) =>
-            P.isTagged(error, "AdminError") ? (error.code ?? "not-admin") : error._tag,
+            Predicate.isTagged(error, "AdminError") ? (error.code ?? "not-admin") : error._tag,
         }),
       );
       expect(codes).toStrictEqual([
@@ -514,7 +518,7 @@ describe("AdminService", () => {
     const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
     const roles = Ladder.make(["user", "admin"]);
 
-    await Arr.reduce(
+    await Array.reduce(
       [
         { email: "a@example.com", role: "root" },
         { email: "b@example.com", attributes: { role: "root" } },
@@ -585,7 +589,7 @@ describe("AdminService", () => {
 
       expect(banned.attributes["banReason"]).toBe("No reason");
       const banExpires = banned.attributes["banExpires"];
-      assert(P.isNumber(banExpires));
+      assert(Predicate.isNumber(banExpires));
       expect(banExpires).toBeGreaterThan(DateTime.toEpochMillis(yield* DateTime.now));
       expect(yield* isBanned(banned)).toBe(true);
     }),
@@ -604,6 +608,7 @@ describe("AdminService", () => {
         const before = yield* isBanned(user);
         yield* TestClock.setTime(10_000);
         const at = yield* isBanned(user);
+
         return { before, at };
       }).pipe(Effect.provide(TestClock.layer()));
       expect(result).toEqual({ before: true, at: false });
@@ -625,6 +630,7 @@ describe("AdminService", () => {
           const bannedPermanent = yield* isBanned(permanent);
 
           const unbanned = yield* service.unbanUser(admin, "user-1");
+
           return { bannedWhileExpired, bannedPermanent, unbanned };
         }),
       );
@@ -754,11 +760,11 @@ describe("AdminService", () => {
           testContext,
         ).pipe(Effect.provide(Hooks.Default));
 
-        expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual(["key-user-2"]);
-        expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual(["token-user-2"]);
+        expect(Array.fromIterable(MutableHashMap.keys(keys))).toEqual(["key-user-2"]);
+        expect(Array.fromIterable(MutableHashMap.keys(tokens))).toEqual(["token-user-2"]);
         expect(Option.isNone(yield* consentStore.get("user-1", "client"))).toBe(true);
         expect(Option.isNone(yield* consentStore.get("user-2", "client"))).toBe(false);
-        expect(Arr.fromIterable(MutableHashMap.keys(grants))).toEqual(["device-user-2"]);
+        expect(Array.fromIterable(MutableHashMap.keys(grants))).toEqual(["device-user-2"]);
       }),
   );
 
@@ -803,7 +809,7 @@ describe("AdminService", () => {
         }),
       );
 
-      const remaining = Array.from(MutableHashMap.values(sessions));
+      const remaining = globalThis.Array.from(MutableHashMap.values(sessions));
       expect(remaining).toHaveLength(1);
       const [session] = remaining;
       assert(session !== undefined);
@@ -829,7 +835,7 @@ describe("AdminService", () => {
       expect(session.userId).toBe("user-1");
       expect(session.attributes["impersonatedBy"]).toBe("admin-1");
       const impersonationExpiresAt = session.attributes["impersonationExpiresAt"];
-      assert(P.isNumber(impersonationExpiresAt));
+      assert(Predicate.isNumber(impersonationExpiresAt));
       expect(impersonationExpiresAt).toBeGreaterThanOrEqual(before + 15 * 60 * 1000);
       // The session itself ends at the deadline, not at the normal lifetime.
       expect(DateTime.toEpochMillis(session.expiresAt)).toBe(impersonationExpiresAt);
@@ -860,6 +866,7 @@ describe("AdminService", () => {
           // The admin signs out of their own session.
           yield* sessionService.invalidateSession(own.token);
           const after = yield* Effect.flip(sessionService.validateSession(impersonation.token));
+
           return { impersonation, during, after };
         }),
       );
@@ -1014,6 +1021,7 @@ describe("AdminService", () => {
             service.stopImpersonating(sessionOf(admin), "token-admin-1"),
           );
           yield* service.stopImpersonating(issued.session, issued.token);
+
           return { issued, wrongToken, notImpersonation };
         }),
         testContext,
@@ -1061,7 +1069,7 @@ describe("AdminService", () => {
       );
 
       // Minimal user: the primary email identifier is claimed (unverified by default)
-      const minimalEmail = Array.from(MutableHashMap.values(identifiers)).find(
+      const minimalEmail = globalThis.Array.from(MutableHashMap.values(identifiers)).find(
         (id) => id.type === "email" && id.value === "alice@example.com",
       );
       expect(minimalEmail?.userId).toBe(result.minimal.id);
@@ -1080,7 +1088,7 @@ describe("AdminService", () => {
       );
 
       // Identifier records created: the primary email plus the extra username
-      const idents = Array.from(MutableHashMap.values(identifiers)).filter(
+      const idents = globalThis.Array.from(MutableHashMap.values(identifiers)).filter(
         (id) => id.userId === result.full.id,
       );
       expect(idents).toHaveLength(2);
@@ -1132,11 +1140,12 @@ describe("AdminService", () => {
           const duplicate = yield* Effect.result(
             service.createUser(admin, { email: "Taken@Example.com" }),
           );
+
           return { created, duplicate };
         }),
       );
 
-      const claimed = Array.from(MutableHashMap.values(identifiers)).find(
+      const claimed = globalThis.Array.from(MutableHashMap.values(identifiers)).find(
         (identifier) => identifier.userId === result.created.id,
       );
       expect(claimed?.value).toBe("carol@example.com");
@@ -1176,11 +1185,12 @@ describe("AdminService", () => {
                 identifiers: [{ type: "email", value: "Taken@Example.com" }],
               }),
             );
+
             return { created, duplicate };
           }),
       );
 
-      const values = Array.from(MutableHashMap.values(identifiers))
+      const values = globalThis.Array.from(MutableHashMap.values(identifiers))
         .filter((identifier) => identifier.userId === result.created.id)
         .map((identifier) => [identifier.type, identifier.value]);
       expect(values).toEqual([
@@ -1214,7 +1224,7 @@ describe("AdminService", () => {
       expect(result._tag).toBe("Failure");
       expect(MutableHashMap.size(users)).toBe(usersBefore);
       expect(
-        Array.from(MutableHashMap.values(identifiers)).some(
+        globalThis.Array.from(MutableHashMap.values(identifiers)).some(
           (identifier) => identifier.value === "frank@example.com",
         ),
       ).toBe(false);
@@ -1285,10 +1295,14 @@ describe("AdminService", () => {
           "owner-hash",
         );
         expect(
-          Array.from(MutableHashMap.values(identifiers)).filter((i) => i.userId === owner.id),
+          globalThis.Array.from(MutableHashMap.values(identifiers)).filter(
+            (item) => item.userId === owner.id,
+          ),
         ).toEqual([ownerEmail]);
         expect(
-          Array.from(MutableHashMap.values(identifiers)).some((i) => i.value === "attacker"),
+          globalThis.Array.from(MutableHashMap.values(identifiers)).some(
+            (item) => item.value === "attacker",
+          ),
         ).toBe(false);
       }),
   );
@@ -1344,12 +1358,13 @@ describe("AdminService", () => {
 
           // With revoke: user-1's sessions are revoked, user-2's remain
           yield* service.setUserPassword(admin, "user-1", "pass2", { revokeOtherSessions: true });
+
           return { afterNoRevoke };
         }),
       );
 
       expect(MutableHashMap.size(sessions)).toBe(1);
-      const remaining = Array.from(MutableHashMap.values(sessions));
+      const remaining = globalThis.Array.from(MutableHashMap.values(sessions));
       expect(remaining[0]?.userId).toBe("user-2");
     }),
   );
@@ -1416,10 +1431,11 @@ describe("AdminService", () => {
 
       // Only non-expired sessions for user-1 are returned
       expect(result.length).toBe(2);
-      expect(result.every((s) => s.userId === "user-1")).toBe(true);
+      expect(result.every((state) => state.userId === "user-1")).toBe(true);
       expect(
         result.every(
-          (s) => DateTime.toEpochMillis(s.expiresAt) > DateTime.toEpochMillis(DateTime.nowUnsafe()),
+          (state) =>
+            DateTime.toEpochMillis(state.expiresAt) > DateTime.toEpochMillis(DateTime.nowUnsafe()),
         ),
       ).toBe(true);
     }),
@@ -1459,6 +1475,7 @@ describe("AdminService", () => {
             limit: 1,
             offset: 3,
           });
+
           return { all, page, searched, searchedPage };
         }),
       );

@@ -7,10 +7,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
 import { UserNotFoundError } from "./Errors.ts";
@@ -143,13 +143,16 @@ const makeStores = () => {
 
   const userStore: typeof OAuthUserStore.Service = {
     getUser: (userId) => {
-      const u = Option.getOrUndefined(MutableHashMap.get(users, userId));
-      return u ? Effect.succeed(u) : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
+      const orUndefined = Option.getOrUndefined(MutableHashMap.get(users, userId));
+      return orUndefined
+        ? Effect.succeed(orUndefined)
+        : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
     },
     createUser: (input) =>
       Effect.gen(function* () {
         createdWith.push(input.identifier);
         const now = yield* DateTime.now;
+
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -170,6 +173,7 @@ const makeStores = () => {
     createSession: (userId) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+
         return {
           session: {
             id: `s-${userId}`,
@@ -245,6 +249,7 @@ describe("GoogleOneTapService", () => {
             signCredential(validClaims({ nonce: hashNonce(nonce2) })),
             nonce2,
           );
+
           return { first: firstSignIn, second: secondSignIn };
         }).pipe(Effect.provide(layer)),
       ),
@@ -397,7 +402,7 @@ describe("GoogleOneTapService", () => {
           ),
         );
         expect(errors).toHaveLength(cases.length);
-        Arr.forEach(errors, (err) => expect(err).toBeInstanceOf(GoogleOneTapError));
+        Array.forEach(errors, (err) => expect(err).toBeInstanceOf(GoogleOneTapError));
       }),
   );
 
@@ -571,6 +576,7 @@ describe("GoogleOneTapService", () => {
         const expiredResult = yield* Effect.flip(
           service.signIn(credential, nonce).pipe(Effect.provide(layer)),
         );
+
         return { atExpiry: atExpiryResult, expired: expiredResult };
       }).pipe(
         Effect.ensuring(
@@ -617,8 +623,10 @@ const makeHttpFixture = () => {
 
   const oauthUserStore: typeof OAuthUserStore.Service = {
     getUser: (userId) => {
-      const u = Option.getOrUndefined(MutableHashMap.get(usersById, userId));
-      return u ? Effect.succeed(u) : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
+      const orUndefined = Option.getOrUndefined(MutableHashMap.get(usersById, userId));
+      return orUndefined
+        ? Effect.succeed(orUndefined)
+        : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
     },
     createUser: (input) =>
       Effect.sync(() => {
@@ -646,9 +654,11 @@ const makeHttpFixture = () => {
     delete: () => Effect.void,
   };
   const sessionStore: typeof SessionStore.Service = {
-    create: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    create: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     get: (id: string) => Effect.sync(() => MutableHashMap.get(sessions, id)),
-    update: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    update: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
       memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
@@ -750,7 +760,7 @@ describe("HTTP Google One Tap endpoint", () => {
       expect(res.headers.get("cache-control")).toBe("no-store");
       const body = yield* Effect.promise(() => jsonBody(res, NonceDocument));
       expect(body.data.type).toBe("google-one-tap-nonces");
-      expect(P.isString(body.data.id)).toBe(true);
+      expect(Predicate.isString(body.data.id)).toBe(true);
       expect(body.data.id.length).toBeGreaterThan(0);
     }),
   );
@@ -775,8 +785,10 @@ describe("HTTP Google One Tap endpoint", () => {
     );
     expect(body.included[0]?.attributes.email).toBe("alice@gmail.test");
     const cookies = res.headers.getSetCookie();
-    expect(cookies.some((c) => c.startsWith("conduit_session="))).toBe(true);
-    expect(cookies.some((c) => c.startsWith("conduit_session_last_method=google"))).toBe(true);
+    expect(cookies.some((cooky) => cooky.startsWith("conduit_session="))).toBe(true);
+    expect(cookies.some((cooky) => cooky.startsWith("conduit_session_last_method=google"))).toBe(
+      true,
+    );
   });
 
   it("answers 401 for an invalid credential", async () => {

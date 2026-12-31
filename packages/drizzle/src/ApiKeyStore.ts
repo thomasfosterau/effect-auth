@@ -10,8 +10,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type ApiKeyColumns,
@@ -36,7 +36,7 @@ const fromColumn = (date: Date | null): DateTime.Utc | null =>
 
 /** The optional fields of a row, `NULL`s dropped. */
 const optionalFields = (row: ApiKeyRow): Partial<Auth.ApiKey.ApiKey> =>
-  R.filter(
+  Record.filter(
     {
       name: row.name,
       prefix: row.prefix,
@@ -122,7 +122,7 @@ export const make = (
 
     const one = (label: string, where: ReturnType<typeof eq>) =>
       query(label, (db) => db.select(column).from(table).where(where).limit(1).execute()).pipe(
-        Effect.map((rows) => Option.map(Arr.head(rows), toApiKey)),
+        Effect.map((rows) => Option.map(Array.head(rows), toApiKey)),
       );
 
     return {
@@ -191,6 +191,7 @@ export const make = (
                 .execute(),
             ),
           );
+
           return matched > 0
             ? yield* one("apiKey.recordUse.read", eq(column.id, id))
             : Option.none<Auth.ApiKey.ApiKey>();

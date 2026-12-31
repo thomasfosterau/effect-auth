@@ -2,7 +2,7 @@ import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -250,7 +250,7 @@ describe("DPoP-bound tokens (RFC 9449)", () => {
         (dpopProof) =>
           Effect.match(exchange(service, client.clientId, { dpopProof }), {
             onSuccess: () => "succeeded",
-            onFailure: (error) => (P.hasProperty(error, "error") ? error.error : "other"),
+            onFailure: (error) => (Predicate.hasProperty(error, "error") ? error.error : "other"),
           }),
         { concurrency: 1 },
       );

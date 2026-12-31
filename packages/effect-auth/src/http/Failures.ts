@@ -26,9 +26,9 @@ import { type ScimError } from "../Scim.ts";
  * @internal
  */
 export const internalServerError = (
-  e: Cause.YieldableError,
+  error: Cause.YieldableError,
 ): Effect.Effect<never, S.InternalServerError> =>
-  Effect.logError("[effect-auth] internal error", e).pipe(
+  Effect.logError("[effect-auth] internal error", error).pipe(
     Effect.flatMap(() =>
       Effect.fail(new S.InternalServerError({ message: "Internal server error" })),
     ),
@@ -43,8 +43,8 @@ export const oidcProviderFailures = <A, R>(
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   effect.pipe(
     Effect.catchTags({
-      OidcProviderError: (e) => detailedBadRequestFor(e),
-      AuthError: (e) => internalServerError(e),
+      OidcProviderError: (error) => detailedBadRequestFor(error),
+      AuthError: (error) => internalServerError(error),
     }),
   );
 
@@ -57,41 +57,41 @@ export const oidcCallerFailures = <A, R>(
 ): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
   effect.pipe(
     Effect.catchTags({
-      ImpersonationForbiddenError: (e) => forbiddenFor(e),
-      OidcProviderError: (e) => detailedBadRequestFor(e),
-      AuthError: (e) => internalServerError(e),
+      ImpersonationForbiddenError: (error) => forbiddenFor(error),
+      OidcProviderError: (error) => detailedBadRequestFor(error),
+      AuthError: (error) => internalServerError(error),
     }),
   );
 
 /** Fail with `403`, the message resolved through the message catalogue. */
-export const forbiddenFor = (e: { readonly code: string; readonly message: string }) =>
-  resolveMessage(e.code, e.message).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.Forbidden({ message, code: e.code }))),
+export const forbiddenFor = (entry: { readonly code: string; readonly message: string }) =>
+  resolveMessage(entry.code, entry.message).pipe(
+    Effect.flatMap((message) => Effect.fail(new S.Forbidden({ message, code: entry.code }))),
   );
 
 /** Fail with `400`, the message resolved through the message catalogue. */
-export const badRequestFor = (e: { readonly code: string; readonly message: string }) =>
-  resolveMessage(e.code, e.message).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
+export const badRequestFor = (entry: { readonly code: string; readonly message: string }) =>
+  resolveMessage(entry.code, entry.message).pipe(
+    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: entry.code }))),
   );
 
 /**
  * {@link badRequestFor} for an error whose own message may name what was wrong
  * (a refused redirect URI, an endpoint): the catalogue gets it as `detail`.
  */
-export const detailedBadRequestFor = (e: { readonly code: string; readonly message: string }) =>
-  resolveMessage(e.code, e.message, { detail: e.message }).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
+export const detailedBadRequestFor = (entry: { readonly code: string; readonly message: string }) =>
+  resolveMessage(entry.code, entry.message, { detail: entry.message }).pipe(
+    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: entry.code }))),
   );
 
 /** A password the policy refuses: `400`, the message resolved with its parameters. */
-export const passwordPolicyFailure = (e: {
+export const passwordPolicyFailure = (entry: {
   readonly code: string;
   readonly message: string;
   readonly params?: Readonly<Record<string, string | number>>;
 }) =>
-  resolveMessage(e.code, e.message, e.params).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
+  resolveMessage(entry.code, entry.message, entry.params).pipe(
+    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: entry.code }))),
   );
 
 /**
@@ -101,8 +101,8 @@ export const passwordPolicyFailure = (e: {
  * session validation meets, answered there as `401`).
  */
 export const hookFailures = {
-  RateLimitError: (e: { readonly code: string; readonly message: string }) =>
-    Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code })),
+  RateLimitError: (entry: { readonly code: string; readonly message: string }) =>
+    Effect.fail(new S.TooManyRequests({ message: entry.message, code: entry.code })),
   AccountLockedError: forbiddenFor,
   UserBannedError: forbiddenFor,
   SessionLimitError: forbiddenFor,
@@ -114,23 +114,23 @@ export const hookFailures = {
 };
 
 /** A code or link that does not verify: `400`, uniformly (anti-enumeration). */
-export const invalidCode = (e: { readonly message: string }) =>
-  Effect.fail(new S.BadRequest({ message: e.message }));
+export const invalidCode = (entry: { readonly message: string }) =>
+  Effect.fail(new S.BadRequest({ message: entry.message }));
 
 // A failed second factor is a failed authentication attempt: `401`.
-export const secondFactorRejected = (e: { readonly message: string }) =>
-  Effect.fail(new S.Unauthorized({ message: e.message }));
+export const secondFactorRejected = (entry: { readonly message: string }) =>
+  Effect.fail(new S.Unauthorized({ message: entry.message }));
 
-export const resendTooSoon = (e: { readonly code: string; readonly message: string }) =>
-  Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code }));
+export const resendTooSoon = (entry: { readonly code: string; readonly message: string }) =>
+  Effect.fail(new S.TooManyRequests({ message: entry.message, code: entry.code }));
 
 /** How a redeemed account token's refusals answer: `400`, or `500` for a fault. */
 export const accountTokenRefusals = {
-  AccountTokenError: (e: AccountTokenError) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
-  UserNotFoundError: (e: UserNotFoundError) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
-  AuthError: (e: AuthError) => internalServerError(e),
+  AccountTokenError: (error: AccountTokenError) =>
+    Effect.fail(new S.BadRequest({ message: error.message })),
+  UserNotFoundError: (error: UserNotFoundError) =>
+    Effect.fail(new S.BadRequest({ message: error.message })),
+  AuthError: (error: AuthError) => internalServerError(error),
 };
 
 /**
@@ -141,8 +141,8 @@ export const accountTokenRefusals = {
  */
 export const passwordGuardFailures = {
   ...hookFailures,
-  InvalidCredentialsError: (e: { readonly message: string }) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
+  InvalidCredentialsError: (entry: { readonly message: string }) =>
+    Effect.fail(new S.BadRequest({ message: entry.message })),
   HashingError: internalServerError,
   AuthError: internalServerError,
 };
@@ -154,9 +154,12 @@ export const storeFailure = <A, E extends Cause.YieldableError, R>(
 
 /** The `catchTags` cases of {@link asAdmin}. */
 export const adminFailures = {
-  AdminError: (e: AdminError) =>
+  AdminError: (error: AdminError) =>
     Effect.fail(
-      new S.Forbidden({ message: e.message, ...(e.code !== undefined && { code: e.code }) }),
+      new S.Forbidden({
+        message: error.message,
+        ...(error.code !== undefined && { code: error.code }),
+      }),
     ),
   UserNotFoundError: accountTokenRefusals.UserNotFoundError,
   AuthError: accountTokenRefusals.AuthError,
@@ -193,9 +196,9 @@ const scimConflict = (detail: string): S.ScimConflict =>
  * reach the IdP. The SCIM mirror of {@link internalServerError}.
  */
 export const scimInternalError = (
-  e: ScimError | Errors.AuthError,
+  error: ScimError | Errors.AuthError,
 ): Effect.Effect<never, S.ScimInternalError> =>
-  Effect.logError("[effect-auth] internal error", e).pipe(
+  Effect.logError("[effect-auth] internal error", error).pipe(
     Effect.flatMap(() =>
       Effect.fail(
         new S.ScimInternalError({
@@ -209,15 +212,15 @@ export const scimInternalError = (
 
 /** Translate a core {@link ScimError} into the wire body its status calls for. */
 export const scimFailure = (
-  e: ScimError,
+  error: ScimError,
 ): Effect.Effect<
   never,
   S.ScimBadRequest | S.ScimUnauthorized | S.ScimNotFound | S.ScimConflict | S.ScimInternalError
 > =>
-  Match.value(e.status).pipe(
-    Match.when(400, () => Effect.fail(scimBadRequest(e.message, e.scimType))),
-    Match.when(401, () => Effect.fail(scimUnauthorized(e.message))),
-    Match.when(404, () => Effect.fail(scimNotFound(e.message))),
-    Match.when(409, () => Effect.fail(scimConflict(e.message))),
-    Match.orElse(() => scimInternalError(e)),
+  Match.value(error.status).pipe(
+    Match.when(400, () => Effect.fail(scimBadRequest(error.message, error.scimType))),
+    Match.when(401, () => Effect.fail(scimUnauthorized(error.message))),
+    Match.when(404, () => Effect.fail(scimNotFound(error.message))),
+    Match.when(409, () => Effect.fail(scimConflict(error.message))),
+    Match.orElse(() => scimInternalError(error)),
   );

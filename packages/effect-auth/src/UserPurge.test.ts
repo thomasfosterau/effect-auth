@@ -7,7 +7,7 @@
 import { sha256Hex } from "./testing/Sha256.ts";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -94,14 +94,19 @@ const memoryOrganizations = (): OrganizationStoresImplementation => {
     createMember: (member) => Effect.sync(() => ((members = [...members, member]), member)),
     getMember: (organizationId, userId) =>
       Effect.sync(() =>
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
     getMemberById: notUsed,
     updateMember: notUsed,
-    deleteMember: (id) => Effect.sync(() => void (members = members.filter((m) => m.id !== id))),
+    deleteMember: (id) =>
+      Effect.sync(() => void (members = members.filter((member) => member.id !== id))),
     listMembersByOrganization: (organizationId) =>
-      Effect.sync(() => members.filter((m) => m.organizationId === organizationId)),
-    listMembersByUser: (userId) => Effect.sync(() => members.filter((m) => m.userId === userId)),
+      Effect.sync(() => members.filter((member) => member.organizationId === organizationId)),
+    listMembersByUser: (userId) =>
+      Effect.sync(() => members.filter((member) => member.userId === userId)),
     countMembersByOrganization: notUsed,
     createInvitation: notUsed,
     getInvitation: notUsed,
@@ -120,15 +125,15 @@ const memoryOrganizations = (): OrganizationStoresImplementation => {
       Effect.sync(
         () =>
           void (teamMembers = teamMembers.filter(
-            (m) => !(m.teamId === teamId && m.userId === userId),
+            (teamMember) => !(teamMember.teamId === teamId && teamMember.userId === userId),
           )),
       ),
     listTeamMembers: notUsed,
     listTeamsForMember: (organizationId, userId) =>
       Effect.sync(() =>
-        Arr.filterMap(teamMembers, (m) => {
-          const team = Option.getOrUndefined(MutableHashMap.get(teams, m.teamId));
-          return m.userId === userId && team?.organizationId === organizationId
+        Array.filterMap(teamMembers, (teamMember) => {
+          const team = Option.getOrUndefined(MutableHashMap.get(teams, teamMember.teamId));
+          return teamMember.userId === userId && team?.organizationId === organizationId
             ? Result.succeed(team)
             : Result.failVoid;
         }),
@@ -309,6 +314,7 @@ const createOrganization = (name: string) =>
       metadata: {},
       createdAt: yield* DateTime.now,
     });
+
     return id;
   });
 
@@ -483,6 +489,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       userId: user.id,
       createdAt: DateTime.makeUnsafe(at),
     });
+
     return {
       organizationId,
       user,
@@ -610,6 +617,7 @@ const fixtureUser = (attributes: Types.Attributes = {}): Types.User => ({
 const seedAccounts = Effect.fn("seedAccounts")(function* (outbox: Outbox) {
   const doomed = yield* seed(fixtureUser(), "doomed@example.com", outbox);
   const bystander = yield* seed(fixtureUser(), "bystander@example.com", outbox);
+
   return { doomed, bystander, before: yield* inventory(doomed) };
 });
 
@@ -618,6 +626,7 @@ const seedAdmin = Effect.fn("seedAdmin")(function* () {
   const admin = fixtureUser({ role: "admin" });
   yield* (yield* UserServiceStore).update(admin);
   const { token } = yield* (yield* SessionService).createSession(admin.id);
+
   return { admin, token };
 });
 
@@ -663,6 +672,7 @@ describe("every path that deletes a user deletes everything the account holds", 
           Effect.gen(function* () {
             const seeded = yield* seedAccounts(outbox);
             const { token } = yield* seedAdmin();
+
             return { ...seeded, adminToken: token };
           }),
         ),
@@ -874,6 +884,7 @@ describe("the last owner of an organization that has other members is not delete
     const acme = yield* createOrganization("Acme");
     yield* addMember(acme, seeded.doomed.user.id, "owner");
     yield* addMember(acme, seeded.bystander.user.id, "member");
+
     return { ...seeded, acme, before: yield* inventory(seeded.doomed) };
   });
 
@@ -915,11 +926,11 @@ describe("the last owner of an organization that has other members is not delete
     ],
     [
       "UserService.deleteUser",
-      (userId) => Effect.flatMap(UserService, (s) => s.deleteUser(userId)),
+      (userId) => Effect.flatMap(UserService, (state) => state.deleteUser(userId)),
     ],
     [
       "AccountDeletion.deleteUser",
-      (userId) => Effect.flatMap(AccountDeletion, (s) => s.deleteUser(userId)),
+      (userId) => Effect.flatMap(AccountDeletion, (state) => state.deleteUser(userId)),
     ],
   ];
 
@@ -967,6 +978,7 @@ describe("the last owner of an organization that has other members is not delete
           Effect.gen(function* () {
             const shared = yield* seedSharedOrganization(outbox);
             const { token } = yield* seedAdmin();
+
             return { seeded: shared, adminToken: token };
           }),
         ),
@@ -1017,7 +1029,7 @@ describe("the last owner of an organization that has other members is not delete
             yield* (yield* AccountDeletion).deleteUser(seeded.doomed.user.id);
             expect(yield* inventory(seeded.doomed)).toEqual(nothing);
             const left = yield* (yield* MemberStore).listMembersByOrganization(seeded.acme);
-            expect(left.map((m) => m.role).toSorted()).toEqual(["member", "owner"]);
+            expect(left.map((member) => member.role).toSorted()).toEqual(["member", "owner"]);
           }),
         ),
       );

@@ -5,7 +5,7 @@
  *
  * @module plugins/security-notice
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -115,8 +115,8 @@ export const SecurityNoticePlugin = (config: SecurityNoticeConfig = {}) =>
       /** Every verified email address the user holds. */
       const verifiedEmails = (userId: string) =>
         Effect.map(identifiers.listByUser(userId), (held) =>
-          Arr.map(
-            Arr.filter(held, (identifier) => identifier.type === "email" && identifier.verified),
+          Array.map(
+            Array.filter(held, (identifier) => identifier.type === "email" && identifier.verified),
             (identifier) => identifier.value,
           ),
         );

@@ -35,6 +35,7 @@ export const resolveOptional = <I, S>(tag: Context.Key<I, S>, notEnabledMessage:
     if (Option.isNone(service)) {
       return yield* new S.NotFound({ message: notEnabledMessage });
     }
+
     return { service: service.value };
   });
 
@@ -100,8 +101,8 @@ export const consumeRateLimitToken = (
 ): Effect.Effect<void, S.TooManyRequests | S.InternalServerError> =>
   rateLimiter.consumeToken(key, limit).pipe(
     Effect.catchTags({
-      RateLimitError: (e) => Effect.fail(new S.TooManyRequests({ message: e.message })),
-      AuthError: (e) => internalServerError(e),
+      RateLimitError: (error) => Effect.fail(new S.TooManyRequests({ message: error.message })),
+      AuthError: (error) => internalServerError(error),
     }),
   );
 

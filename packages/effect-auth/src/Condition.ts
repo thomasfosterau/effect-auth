@@ -8,9 +8,9 @@
  * @module condition
  */
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Entity from "./Entity.ts";
@@ -182,13 +182,13 @@ export const maxNodes = 4096;
  * {@link maxDepth} + 1 times however deep the input is.
  */
 const levelsWithinBounds = (level: ReadonlyArray<unknown>, depth: number, nodes: number): boolean =>
-  Arr.match(Arr.filter(level, P.isObjectOrArray), {
+  Array.match(Array.filter(level, Predicate.isObjectOrArray), {
     onEmpty: () => true,
     onNonEmpty: (containers) => {
       const total = nodes + containers.length;
       if (depth > maxDepth || total > maxNodes) return false;
-      const children = Arr.flatMap(containers, (container) =>
-        Arr.isArray(container) ? container : R.values(container),
+      const children = Array.flatMap(containers, (container) =>
+        Array.isArray(container) ? container : Record.values(container),
       );
       return levelsWithinBounds(children, depth + 1, total);
     },
@@ -353,11 +353,11 @@ const describeOperand = (operand: Operand): string =>
 
 /** The `typeof` of an attribute value, for error messages. */
 const typeName = (value: Entity.AttributeValue): string =>
-  P.isString(value)
+  Predicate.isString(value)
     ? "string"
-    : P.isNumber(value)
+    : Predicate.isNumber(value)
       ? "number"
-      : P.isBoolean(value)
+      : Predicate.isBoolean(value)
         ? "boolean"
         : "object";
 
@@ -365,7 +365,7 @@ const typeName = (value: Entity.AttributeValue): string =>
 const attributeRecord = (
   value: Entity.AttributeValue,
 ): Option.Option<{ readonly [key: string]: Entity.AttributeValue }> =>
-  !P.isObject(value) || Entity.isEntityValue(value) ? Option.none() : Option.some(value);
+  !Predicate.isObject(value) || Entity.isEntityValue(value) ? Option.none() : Option.some(value);
 
 const resolvePath = (
   root: Entity.AttributeValue,
@@ -373,8 +373,10 @@ const resolvePath = (
   describe: string,
 ): EvalResult<Entity.AttributeValue> => {
   // Once a segment is missing (or not a record), the value stays absent.
-  const resolved = Arr.reduce(path, Option.some(root), (current, segment) =>
-    Option.flatMap(Option.flatMap(current, attributeRecord), (record) => R.get(record, segment)),
+  const resolved = Array.reduce(path, Option.some(root), (current, segment) =>
+    Option.flatMap(Option.flatMap(current, attributeRecord), (record) =>
+      Record.get(record, segment),
+    ),
   );
   return Option.match(resolved, {
     onNone: () => err(`attribute "${describe}" is absent`),
@@ -413,7 +415,7 @@ export const evaluateOperand = (
 
 const isValueArray = (
   value: Entity.AttributeValue,
-): value is ReadonlyArray<Entity.AttributeValue> => Array.isArray(value);
+): value is ReadonlyArray<Entity.AttributeValue> => globalThis.Array.isArray(value);
 
 /** Both operands of a set operator as arrays, then `test` over them. */
 const evaluateSets = (
@@ -450,12 +452,12 @@ export const evaluate = (
   Match.valueTags(condition, {
     // First error or first `false` wins; the rest are not evaluated.
     And: ({ conditions }) =>
-      Arr.reduce(conditions, ok(true), (acc, inner) =>
+      Array.reduce(conditions, ok(true), (acc, inner) =>
         acc.ok && acc.value ? evaluate(slice, request, inner) : acc,
       ),
     // First error or first `true` wins; the rest are not evaluated.
     Or: ({ conditions }) =>
-      Arr.reduce(conditions, ok(false), (acc, inner) =>
+      Array.reduce(conditions, ok(false), (acc, inner) =>
         acc.ok && !acc.value ? evaluate(slice, request, inner) : acc,
       ),
     Not: (negation): EvalResult<boolean> => {
@@ -474,19 +476,19 @@ export const evaluate = (
       if (!left.ok) return left;
       const right = evaluateOperand(slice, request, compare.right);
       if (!right.ok) return right;
-      const l = left.value;
-      const r = right.value;
-      if (!P.isNumber(l) || !P.isNumber(r)) {
+      const firstValue = left.value;
+      const secondValue = right.value;
+      if (!Predicate.isNumber(firstValue) || !Predicate.isNumber(secondValue)) {
         return err(
-          `comparison "${compare.op}" requires numbers (got ${typeName(l)} and ${typeName(r)})`,
+          `comparison "${compare.op}" requires numbers (got ${typeName(firstValue)} and ${typeName(secondValue)})`,
         );
       }
       return ok(
         Match.value(compare.op).pipe(
-          Match.when("lt", () => l < r),
-          Match.when("lte", () => l <= r),
-          Match.when("gt", () => l > r),
-          Match.when("gte", () => l >= r),
+          Match.when("lt", () => firstValue < secondValue),
+          Match.when("lte", () => firstValue <= secondValue),
+          Match.when("gt", () => firstValue > secondValue),
+          Match.when("gte", () => firstValue >= secondValue),
           Match.exhaustive,
         ),
       );
@@ -496,7 +498,7 @@ export const evaluate = (
       if (!collection.ok) return collection;
       const value = evaluateOperand(slice, request, containment.value);
       if (!value.ok) return value;
-      if (!Array.isArray(collection.value)) {
+      if (!globalThis.Array.isArray(collection.value)) {
         return err(`contains requires an array collection (got ${typeName(collection.value)})`);
       }
       return ok(collection.value.some((item) => Entity.attributeValueEquals(item, value.value)));

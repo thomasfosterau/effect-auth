@@ -1,9 +1,9 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
@@ -103,7 +103,7 @@ describe("normalizeEmail", () => {
       "bob@xn--exmple-cua.com",
       "bob@XN--EXMPLE-CUA.COM",
     ];
-    expect(Arr.dedupe(Arr.map(spellings, normalizeEmail))).toEqual(["bob@xn--exmple-cua.com"]);
+    expect(Array.dedupe(Array.map(spellings, normalizeEmail))).toEqual(["bob@xn--exmple-cua.com"]);
   });
 
   it("keeps an internationalised domain distinct from its ASCII look-alike", () => {
@@ -144,11 +144,13 @@ describe("normalizeDomain", () => {
   });
 
   it("is idempotent for every letter with a lower-case form", () => {
-    const changed = Arr.makeBy(0x1_ffff, (code) => String.fromCodePoint(code)).filter((letter) => {
-      if (letter.toLowerCase() === letter) return false;
-      const once = normalizeEmail(`a@${letter}.com`);
-      return normalizeEmail(once) !== once;
-    });
+    const changed = Array.makeBy(0x1_ffff, (code) => String.fromCodePoint(code)).filter(
+      (letter) => {
+        if (letter.toLowerCase() === letter) return false;
+        const once = normalizeEmail(`a@${letter}.com`);
+        return normalizeEmail(once) !== once;
+      },
+    );
     expect(changed).toEqual([]);
   });
 
@@ -222,7 +224,9 @@ describe("untrusted identifier properties", () => {
     [Schema.String, Schema.Literals(["normalize", "strict"])],
     ([input, policy]) => {
       const result = checkEmail(input, policy);
-      expect(Option.exists(Result.getFailure(result), (error) => !P.isString(error))).toBe(false);
+      expect(Option.exists(Result.getFailure(result), (error) => !Predicate.isString(error))).toBe(
+        false,
+      );
     },
   );
 
@@ -232,6 +236,7 @@ describe("untrusted identifier properties", () => {
     ([input, policy]) =>
       Effect.gen(function* () {
         const result = yield* Effect.result(parseEmail(input, policy));
+
         expect(
           Option.exists(
             Result.getFailure(result),

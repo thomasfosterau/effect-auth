@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { amortizedPrune } from "./AmortizedPrune.ts";
 
 describe("amortizedPrune", () => {
@@ -12,7 +12,7 @@ describe("amortizedPrune", () => {
       scans++;
       return stale;
     };
-    Arr.forEach(Arr.range(0, 2), (i) => MutableHashMap.set(map, i, true));
+    Array.forEach(Array.range(0, 2), (index) => MutableHashMap.set(map, index, true));
     prune(isStale);
     expect(scans).toBe(0);
     MutableHashMap.set(map, 3, false);
@@ -21,7 +21,7 @@ describe("amortizedPrune", () => {
     expect(MutableHashMap.size(map)).toBe(1);
     expect(scans).toBe(4);
     // Next prune waits for the floor again (max(4, 1 * 2)).
-    Arr.forEach(Arr.range(10, 11), (i) => MutableHashMap.set(map, i, false));
+    Array.forEach(Array.range(10, 11), (index) => MutableHashMap.set(map, index, false));
     prune(isStale);
     expect(scans).toBe(4);
     MutableHashMap.set(map, 12, false);

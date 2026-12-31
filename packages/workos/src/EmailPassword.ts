@@ -8,7 +8,7 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HashSet from "effect/HashSet";
@@ -159,7 +159,7 @@ export const emailPasswordLayer: Layer.Layer<
           schema: List(WireUser),
         })
         .pipe(
-          Effect.map((page) => Option.map(Arr.head(page.data), (user) => user.id)),
+          Effect.map((page) => Option.map(Array.head(page.data), (user) => user.id)),
           Effect.mapError(toAuthError),
         );
 
@@ -319,6 +319,7 @@ export const authLifecycleLayer: Layer.Layer<
     const emailPassword = yield* Auth.Email.EmailPasswordService;
     const verification = yield* Auth.Email.EmailVerificationService;
     const users = yield* Auth.UserStore.UserStore;
+
     return Auth.AuthLifecycle.AuthLifecycleService.of({
       signUp: (input) => Effect.map(emailPassword.signUp(input), answer),
       signIn: (input) =>
@@ -343,6 +344,7 @@ export const authLifecycleLayer: Layer.Layer<
             userId: result.userId,
           });
         }
+
         return { user: found.value, needsEmailVerification: false };
       }),
       // WorkOS's code is redeemed per user, through `verifyEmail`.

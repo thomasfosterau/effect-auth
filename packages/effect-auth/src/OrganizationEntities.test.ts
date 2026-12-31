@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import {
   MemberStore,
   OrganizationStore,
@@ -86,20 +86,25 @@ const teamMemberships: ReadonlyArray<{ teamId: string; userId: string }> = [
 const stores = {
   organizations: {
     getOrganizationById: (organizationId: string) =>
-      Effect.succeed(Arr.findFirst(organizations, (o) => o.id === organizationId)),
+      Effect.succeed(
+        Array.findFirst(organizations, (organization) => organization.id === organizationId),
+      ),
   },
   members: {
     listMembersByUser: (userId: string) =>
-      Effect.succeed(members.filter((m) => m.userId === userId)),
+      Effect.succeed(members.filter((member) => member.userId === userId)),
   },
   teams: {
-    getTeam: (teamId: string) => Effect.succeed(Arr.findFirst(teams, (t) => t.id === teamId)),
+    getTeam: (teamId: string) =>
+      Effect.succeed(Array.findFirst(teams, (team) => team.id === teamId)),
     listTeamsForMember: (organizationId: string, userId: string) =>
       Effect.succeed(
         teamMemberships
           .filter((tm) => tm.userId === userId)
-          .map((tm) => teams.find((t) => t.id === tm.teamId))
-          .filter((t): t is Team => t !== undefined && t.organizationId === organizationId),
+          .map((tm) => teams.find((team) => team.id === tm.teamId))
+          .filter(
+            (team): team is Team => team !== undefined && team.organizationId === organizationId,
+          ),
       ),
   },
 } satisfies OrganizationEntities.OrganizationEntityStores;

@@ -53,7 +53,7 @@ The three contracts every credential-based sign-in flow touches, over an imagina
 
 ```ts
 import { Effect, Layer } from "effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -114,7 +114,7 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
     Effect.tryPromise({
       try: () => db.query<SessionRow>("SELECT * FROM sessions WHERE id = ?", [sessionId]),
       catch: infra("session.get"),
-    }).pipe(Effect.map((rows) => Option.map(Arr.head(rows), rowToSession))),
+    }).pipe(Effect.map((rows) => Option.map(Array.head(rows), rowToSession))),
 
   update: (session) =>
     Effect.tryPromise({
@@ -171,7 +171,7 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
           ],
         ),
       catch: infra("session.touch"),
-    }).pipe(Effect.map((rows) => Option.map(Arr.head(rows), rowToSession))),
+    }).pipe(Effect.map((rows) => Option.map(Array.head(rows), rowToSession))),
 
   delete: (sessionId) =>
     Effect.tryPromise({
@@ -221,7 +221,7 @@ const userStore: typeof Auth.UserStore.UserStore.Service = {
     Effect.tryPromise({
       try: () => db.query<UserRow>("SELECT * FROM users WHERE id = ?", [userId]),
       catch: infra("user.get"),
-    }).pipe(Effect.map((rows) => Option.map(Arr.head(rows), rowToUser))),
+    }).pipe(Effect.map((rows) => Option.map(Array.head(rows), rowToUser))),
 };
 
 // ---------------------------------------------------------------------------
@@ -259,7 +259,7 @@ const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
           value,
         ]),
       catch: infra("identifier.getByValue"),
-    }).pipe(Effect.map((rows) => Option.map(Arr.head(rows), rowToIdentifier))),
+    }).pipe(Effect.map((rows) => Option.map(Array.head(rows), rowToIdentifier))),
 
   listByUser: (userId) =>
     Effect.tryPromise({
@@ -341,7 +341,7 @@ const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
         return db.query<IdentifierRow>("SELECT * FROM identifiers WHERE id = ?", [id]);
       },
       catch: infra("identifier.setVerified"),
-    }).pipe(Effect.map((rows) => Option.map(Arr.head(rows), rowToIdentifier))),
+    }).pipe(Effect.map((rows) => Option.map(Array.head(rows), rowToIdentifier))),
 
   delete: (id) =>
     Effect.tryPromise({

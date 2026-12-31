@@ -1,14 +1,14 @@
 // Integration tests: the statement verifiers and the service's attestation
 // handling, over certificates built in-process (`testing/X509Builder.ts`) and
 // the platform's crypto, with in-memory stores.
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Digest, KeyFormat, Signature } from "effect/crypto";
@@ -59,31 +59,37 @@ const concat = der.concat;
 
 type Cbor = CBORValue | ReadonlyArray<Cbor> | ReadonlyMap<string | number, Cbor>;
 
-const head = (major: number, n: number): Uint8Array => {
+const head = (major: number, count: number): Uint8Array => {
   const type = major << 5;
-  if (n < 24) return Uint8Array.of(type | n);
-  if (n < 256) return Uint8Array.of(type | 24, n);
-  if (n < 65536) return Uint8Array.of(type | 25, n >> 8, n & 0xff);
-  return Uint8Array.of(type | 26, n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+  if (count < 24) return Uint8Array.of(type | count);
+  if (count < 256) return Uint8Array.of(type | 24, count);
+  if (count < 65536) return Uint8Array.of(type | 25, count >> 8, count & 0xff);
+  return Uint8Array.of(
+    type | 26,
+    count >>> 24,
+    (count >>> 16) & 0xff,
+    (count >>> 8) & 0xff,
+    count & 0xff,
+  );
 };
 
-const isCborArray = (value: Cbor): value is ReadonlyArray<Cbor> => Array.isArray(value);
+const isCborArray = (value: Cbor): value is ReadonlyArray<Cbor> => globalThis.Array.isArray(value);
 
 const cbor = (value: Cbor): Uint8Array => {
-  if (P.isNumber(value)) return value >= 0 ? head(0, value) : head(1, -1 - value);
-  if (P.isBigInt(value)) return cbor(Number(value));
-  if (P.isString(value)) {
+  if (Predicate.isNumber(value)) return value >= 0 ? head(0, value) : head(1, -1 - value);
+  if (Predicate.isBigInt(value)) return cbor(Number(value));
+  if (Predicate.isString(value)) {
     const bytes = new TextEncoder().encode(value);
     return concat(head(3, bytes.length), bytes);
   }
-  if (P.isBoolean(value)) return Uint8Array.of(value ? 0xf5 : 0xf4);
-  if (P.isNull(value)) return Uint8Array.of(0xf6);
-  if (P.isUndefined(value)) return Uint8Array.of(0xf7);
-  if (P.isUint8Array(value)) return concat(head(2, value.length), value);
-  if (isCborArray(value)) return concat(head(4, value.length), ...Arr.map(value, cbor));
+  if (Predicate.isBoolean(value)) return Uint8Array.of(value ? 0xf5 : 0xf4);
+  if (Predicate.isNull(value)) return Uint8Array.of(0xf6);
+  if (Predicate.isUndefined(value)) return Uint8Array.of(0xf7);
+  if (Predicate.isUint8Array(value)) return concat(head(2, value.length), value);
+  if (isCborArray(value)) return concat(head(4, value.length), ...Array.map(value, cbor));
   return concat(
     head(5, value.size),
-    ...Array.from(value, ([key, item]) => concat(cbor(key), cbor(item))),
+    ...globalThis.Array.from(value, ([key, item]) => concat(cbor(key), cbor(item))),
   );
 };
 
@@ -101,18 +107,19 @@ const coseKeyOf = (signer: Signer) =>
     const jwk = yield* Schema.decodeUnknownEffect(EcJwk)(
       yield* Effect.orDie(KeyFormat.encode(KeyFormat.jwk, signer.keys.publicKey)),
     );
-    const x = new Uint8Array(Buffer.from(jwk.x, "base64url"));
-    const y = new Uint8Array(Buffer.from(jwk.y, "base64url"));
+
+    const firstBytes = new Uint8Array(Buffer.from(jwk.x, "base64url"));
+    const secondBytes = new Uint8Array(Buffer.from(jwk.y, "base64url"));
     const encoded = cbor(
       new Map<number, Cbor>([
         [1, 2],
         [3, -7],
         [-1, 1],
-        [-2, x],
-        [-3, y],
+        [-2, firstBytes],
+        [-3, secondBytes],
       ]),
     );
-    return { encoded, x, y };
+    return { encoded, x: firstBytes, y: secondBytes };
   });
 
 const RP_ID_HASH = new Uint8Array(32).fill(7);
@@ -147,6 +154,7 @@ const credentialFixture = (
     const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
     const authenticatorData = authenticatorDataFor(key.encoded, aaguid, rpIdHash, credentialId);
     const clientDataHash = yield* sha256(clientData);
+
     return { signer, key, credentialId, authenticatorData, clientDataHash, aaguid };
   });
 
@@ -205,6 +213,7 @@ const makePki = Effect.fn("makePki")(function* () {
     ...VALID,
     extensions: [basicConstraints(true, 0), keyUsage(5, 6)],
   });
+
   return { root, intermediate, rootDer, intermediateDer };
 });
 
@@ -241,6 +250,7 @@ const packedStatement = (
       options.signWith ?? attester,
       concat(fixture.authenticatorData, fixture.clientDataHash),
     );
+
     return statementOf([
       ["alg", -7],
       ["sig", sig],
@@ -260,7 +270,7 @@ const reasonOf = (
 const u16 = (value: number) => Uint8Array.of(value >> 8, value & 0xff);
 const sized = (bytes: Uint8Array) => concat(u16(bytes.length), bytes);
 
-const pubAreaOf = (x: Uint8Array, y: Uint8Array) =>
+const pubAreaOf = (left: Uint8Array, right: Uint8Array) =>
   concat(
     u16(0x0023),
     u16(0x000b),
@@ -270,8 +280,8 @@ const pubAreaOf = (x: Uint8Array, y: Uint8Array) =>
     u16(0x0010),
     u16(0x0003),
     u16(0x0010),
-    sized(x),
-    sized(y),
+    sized(left),
+    sized(right),
   );
 
 const tpmStatement = (
@@ -302,6 +312,7 @@ const tpmStatement = (
         aaguidExtension(AAGUID),
       ],
     });
+
     return statementOf([
       ["ver", "2.0"],
       ["alg", -7],
@@ -355,6 +366,7 @@ const androidStatement = (authority: Pki, fixture: Fixture, keyDescription: Exte
       subjectName: distinguishedName([["2.5.4.3", "Android Keystore Key"]]),
       extensions: [keyDescription],
     });
+
     return statementOf([
       ["alg", -7],
       [
@@ -458,6 +470,7 @@ describe("WebAuthn attestation statements", () => {
                 ]),
               ),
             );
+
             return [ok, other] as const;
           }),
         );
@@ -476,6 +489,7 @@ describe("WebAuthn attestation statements", () => {
         const [empty, filled, safetyNet] = yield* run(
           Effect.gen(function* () {
             const fixture = yield* credentialFixture();
+
             return [
               yield* verify(yield* inputFor(fixture, "none", statementOf([]))),
               yield* verify(
@@ -514,6 +528,7 @@ describe("WebAuthn attestation statements", () => {
                 fixture.key.y,
               ),
             );
+
             return [
               yield* verify(
                 yield* inputFor(
@@ -634,6 +649,7 @@ describe("WebAuthn attestation statements", () => {
               (keyDescription) =>
                 Effect.gen(function* () {
                   const statement = yield* androidStatement(authority, fixture, keyDescription);
+
                   return reasonOf(
                     yield* verify(yield* inputFor(fixture, "android-key", statement)),
                   );
@@ -643,7 +659,7 @@ describe("WebAuthn attestation statements", () => {
           }),
         );
         expect(reasons).toEqual(
-          Arr.replicate(
+          Array.replicate(
             "'android-key' statement: the key description does not describe a hardware key for this challenge",
             4,
           ),
@@ -667,6 +683,7 @@ describe("WebAuthn attestation statements", () => {
               (leaf) => statementOf([["x5c", [leaf, authority.intermediateDer]]]),
             );
           const nonce = yield* sha256(concat(fixture.authenticatorData, fixture.clientDataHash));
+
           return [
             yield* verify(yield* inputFor(fixture, "apple", yield* statementWith(nonce))),
             yield* verify(
@@ -684,7 +701,7 @@ describe("WebAuthn attestation statements", () => {
 
 /** Certificates read for a test, which built them to parse. */
 const certificatesOf = (items: ReadonlyArray<Uint8Array>) =>
-  Arr.map(items, (item) => {
+  Array.map(items, (item) => {
     const read = readCertificate(item);
     assert.ok(Result.isSuccess(read));
     return read.success;
@@ -720,6 +737,7 @@ describe("WebAuthn attestation chains", () => {
               notAfter: NOW - 2 * 60_000,
             },
           );
+
           const chain = chainOf([leafDer, authority.intermediateDer]);
           return [
             yield* anchoredChain(chain, chainCheck([authority.rootDer])),
@@ -760,6 +778,7 @@ const serviceWith = (config: Partial<WebAuthn.WebAuthnConfig>) =>
       Effect.provideService(Hooks, hooks),
       Effect.provide(crypto),
     );
+
     return { service, credentials };
   });
 
@@ -812,6 +831,7 @@ const registerWith = (
         clientDataJSON,
       }),
     );
+
     return { outcome, fixture, registration };
   });
 
@@ -857,6 +877,7 @@ describe("WebAuthnService attestation", () => {
               (statement) => ["packed", statement] as const,
             ),
           );
+
           assert.ok(Exit.isSuccess(outcome));
           return {
             conveyance: registration.attestation,
@@ -889,6 +910,7 @@ describe("WebAuthnService attestation", () => {
               attestationTrust: trust,
               authenticatorPolicy: { requireAttestation: true },
             });
+
             const packed = (fixture: Fixture) =>
               Effect.map(
                 packedStatement(authority, fixture),
@@ -929,6 +951,7 @@ describe("WebAuthnService attestation", () => {
           });
           const none = yield* serviceWith({});
           const noneOutcome = (yield* registerWith(none.service, broken)).outcome;
+
           return [
             messageOf((yield* registerWith(direct.service, broken)).outcome),
             Exit.isSuccess(noneOutcome)
@@ -978,6 +1001,7 @@ describe("WebAuthnService attestation", () => {
               fixture.signer,
               concat(authenticatorData, yield* sha256(clientDataJSON)),
             );
+
             return messageOf(
               yield* Effect.exit(
                 after.verifyAuthentication(challenge.challenge, {
@@ -1052,6 +1076,7 @@ const metadataBlob = (authority: Pki, payload: ReturnType<typeof payloadWith>) =
     );
     const body = base64url(encodeJson(payload));
     const signature = yield* p1363(signer, new TextEncoder().encode(`${header}.${body}`));
+
     return `${header}.${body}.${Buffer.from(signature).toString("base64url")}`;
   });
 
@@ -1088,6 +1113,7 @@ describe("AuthenticatorMetadata", () => {
               },
             ]),
           );
+
           const [header, , signature] = blob.split(".");
           const forged = `${header}.${base64url(encodeJson(payloadWith([])))}.${signature}`;
           return [
@@ -1125,6 +1151,7 @@ describe("AuthenticatorMetadata", () => {
           Effect.gen(function* () {
             const vendor = yield* makePki();
             const fido = yield* makePki();
+
             const entry = (status: string) => ({
               aaguid: AAGUID_TEXT,
               metadataStatement: { attestationRootCertificates: [base64(vendor.rootDer)] },
@@ -1146,6 +1173,7 @@ describe("AuthenticatorMetadata", () => {
                   attestationTrust: { metadata },
                 });
                 const { outcome } = yield* registerWith(service, packed);
+
                 return Exit.isSuccess(outcome)
                   ? outcome.value.credential.attestation
                   : messageOf(outcome);

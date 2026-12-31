@@ -1,10 +1,10 @@
 /** Every operation of the API, sent mutated queries and bodies by a signed-in user. */
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { assert, describe, expect } from "vite-plus/test";
 import {
@@ -52,7 +52,9 @@ const samples = requestSamples({
 /** `value`'s members as a query or form body. */
 const formOf = (value?: Schema.Json): string =>
   new URLSearchParams(
-    R.map(jsonMembers(value), (member) => (P.isString(member) ? member : encodeJson(member))),
+    Record.map(jsonMembers(value), (member) =>
+      Predicate.isString(member) ? member : encodeJson(member),
+    ),
   ).toString();
 
 const server = () =>
@@ -120,6 +122,7 @@ const signedIn = Effect.fn("signedIn")(function* () {
     organization = (yield* Schema.decodeEffect(Created)(body)).data.id;
   });
   yield* signUp();
+
   const send = Effect.fn("send")(function* (sample: RequestSample, mutant: Types.JsonObject) {
     const session = yield* Effect.promise(() => browse(`${FIXTURE_ORIGIN}/sessions`));
     if (session.status !== 200) yield* signUp();
@@ -151,7 +154,7 @@ describe("mutated HTTP requests", () => {
     () =>
       Effect.gen(function* () {
         const { send } = yield* signedIn();
-        assert(Arr.isReadonlyArrayNonEmpty(samples), "the API has no operations");
+        assert(Array.isReadonlyArrayNonEmpty(samples), "the API has no operations");
         const refused = yield* Effect.filter(samples, (sample) =>
           Effect.map(send(sample, sample), (response) => !isAnswer(response)),
         );

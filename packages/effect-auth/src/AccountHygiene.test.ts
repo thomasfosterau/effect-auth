@@ -104,6 +104,7 @@ describe("phishing-resistant-only accounts", () => {
           );
           const unstamped = yield* Effect.flip(sessions.createSession(strict.id));
           const passkey = yield* sessions.createSession(strict.id, signedInWith(["passkey"]));
+
           return { password, totp, unstamped, passkey };
         }),
       );
@@ -390,6 +391,7 @@ describe("AccountHygieneService.sweep", () => {
               AccountHygieneService.layerScheduled({ idlePeriod }, Schedule.spaced("1 hour")),
             );
             yield* Effect.yieldNow;
+
             return attributeOf(yield* (yield* UserServiceStore).get(idle.id), "banned");
           }),
         );
