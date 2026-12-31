@@ -240,8 +240,8 @@ catalogs:
       specifier: ^0.2.0
       version: 0.2.0
     '@thomasfosterau/effect-jsonapi':
-      specifier: ^0.36.2
-      version: 0.36.2
+      specifier: ^0.38.0
+      version: 0.38.0
     '@thomasfosterau/effect-orm':
       specifier: ^0.9.0
       version: 0.9.0
@@ -665,7 +665,7 @@ importers:
         version: 0.1.1
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
-        version: 0.36.2(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.38.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -2056,10 +2056,6 @@ packages:
     resolution: {integrity: sha512-8XNN+FSl0YZXOcjyfauGOJ4IlwvuUQoG7nZRDY7e3AdZ8SjblfY8dkMP0PqV5MwL1NbNxMl0L6I56S2soe7ZxQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@oxlint/plugins@1.94.0':
-    resolution: {integrity: sha512-YT6htikBOBQ00XDxZpRZLZ0anEDo7h9s4+YvjRU0/Ng/cLd0D6SZQ3tsms4g/GDer/z8UKlegC5iptEfyRXJcw==}
-    engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
-
   '@oxlint/plugins@1.99.0':
     resolution: {integrity: sha512-CjStYF1dca8eRftFH/oCDUCYSBOngmO191mve1OuDX4uPQKiHOHaG9zIeip1DTedkzXDyPfrQT5YuqLU0aalZw==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
@@ -2326,8 +2322,8 @@ packages:
       '@thomasfosterau/effect-xml':
         optional: true
 
-  '@thomasfosterau/effect-jsonapi@0.36.2':
-    resolution: {integrity: sha512-qgmd7ULT9mP+mu8XhaPwjDlnLjhTkzanAx/YuKr5K7YQZuNE35GSHGKnafmr1EsjCYJpmrT/G/e/jiwZaMKLfQ==}
+  '@thomasfosterau/effect-jsonapi@0.38.0':
+    resolution: {integrity: sha512-mEuYB6/1qHv+9Xex7A088RuoOhJDfEopdGB5Mq/ufObU5JzwazC9Yv/l+sqyhqNZ2JPU5O5ZYWviyb2gdwtfCg==}
     engines: {node: '>=22'}
     peerDependencies:
       effect: 4.2.1
@@ -5258,8 +5254,6 @@ snapshots:
 
   '@oxlint/plugins@1.100.0': {}
 
-  '@oxlint/plugins@1.94.0': {}
-
   '@oxlint/plugins@1.99.0': {}
 
   '@pnpm/deps.graph-sequencer@1100.0.1': {}
@@ -5423,7 +5417,7 @@ snapshots:
     optionalDependencies:
       '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0)
 
-  '@thomasfosterau/effect-jsonapi@0.36.2(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-jsonapi@0.38.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
       '@thomasfosterau/effect-ext': 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
