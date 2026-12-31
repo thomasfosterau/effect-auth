@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -124,7 +124,7 @@ const refreshWith = async (handler: Handler, session: string, sessionId: string,
 
 /** Make every stored session `seconds` older. */
 const age = (server: ReturnType<typeof fixture>, seconds: number) =>
-  Arr.forEach(Arr.fromIterable(server.sessions), ([id, session]) =>
+  Array.forEach(Array.fromIterable(server.sessions), ([id, session]) =>
     MutableHashMap.set(server.sessions, id, {
       ...session,
       createdAt: DateTime.subtract(DateTime.makeUnsafe(session.createdAt), { seconds }),

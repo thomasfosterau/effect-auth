@@ -101,8 +101,8 @@ const pack = async (out: string): Promise<void> => {
     candidates.map(({ manifest }) => isPublished(manifest.name, manifest.version)),
   );
   const entries: Array<Entry> = [];
-  for (const [i, { dir, manifest }] of candidates.entries()) {
-    if (published[i]) continue;
+  for (const [index, { dir, manifest }] of candidates.entries()) {
+    if (published[index]) continue;
     // SAFETY: `pnpm pack --json` prints one object whose `filename` is the
     // tarball's absolute path.
     // pnpm rewrites `catalog:` and `workspace:` specifiers as it packs.
@@ -130,7 +130,7 @@ const changelogSection = (dir: string, version: string): string => {
   const lines = readFileSync(path, "utf8").split("\n");
   const start = lines.findIndex((line) => line.trim() === `## ${version}`);
   if (start === -1) return "";
-  const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+  const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
   return lines
     .slice(start + 1, end === -1 ? undefined : end)
     .join("\n")

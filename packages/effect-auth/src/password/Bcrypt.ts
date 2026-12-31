@@ -8,7 +8,7 @@
  */
 
 import { verify } from "@thomasfosterau/bcrypt";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Errors from "../Errors.ts";
@@ -82,7 +82,7 @@ export const bcryptHashers = (options?: {
       message: `bcrypt maxCost must be an integer from ${MIN_COST} to ${MAX_COST}, got ${maxCost}`,
     });
   }
-  return Arr.map(VARIANTS, (algorithm) =>
+  return Array.map(VARIANTS, (algorithm) =>
     normalizingHasher({
       algorithm,
       needsRehash: () => Effect.succeed(true),

@@ -2,11 +2,11 @@
  * Mutation fuzzing: runs a check on seeded mutations of valid input. The same
  * seed always gives the same input, so a failure replays.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import type * as Types from "../Types.ts";
 
@@ -42,13 +42,13 @@ const AWKWARD = [
   "toString",
 ] as const;
 
-const pick = <A>(values: Arr.NonEmptyReadonlyArray<A>, draw: Draw): A =>
+const pick = <A>(values: Array.NonEmptyReadonlyArray<A>, draw: Draw): A =>
   values[draw(values.length)] ?? values[0];
 
 /** One edit of `text` between `from` and `to`, taking spliced text from `other`. */
 type Edit = (text: string, from: number, to: number, other: string, draw: Draw) => string;
 
-const EDITS: Arr.NonEmptyReadonlyArray<Edit> = [
+const EDITS: Array.NonEmptyReadonlyArray<Edit> = [
   // Delete, truncate.
   (text, from, to) => text.slice(0, from) + text.slice(to),
   (text, from) => text.slice(0, from),
@@ -67,9 +67,9 @@ const EDITS: Arr.NonEmptyReadonlyArray<Edit> = [
 ];
 
 /** `seed`'s input: one of `samples` with one to five edits, at most 20,000 characters. */
-const mutate = (samples: Arr.NonEmptyReadonlyArray<string>, seed: number): string => {
+const mutate = (samples: Array.NonEmptyReadonlyArray<string>, seed: number): string => {
   const draw = drawFrom(seed);
-  return Arr.reduce(Arr.range(0, draw(5)), pick(samples, draw), (text) => {
+  return Array.reduce(Array.range(0, draw(5)), pick(samples, draw), (text) => {
     const from = draw(text.length + 1);
     const to = Math.min(text.length, from + 1 + draw(120));
     return pick(EDITS, draw)(text, from, to, pick(samples, draw), draw).slice(0, 20_000);
@@ -77,7 +77,7 @@ const mutate = (samples: Arr.NonEmptyReadonlyArray<string>, seed: number): strin
 };
 
 const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array =>
-  Uint8Array.from(Arr.flatMap(parts, (part) => Arr.fromIterable(part)));
+  Uint8Array.from(Array.flatMap(parts, (part) => Array.fromIterable(part)));
 
 /** Values that lengths, counts and offsets go wrong at. */
 const EDGES = [0x00, 0x01, 0x7f, 0x80, 0xff] as const;
@@ -91,7 +91,7 @@ type ByteEdit = (
   draw: Draw,
 ) => Uint8Array;
 
-const BYTE_EDITS: Arr.NonEmptyReadonlyArray<ByteEdit> = [
+const BYTE_EDITS: Array.NonEmptyReadonlyArray<ByteEdit> = [
   // Delete, truncate, repeat.
   (bytes, from, to) => concat(bytes.subarray(0, from), bytes.subarray(to)),
   (bytes, from) => bytes.subarray(0, from),
@@ -105,7 +105,7 @@ const BYTE_EDITS: Arr.NonEmptyReadonlyArray<ByteEdit> = [
   (bytes, from, _to, _other, draw) =>
     concat(
       bytes.subarray(0, from),
-      Uint8Array.from(Arr.makeBy(4, () => pick(EDGES, draw))),
+      Uint8Array.from(Array.makeBy(4, () => pick(EDGES, draw))),
       bytes.subarray(from + 4),
     ),
   // Replace a slice with one from another sample.
@@ -116,9 +116,12 @@ const BYTE_EDITS: Arr.NonEmptyReadonlyArray<ByteEdit> = [
 ];
 
 /** `seed`'s input: one of `samples` with one to five edits. */
-const mutateBytes = (samples: Arr.NonEmptyReadonlyArray<Uint8Array>, seed: number): Uint8Array => {
+const mutateBytes = (
+  samples: Array.NonEmptyReadonlyArray<Uint8Array>,
+  seed: number,
+): Uint8Array => {
   const draw = drawFrom(seed);
-  return Arr.reduce(Arr.range(0, draw(5)), pick(samples, draw), (bytes) => {
+  return Array.reduce(Array.range(0, draw(5)), pick(samples, draw), (bytes) => {
     const from = draw(bytes.length + 1);
     const to = Math.min(bytes.length, from + 1 + draw(64));
     return pick(BYTE_EDITS, draw)(bytes, from, to, pick(samples, draw), draw);
@@ -137,7 +140,7 @@ const SLOW_MS = 3000;
 /** The seeds that `check` returns `false` for or takes too long on. */
 const failing = <E, R>(check: (seed: number) => Effect.Effect<boolean, E, R>) =>
   Effect.gen(function* () {
-    const seeds = Arr.range(1, yield* fuzzRuns);
+    const seeds = Array.range(1, yield* fuzzRuns);
     return yield* Effect.filter(seeds, (seed) =>
       Effect.suspend(() => {
         const start = performance.now();
@@ -154,18 +157,18 @@ const failing = <E, R>(check: (seed: number) => Effect.Effect<boolean, E, R>) =>
  * defect fails the test by itself.
  */
 export const failingSeeds = <E, R = never>(
-  samples: Arr.NonEmptyReadonlyArray<string>,
+  samples: Array.NonEmptyReadonlyArray<string>,
   check: (text: string) => Effect.Effect<boolean, E, R>,
 ) => failing((seed) => check(mutate(samples, seed)));
 
 /** {@link failingSeeds} for a binary format. */
 export const failingByteSeeds = <E>(
-  samples: Arr.NonEmptyReadonlyArray<Uint8Array>,
+  samples: Array.NonEmptyReadonlyArray<Uint8Array>,
   check: (bytes: Uint8Array) => Effect.Effect<boolean, E>,
 ) => failing((seed) => check(mutateBytes(samples, seed)));
 
 /** Values that schemas and handlers go wrong at, wherever a JSON value may stand. */
-const JSON_EDGES: Arr.NonEmptyReadonlyArray<Schema.Json> = [
+const JSON_EDGES: Array.NonEmptyReadonlyArray<Schema.Json> = [
   null,
   true,
   0,
@@ -180,7 +183,7 @@ const JSON_EDGES: Arr.NonEmptyReadonlyArray<Schema.Json> = [
   {},
   [null],
   { ["__proto__"]: { admin: true } },
-  Arr.reduce<number, Schema.Json>(Arr.range(1, 2000), [], (nested) => [nested]),
+  Array.reduce<number, Schema.Json>(Array.range(1, 2000), [], (nested) => [nested]),
 ];
 
 const editText = (text: string, draw: Draw): string =>
@@ -192,9 +195,9 @@ const editText = (text: string, draw: Draw): string =>
 const editItems = (items: ReadonlyArray<Schema.Json>, draw: Draw): Schema.Json => {
   const at = draw(items.length);
   const again = draw(3) === 0;
-  return Arr.isReadonlyArrayEmpty(items)
+  return Array.isReadonlyArrayEmpty(items)
     ? [pick(JSON_EDGES, draw)]
-    : Arr.flatMap(items, (item, index) => {
+    : Array.flatMap(items, (item, index) => {
         if (index !== at) return [item];
         return again ? [item, item] : [editJson(item, draw)];
       });
@@ -202,18 +205,21 @@ const editItems = (items: ReadonlyArray<Schema.Json>, draw: Draw): Schema.Json =
 
 /** Drop a member, add one, or edit one. */
 const editMembers = (members: Types.JsonObject, draw: Draw): Schema.Json => {
-  const entries = R.toEntries(members);
+  const entries = Record.toEntries(members);
   const at = draw(entries.length);
   const action = draw(8);
-  if (action === 0) return R.fromEntries(Arr.filter(entries, (_, index) => index !== at));
+  if (action === 0) return Record.fromEntries(Array.filter(entries, (_, index) => index !== at));
   if (action === 1) return { ...members, [pick(AWKWARD, draw)]: pick(JSON_EDGES, draw) };
-  return R.fromEntries(
-    Arr.map(entries, ([key, value], index) => [key, index === at ? editJson(value, draw) : value]),
+  return Record.fromEntries(
+    Array.map(entries, ([key, value], index) => [
+      key,
+      index === at ? editJson(value, draw) : value,
+    ]),
   );
 };
 
-const isItems = (value: Schema.Json): value is ReadonlyArray<Schema.Json> => Arr.isArray(value);
-const isMembers = (value: Schema.Json): value is Types.JsonObject => P.isObject(value);
+const isItems = (value: Schema.Json): value is ReadonlyArray<Schema.Json> => Array.isArray(value);
+const isMembers = (value: Schema.Json): value is Types.JsonObject => Predicate.isObject(value);
 
 /** `value`'s members; none unless it is an object. */
 export const jsonMembers = (value: Schema.Json = null): Types.JsonObject =>
@@ -222,7 +228,7 @@ export const jsonMembers = (value: Schema.Json = null): Types.JsonObject =>
 /** One edit somewhere inside `value`, which keeps it JSON. */
 const editJson = (value: Schema.Json, draw: Draw): Schema.Json => {
   if (draw(6) === 0) return pick(JSON_EDGES, draw);
-  if (P.isString(value)) return editText(value, draw);
+  if (Predicate.isString(value)) return editText(value, draw);
   if (isItems(value)) return editItems(value, draw);
   return isMembers(value) ? editMembers(value, draw) : pick(JSON_EDGES, draw);
 };
@@ -233,13 +239,13 @@ const editJson = (value: Schema.Json, draw: Draw): Schema.Json => {
  * sample the document came from.
  */
 export const failingJsonSeeds = <A extends Schema.Json, E, R = never>(
-  samples: readonly [A, ...ReadonlyArray<NoInfer<A>>] | Arr.NonEmptyReadonlyArray<A>,
+  samples: readonly [A, ...ReadonlyArray<NoInfer<A>>] | Array.NonEmptyReadonlyArray<A>,
   check: (value: Schema.Json, sample: A) => Effect.Effect<boolean, E, R>,
 ) =>
   failing((seed) => {
     const draw = drawFrom(seed);
     const sample = pick(samples, draw);
-    const mutant = Arr.reduce<number, Schema.Json>(Arr.range(0, draw(3)), sample, (value) =>
+    const mutant = Array.reduce<number, Schema.Json>(Array.range(0, draw(3)), sample, (value) =>
       editJson(value, draw),
     );
     return check(mutant, sample);

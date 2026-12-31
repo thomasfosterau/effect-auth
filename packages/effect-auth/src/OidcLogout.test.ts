@@ -2,7 +2,7 @@
  * Logout through `OidcProviderService`: what a client may register, and how
  * Logout Tokens leave through the default sender.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -95,7 +95,7 @@ describe("registering logout URIs", () => {
           ),
         { concurrency: 1 },
       );
-      expect(outcomes).toEqual([...Arr.replicate("invalid_client_metadata", 5), "succeeded"]);
+      expect(outcomes).toEqual([...Array.replicate("invalid_client_metadata", 5), "succeeded"]);
 
       const admin = { name: "App", redirectUris: [Fixture.REDIRECT_URI] };
       expect(
@@ -202,7 +202,7 @@ describe("Front-Channel Logout", () => {
         { concurrency: 1 },
       );
       expect(dynamic).toEqual([
-        ...Arr.replicate("invalid_client_metadata", refused.length),
+        ...Array.replicate("invalid_client_metadata", refused.length),
         "succeeded",
       ]);
       const byAdmin = yield* Effect.forEach(
@@ -212,7 +212,7 @@ describe("Front-Channel Logout", () => {
         { concurrency: 1 },
       );
       expect(byAdmin).toEqual(
-        Arr.replicate(expect.stringContaining("Unacceptable frontchannel logout URI"), 6),
+        Array.replicate(expect.stringContaining("Unacceptable frontchannel logout URI"), 6),
       );
     }),
   );

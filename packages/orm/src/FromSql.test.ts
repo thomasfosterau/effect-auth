@@ -113,6 +113,7 @@ const readBack = Effect.gen(function* () {
     "pending",
   );
   const lockout = yield* (yield* Auth.Plugins.AccountLockoutStore).get("lockout:user:u1");
+
   return { verification, reset, storedChallenge, credential, state, attempts, lockout };
 }).pipe(Effect.provide(ormStores));
 
@@ -122,21 +123,28 @@ const moveAndRead = Effect.fn("moveAndRead")(function* () {
   yield* FromSql.migrate;
   yield* FromSql.migrate; // a second run finds nothing to move
   const read = yield* readBack;
+
   return {
-    verification: Option.map(read.verification, (v) => v.email),
-    reset: Option.map(read.reset, (r) => r.userId),
-    challenge: Option.map(read.storedChallenge, (c) => [c.ceremony, c.challenge]),
-    credential: Option.map(read.credential, (c) => [
-      c.publicKey,
-      c.counter,
-      c.backupEligible,
-      c.backupState,
-      c.attestation,
-      c.prfEnabled,
+    verification: Option.map(read.verification, (emailVerification) => emailVerification.email),
+    reset: Option.map(read.reset, (passwordResetToken) => passwordResetToken.userId),
+    challenge: Option.map(read.storedChallenge, (webAuthnChallenge) => [
+      webAuthnChallenge.ceremony,
+      webAuthnChallenge.challenge,
     ]),
-    linkUserId: Option.map(read.state, (s) => s.linkUserId),
+    credential: Option.map(read.credential, (webAuthnCredential) => [
+      webAuthnCredential.publicKey,
+      webAuthnCredential.counter,
+      webAuthnCredential.backupEligible,
+      webAuthnCredential.backupState,
+      webAuthnCredential.attestation,
+      webAuthnCredential.prfEnabled,
+    ]),
+    linkUserId: Option.map(read.state, (oAuthState) => oAuthState.linkUserId),
     attempts: read.attempts,
-    lockoutFailures: Option.map(read.lockout, (l) => l.failures),
+    lockoutFailures: Option.map(
+      read.lockout,
+      (accountLockoutRecord) => accountLockoutRecord.failures,
+    ),
   };
 });
 

@@ -8,7 +8,7 @@
  * @since 0.13.0
  * @module account-hygiene
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
@@ -136,6 +136,7 @@ export class AccountHygieneService extends Context.Service<
           Effect.repeat(schedule),
           Effect.forkScoped,
         );
+
         return service;
       }),
     );
@@ -180,6 +181,7 @@ const make = (
         if (config.exempt?.(user.value) === true) return false;
         if (!(yield* isInGoodStanding(user.value))) return false;
         const last = yield* activity.lastSignIn(userId);
+
         const used = Option.getOrElse(last, () => user.value.createdAt);
         return DateTime.isLessThan(used, before);
       });
@@ -215,8 +217,9 @@ const make = (
             discard: true,
           });
         }
+
         const next = [...found, ...acted.map((account) => account.userId)];
-        const last = Arr.last(page);
+        const last = Array.last(page);
         return page.length < batchSize || Option.isNone(last)
           ? next
           : yield* sweepFrom(before, Option.some(last.value.userId), next);
@@ -226,11 +229,12 @@ const make = (
       sweep: Effect.gen(function* () {
         const before = DateTime.subtract(yield* DateTime.now, { milliseconds: idlePeriod });
         const idle = yield* sweepFrom(before, Option.none(), []);
-        if (Arr.isReadonlyArrayNonEmpty(idle)) {
+        if (Array.isReadonlyArrayNonEmpty(idle)) {
           yield* Effect.logInfo(
             `[effect-auth] account sweep ${disable ? "disabled" : "found"} ${idle.length} idle account(s)`,
           );
         }
+
         return { idle, disabled: disable };
       }).pipe(Effect.withSpan("AccountHygieneService.sweep")),
     };

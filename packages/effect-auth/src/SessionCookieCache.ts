@@ -12,10 +12,10 @@ import * as HashSet from "effect/HashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import type { Aead, Mac, SecureRandom } from "effect/crypto";
@@ -180,8 +180,8 @@ const encryptionKey = (
     ),
   );
 
-const timingSafeEqualStr = (a: string, b: string): boolean =>
-  timingSafeEqualBytes(new TextEncoder().encode(a), new TextEncoder().encode(b));
+const timingSafeEqualStr = (left: string, right: string): boolean =>
+  timingSafeEqualBytes(new TextEncoder().encode(left), new TextEncoder().encode(right));
 
 // Schemas for the JSON-serialized payload form (dates stored as ms timestamps).
 const SerializedSession = Schema.Struct({
@@ -282,7 +282,7 @@ export const sessionCacheGateAttributes: Effect.Effect<HashSet.HashSet<string>> 
 );
 
 const holdsGateAttribute = (user: Types.User, gate: HashSet.HashSet<string>): boolean =>
-  Arr.some(R.keys<string, Types.Json>(user.attributes), (key) => HashSet.has(gate, key));
+  Array.some(Record.keys<string, Types.Json>(user.attributes), (key) => HashSet.has(gate, key));
 
 // `Schema.Unknown` passes the payload through untouched, so encoding is exactly
 // `JSON.stringify`; decoding parses and validates in one step.
@@ -316,30 +316,31 @@ export const encodeSessionCacheCookie = (
   Mac.Mac | Aead.Aead | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* () {
-    const s = value.session;
-    const u = value.user;
-    if (holdsGateAttribute(u, gateAttributes) || isKeyBound(s)) return Option.none();
+    const session = value.session;
+    const user = value.user;
+    if (holdsGateAttribute(user, gateAttributes) || isKeyBound(session)) return Option.none();
     const payload = {
       v: PAYLOAD_VERSION,
       e: cache.version,
       exp: now + cache.maxAge,
       sid: primarySessionId,
       session: {
-        ...s,
-        expiresAt: DateTime.toEpochMillis(s.expiresAt),
-        createdAt: DateTime.toEpochMillis(s.createdAt),
-        lastActivityAt: DateTime.toEpochMillis(s.lastActivityAt),
+        ...session,
+        expiresAt: DateTime.toEpochMillis(session.expiresAt),
+        createdAt: DateTime.toEpochMillis(session.createdAt),
+        lastActivityAt: DateTime.toEpochMillis(session.lastActivityAt),
       },
       user: {
-        ...u,
-        createdAt: DateTime.toEpochMillis(u.createdAt),
-        updatedAt: DateTime.toEpochMillis(u.updatedAt),
+        ...user,
+        createdAt: DateTime.toEpochMillis(user.createdAt),
+        updatedAt: DateTime.toEpochMillis(user.updatedAt),
       },
     };
     const json = encodeJson(payload);
     const encoded = cache.encrypt
       ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSealWith(yield* encryptionKey(cache.hmac ?? "sha256", cache.secret), json)}`
       : b64url(new TextEncoder().encode(json));
+
     const hmac = cache.hmac ?? "sha256";
     const signed = `${schemeFor(hmac)}.${encoded}`;
     return Option.some(`${signed}.${yield* sign(hmac, signed, cache.secret)}`);
@@ -407,8 +408,8 @@ const restoreSnapshot = (
   if ((payload.e ?? "") !== cache.version) return Option.none();
 
   // Reject if the cache was issued for a different primary session.
-  const primary = P.isString(primarySessionId) ? [primarySessionId] : primarySessionId;
-  if (!Arr.contains(primary, payload.sid)) return Option.none();
+  const primary = Predicate.isString(primarySessionId) ? [primarySessionId] : primarySessionId;
+  if (!Array.contains(primary, payload.sid)) return Option.none();
 
   const ss = payload.session;
   const session: Types.Session = {

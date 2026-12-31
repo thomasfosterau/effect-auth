@@ -7,7 +7,7 @@
  */
 
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -76,7 +76,7 @@ const kit: ColumnKit = {
 };
 
 /** The `auth_*` names: the core `./sql`'s, where it has the table. */
-export const defaultPortableTableNames: TableNames = R.map(defaultTableNames, (name) =>
+export const defaultPortableTableNames: TableNames = Record.map(defaultTableNames, (name) =>
   name.replace(/^effect_auth_/, "auth_"),
 );
 
@@ -103,7 +103,7 @@ const sqlIndexSuffixes = {
 } satisfies Readonly<Record<string, string>>;
 
 const sqlIndexName: IndexNamer = (table, suffix) =>
-  `${table}_${Option.getOrElse(R.get<string, string>(sqlIndexSuffixes, suffix), () => suffix)}`;
+  `${table}_${Option.getOrElse(Record.get<string, string>(sqlIndexSuffixes, suffix), () => suffix)}`;
 
 const Permissions = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
@@ -243,7 +243,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
         [deviceAuthorizations.userCode],
         { unique: true },
       ),
-      ...R.values(core.tables),
+      ...Record.values(core.tables),
       ...core.indexes,
     ),
   };

@@ -4,10 +4,10 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
-import * as Eq from "effect/Equal";
+import * as Array from "effect/Array";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as Types from "../Types.ts";
 
 /**
@@ -50,7 +50,7 @@ export interface CredentialAccount {
    * same when the credential is renewed (a document or personal number). A
    * link stores only their keyed digest.
    */
-  readonly subject?: Arr.NonEmptyReadonlyArray<ClaimPath>;
+  readonly subject?: Array.NonEmptyReadonlyArray<ClaimPath>;
   /** The claim holding an email address the issuer verified, for the `"email"` mapping. */
   readonly email?: ClaimPath;
 }
@@ -68,10 +68,10 @@ export interface CredentialRequest {
   /** The `CredentialFormat` that verifies it. */
   readonly format: string;
   /** The credential types accepted: a doctype, or `vct` values. */
-  readonly types: Arr.NonEmptyReadonlyArray<string>;
+  readonly types: Array.NonEmptyReadonlyArray<string>;
   /** The DCQL query's `meta`. */
   readonly meta: Types.JsonObject;
-  readonly claims: Arr.NonEmptyReadonlyArray<ClaimRequest>;
+  readonly claims: Array.NonEmptyReadonlyArray<ClaimRequest>;
   readonly account?: CredentialAccount;
 }
 
@@ -82,7 +82,7 @@ export interface CredentialRequest {
  * @category models
  */
 export interface RequestPolicy {
-  readonly credentials: Arr.NonEmptyReadonlyArray<CredentialRequest>;
+  readonly credentials: Array.NonEmptyReadonlyArray<CredentialRequest>;
 }
 
 /**
@@ -95,7 +95,7 @@ export interface CredentialOptions {
   /** Unique in its policy. */
   readonly id: string;
   /** The claims asked for, and the only ones a verified presentation carries. */
-  readonly claims: Arr.NonEmptyReadonlyArray<ClaimPath | ClaimRequest>;
+  readonly claims: Array.NonEmptyReadonlyArray<ClaimPath | ClaimRequest>;
   readonly account?: CredentialAccount;
 }
 
@@ -120,10 +120,10 @@ export const MDL_DOCTYPE = "org.iso.18013.5.1.mDL";
  */
 export const MDL_NAMESPACE = "org.iso.18013.5.1";
 
-const isPath = (claim: ClaimPath | ClaimRequest): claim is ClaimPath => Arr.isArray(claim);
+const isPath = (claim: ClaimPath | ClaimRequest): claim is ClaimPath => Array.isArray(claim);
 
 const claimsOf = (claims: CredentialOptions["claims"]) =>
-  Arr.map(claims, (claim): ClaimRequest => (isPath(claim) ? { path: claim } : claim));
+  Array.map(claims, (claim): ClaimRequest => (isPath(claim) ? { path: claim } : claim));
 
 /**
  * Ask for an ISO mdoc, such as a mobile driving licence.
@@ -166,7 +166,7 @@ export const mdocCredential = (
  * @category constructors
  */
 export const sdJwtVcCredential = (
-  options: CredentialOptions & { readonly types: Arr.NonEmptyReadonlyArray<string> },
+  options: CredentialOptions & { readonly types: Array.NonEmptyReadonlyArray<string> },
 ): CredentialRequest => ({
   id: options.id,
   format: SD_JWT_VC,
@@ -186,14 +186,14 @@ const accountClaims = (account?: CredentialAccount): ReadonlyArray<ClaimPath> =>
   ...(account?.email === undefined ? [] : [account.email]),
 ];
 
-const isMdocPath = (path: ClaimPath) => path.length === 2 && path.every(P.isString);
+const isMdocPath = (path: ClaimPath) => path.length === 2 && path.every(Predicate.isString);
 
 /** What must hold of a credential, each with what is wrong when it does not. */
 const RULES: ReadonlyArray<readonly [string, (credential: CredentialRequest) => boolean]> = [
   ["an id may hold only letters, digits, _ and -", ({ id }) => /^[A-Za-z0-9_-]+$/.test(id)],
   [
     "a claim path is empty",
-    ({ claims }) => !claims.some(({ path }) => Arr.isReadonlyArrayEmpty(path)),
+    ({ claims }) => !claims.some(({ path }) => Array.isReadonlyArrayEmpty(path)),
   ],
   [
     "an mdoc claim path is a namespace and an element",
@@ -209,7 +209,7 @@ const RULES: ReadonlyArray<readonly [string, (credential: CredentialRequest) => 
 /** What is wrong with `credential`, if anything. */
 const credentialProblem = (credential: CredentialRequest): Option.Option<string> =>
   Option.map(
-    Arr.findFirst(RULES, ([, holds]) => !holds(credential)),
+    Array.findFirst(RULES, ([, holds]) => !holds(credential)),
     ([problem]) => problem,
   );
 
@@ -218,10 +218,10 @@ export const policyProblem = (
   policy: RequestPolicy,
   formats: ReadonlyArray<string>,
 ): Option.Option<string> => {
-  const ids = Arr.map(policy.credentials, (credential) => credential.id);
-  return Arr.dedupe(ids).length !== ids.length
+  const ids = Array.map(policy.credentials, (credential) => credential.id);
+  return Array.dedupe(ids).length !== ids.length
     ? Option.some("two credentials share an id")
-    : Arr.findFirst(policy.credentials, (credential) =>
+    : Array.findFirst(policy.credentials, (credential) =>
         Option.map(
           formats.includes(credential.format)
             ? credentialProblem(credential)
@@ -233,11 +233,11 @@ export const policyProblem = (
 
 /** `policy` as an OpenID4VP DCQL query. */
 export const dcqlQuery = (policy: RequestPolicy): Types.JsonObject => ({
-  credentials: Arr.map(policy.credentials, (credential) => ({
+  credentials: Array.map(policy.credentials, (credential) => ({
     id: credential.id,
     format: credential.format,
     meta: credential.meta,
-    claims: Arr.map(credential.claims, (claim) => ({
+    claims: Array.map(credential.claims, (claim) => ({
       path: claim.path,
       ...(claim.values !== undefined && { values: claim.values }),
       ...(credential.format === MSO_MDOC && { intent_to_retain: claim.retain === true }),
@@ -245,10 +245,10 @@ export const dcqlQuery = (policy: RequestPolicy): Types.JsonObject => ({
   })),
   // With several credentials and no sets, DCQL asks for all of them.
   ...(policy.credentials.length > 1 && {
-    credential_sets: [{ options: Arr.map(policy.credentials, (credential) => [credential.id]) }],
+    credential_sets: [{ options: Array.map(policy.credentials, (credential) => [credential.id]) }],
   }),
 });
 
 /** Whether `value` is one `claim` accepts. */
 export const acceptsValue = (claim: ClaimRequest, value: Types.Json): boolean =>
-  claim.values === undefined || claim.values.some((accepted) => Eq.equals(accepted, value));
+  claim.values === undefined || claim.values.some((accepted) => Equal.equals(accepted, value));

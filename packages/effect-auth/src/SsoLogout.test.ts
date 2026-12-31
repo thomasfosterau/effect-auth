@@ -4,13 +4,13 @@
  */
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -86,14 +86,14 @@ const logoutClaims = (overrides: Claims = {}) => ({
   ...overrides,
 });
 
-const assertionResponse = (o: {
+const assertionResponse = (options: {
   readonly nameId: string;
   readonly sessionIndex: string;
   readonly requestId: string;
 }): string =>
   encodeSamlPost(
     signXml(
-      `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_r${o.sessionIndex}" Version="2.0" IssueInstant="${samlInstant()}" Destination="${ACS}" InResponseTo="${o.requestId}"><saml:Issuer>${IDP}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion ID="_a${o.sessionIndex}" Version="2.0" IssueInstant="${samlInstant()}"><saml:Issuer>${IDP}</saml:Issuer><saml:Subject><saml:NameID Format="${PERSISTENT}" NameQualifier="idp-q" SPNameQualifier="sp-q">${o.nameId}</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${samlInstant(300_000)}" Recipient="${ACS}" InResponseTo="${o.requestId}"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="${samlInstant(-60_000)}" NotOnOrAfter="${samlInstant(300_000)}"><saml:AudienceRestriction><saml:Audience>${SP}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="${samlInstant()}" SessionIndex="${o.sessionIndex}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>${o.nameId}@acme.test</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>`,
+      `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_r${options.sessionIndex}" Version="2.0" IssueInstant="${samlInstant()}" Destination="${ACS}" InResponseTo="${options.requestId}"><saml:Issuer>${IDP}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion ID="_a${options.sessionIndex}" Version="2.0" IssueInstant="${samlInstant()}"><saml:Issuer>${IDP}</saml:Issuer><saml:Subject><saml:NameID Format="${PERSISTENT}" NameQualifier="idp-q" SPNameQualifier="sp-q">${options.nameId}</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${samlInstant(300_000)}" Recipient="${ACS}" InResponseTo="${options.requestId}"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="${samlInstant(-60_000)}" NotOnOrAfter="${samlInstant(300_000)}"><saml:AudienceRestriction><saml:Audience>${SP}</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="${samlInstant()}" SessionIndex="${options.sessionIndex}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>${options.nameId}@acme.test</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>`,
       "Assertion",
       idp.privatePem,
     ),
@@ -110,8 +110,10 @@ const connectionStore = (): typeof SsoProviderStore.Service => {
     create: write,
     getById: (id) => Effect.sync(() => MutableHashMap.get(rows, id)),
     getByDomain: (domain) =>
-      Effect.sync(() => Arr.findFirst(MutableHashMap.values(rows), (p) => p.domain === domain)),
-    list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(rows))),
+      Effect.sync(() =>
+        Array.findFirst(MutableHashMap.values(rows), (value) => value.domain === domain),
+      ),
+    list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(rows))),
     update: (provider) => Effect.asSome(write(provider)),
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(rows, id)),
   };
@@ -559,12 +561,12 @@ describe("OIDC back-channel logout", () => {
         "not a JWT": "nonsense",
       };
       const answers = yield* Effect.forEach(
-        R.toEntries(refused),
+        Record.toEntries(refused),
         ([name, logout_token]) =>
           Effect.map(fx.backchannel({ logout_token }), (response) => `${name}: ${response.status}`),
         { concurrency: 1 },
       );
-      expect(answers).toEqual(R.keys(refused).map((name) => `${name}: 400`));
+      expect(answers).toEqual(Record.keys(refused).map((name) => `${name}: 400`));
       expect((yield* fx.backchannel({})).status).toBe(400);
       expect((yield* fx.backchannel({ logout_token: valid }, fx.saml.id)).status).toBe(400);
       expect((yield* fx.backchannel({ logout_token: valid }, "unknown")).status).toBe(400);

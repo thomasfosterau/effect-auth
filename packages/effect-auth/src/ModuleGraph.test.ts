@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { access, readFile } from "node:fs/promises";
 import * as path from "node:path";
 
@@ -22,7 +22,9 @@ const isRelativeSpecifier = (specifier: string): boolean =>
   specifier.startsWith(".") || specifier.startsWith("/");
 
 const extractSpecifiers = (source: string): string[] =>
-  Arr.getSomes(Arr.map([...source.matchAll(SPECIFIER_PATTERN)], (match) => Arr.get(match, 1)));
+  Array.getSomes(
+    Array.map([...source.matchAll(SPECIFIER_PATTERN)], (match) => Array.get(match, 1)),
+  );
 
 /** Whether `file` exists (any access failure reads as absent, as `existsSync`). */
 const exists = (file: string): Promise<boolean> =>
@@ -44,15 +46,19 @@ const walkModuleGraph = async (entry: string): Promise<ModuleGraph> => {
     MutableHashSet.add(visited, file);
 
     const source = await readFile(file, "utf8");
-    await Arr.reduce(extractSpecifiers(source), Promise.resolve(), async (previous, specifier) => {
-      await previous;
-      if (!isRelativeSpecifier(specifier)) {
-        MutableHashSet.add(externalSpecifiers, specifier);
-        return;
-      }
-      const resolved = path.resolve(path.dirname(file), specifier);
-      if (await exists(resolved)) await visit(resolved);
-    });
+    await Array.reduce(
+      extractSpecifiers(source),
+      Promise.resolve(),
+      async (previous, specifier) => {
+        await previous;
+        if (!isRelativeSpecifier(specifier)) {
+          MutableHashSet.add(externalSpecifiers, specifier);
+          return;
+        }
+        const resolved = path.resolve(path.dirname(file), specifier);
+        if (await exists(resolved)) await visit(resolved);
+      },
+    );
   };
   await visit(entry);
 
@@ -63,7 +69,7 @@ const reachesModule = (
   externalSpecifiers: MutableHashSet.MutableHashSet<string>,
   moduleName: string,
 ): boolean =>
-  Arr.fromIterable(externalSpecifiers).some(
+  Array.fromIterable(externalSpecifiers).some(
     (specifier) => specifier === moduleName || specifier.startsWith(`${moduleName}/`),
   );
 
@@ -125,9 +131,9 @@ const valueImportsOf = async (file: string): Promise<string[]> => {
   const code = (await readFile(file, "utf8"))
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "");
-  return Arr.getSomes(
-    Arr.map([...code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gm)], (match) =>
-      Arr.get(match, 1),
+  return Array.getSomes(
+    Array.map([...code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gm)], (match) =>
+      Array.get(match, 1),
     ),
   );
 };

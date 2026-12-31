@@ -6,7 +6,7 @@
  *
  * @module token-hash
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -96,13 +96,14 @@ const digestIn =
  */
 const candidatesIn =
   (digest: typeof Digest.Digest.Service, suite: DigestSuite) =>
-  (token: string): Effect.Effect<Arr.NonEmptyReadonlyArray<string>> =>
+  (token: string): Effect.Effect<Array.NonEmptyReadonlyArray<string>> =>
     suite === "sha256"
-      ? Effect.map(digestToken(digest)(token), Arr.of)
-      : Effect.zipWith(digestIn(digest, "sha384")(token), digestToken(digest)(token), (a, b) => [
-          a,
-          b,
-        ]);
+      ? Effect.map(digestToken(digest)(token), Array.of)
+      : Effect.zipWith(
+          digestIn(digest, "sha384")(token),
+          digestToken(digest)(token),
+          (left, right) => [left, right],
+        );
 
 /**
  * The token digest the crypto profile in context writes ({@link digestSuite}),
@@ -127,7 +128,7 @@ export const tokenHasher: Effect.Effect<
  * @since 0.13.0
  */
 export const tokenDigests: Effect.Effect<
-  (token: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>,
+  (token: string) => Effect.Effect<Array.NonEmptyReadonlyArray<string>>,
   never,
   Digest.Digest
 > = Effect.zipWith(Digest.Digest, CryptoProfile.CryptoProfile, (digest, profile) =>
@@ -143,7 +144,7 @@ export const tokenDigests: Effect.Effect<
  */
 export const allTokenDigests = (
   token: string,
-): Effect.Effect<Arr.NonEmptyReadonlyArray<string>, never, Digest.Digest> =>
+): Effect.Effect<Array.NonEmptyReadonlyArray<string>, never, Digest.Digest> =>
   Digest.Digest.use((digest) => candidatesIn(digest, "sha384")(token));
 
 /**
@@ -156,13 +157,13 @@ export const findByDigest = <A, E, R>(
   digests: ReadonlyArray<string>,
   lookup: (digest: string) => Effect.Effect<Option.Option<A>, E, R>,
 ): Effect.Effect<Option.Option<{ readonly digest: string; readonly value: A }>, E, R> =>
-  Arr.match(digests, {
+  Array.match(digests, {
     onEmpty: () => Effect.succeedNone,
     onNonEmpty: (all) =>
-      Effect.flatMap(lookup(Arr.headNonEmpty(all)), (found) =>
+      Effect.flatMap(lookup(Array.headNonEmpty(all)), (found) =>
         Option.match(found, {
-          onSome: (value) => Effect.succeedSome({ digest: Arr.headNonEmpty(all), value }),
-          onNone: () => findByDigest(Arr.tailNonEmpty(all), lookup),
+          onSome: (value) => Effect.succeedSome({ digest: Array.headNonEmpty(all), value }),
+          onNone: () => findByDigest(Array.tailNonEmpty(all), lookup),
         }),
       ),
   });
@@ -173,13 +174,13 @@ export const findByDigest = <A, E, R>(
  *
  * @since 0.13.0
  */
-export type TokenDigests = (token: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>;
+export type TokenDigests = (token: string) => Effect.Effect<Array.NonEmptyReadonlyArray<string>>;
 
 /** `hash`'s one digest as a {@link TokenDigests}, for a caller that knows no other. */
 export const onlyDigest =
   (hash: (token: string) => Effect.Effect<string>): TokenDigests =>
   (token) =>
-    Effect.map(hash(token), Arr.of);
+    Effect.map(hash(token), Array.of);
 
 /**
  * `lookup`'s first `Some` over the digests of `token`: a read (or an atomic
@@ -216,7 +217,7 @@ export const locateByToken =
     Effect.flatMap(digests(token), (all) =>
       Effect.map(findByDigest(all, lookup), (found) =>
         Option.match(found, {
-          onNone: () => [Arr.headNonEmpty(all), Option.none<A>()] as const,
+          onNone: () => [Array.headNonEmpty(all), Option.none<A>()] as const,
           onSome: ({ digest, value }) => [digest, Option.some(value)] as const,
         }),
       ),
@@ -245,14 +246,14 @@ export const atStoredDigest =
  * @since 0.13.0
  */
 export const storedDigest = <E, R>(
-  digests: Arr.NonEmptyReadonlyArray<string>,
+  digests: Array.NonEmptyReadonlyArray<string>,
   exists: (digest: string) => Effect.Effect<Option.Option<unknown>, E, R>,
 ): Effect.Effect<string, E, R> =>
   digests.length === 1
-    ? Effect.succeed(Arr.headNonEmpty(digests))
+    ? Effect.succeed(Array.headNonEmpty(digests))
     : Effect.map(findByDigest(digests, exists), (found) =>
         Option.match(found, {
-          onNone: () => Arr.headNonEmpty(digests),
+          onNone: () => Array.headNonEmpty(digests),
           onSome: ({ digest }) => digest,
         }),
       );
@@ -292,8 +293,8 @@ export const tokenMatcher: Effect.Effect<
  * Constant-time comparison of two byte sequences (raw digests, HMACs,
  * signatures). Sequences of different lengths are unequal.
  */
-export const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean =>
-  Mac.timingSafeEqual(a, b);
+export const timingSafeEqualBytes = (left: Uint8Array, right: Uint8Array): boolean =>
+  Mac.timingSafeEqual(left, right);
 
 /**
  * Constant-time comparison of two hex-encoded digests, bare or carrying a
@@ -302,11 +303,11 @@ export const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean =>
  * Always compare hashes with this function rather than `===` to prevent
  * timing side-channels. A value that is not hex equals nothing.
  */
-export const constantTimeHashEqual = (a: string, b: string): boolean => {
-  const left = Hex.decode(hexOf(a));
-  const right = Hex.decode(hexOf(b));
+export const constantTimeHashEqual = (first: string, second: string): boolean => {
+  const left = Hex.decode(hexOf(first));
+  const right = Hex.decode(hexOf(second));
   return (
-    suiteOf(a) === suiteOf(b) &&
+    suiteOf(first) === suiteOf(second) &&
     Result.isSuccess(left) &&
     Result.isSuccess(right) &&
     timingSafeEqualBytes(left.success, right.success)

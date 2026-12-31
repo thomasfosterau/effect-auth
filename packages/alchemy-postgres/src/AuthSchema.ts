@@ -16,8 +16,8 @@ import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { SqlClient, SqlError } from "effect/sql";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Preset from "@thomasfosterau/effect-auth-orm/Preset";
@@ -129,6 +129,7 @@ const listAuthTables = (
       SELECT table_name AS name FROM information_schema.tables
       WHERE table_schema = current_schema() AND table_name LIKE ${"auth\\_%"} ESCAPE '\\'
       ORDER BY table_name`;
+
     return rows.map((row) => row.name);
   }).pipe(Effect.provide(clientOf(database)));
 
@@ -232,12 +233,12 @@ export const AuthSchemaProvider = (options: AuthSchemaProviderOptions) => {
       const name = props.database ?? DEFAULT_DATABASE;
       const database = databases[name];
       if (database !== undefined) return Effect.succeed(database);
-      const registered = R.keys(databases);
+      const registered = Record.keys(databases);
       return Effect.fail(
         new UnknownDatabaseError({
           message:
             `AuthSchema '${id}' targets database '${name}', which AuthSchemaProvider ` +
-            `was not given. Registered: ${Arr.match(registered, { onEmpty: () => "(none)", onNonEmpty: (names) => names.join(", ") })}. ` +
+            `was not given. Registered: ${Array.match(registered, { onEmpty: () => "(none)", onNonEmpty: (names) => names.join(", ") })}. ` +
             "Pass the database to AuthSchemaProvider — it must stay registered for " +
             "destroys too, which run from persisted state.",
           database: name,
@@ -251,7 +252,7 @@ export const AuthSchemaProvider = (options: AuthSchemaProviderOptions) => {
       resolve(id, propsOrEmpty(olds)).pipe(
         Effect.flatMap((database) => observe(database, output?.appliedAt ?? 0)),
         Effect.map((observed) =>
-          Arr.isReadonlyArrayNonEmpty(observed.tables) ? observed : undefined,
+          Array.isReadonlyArrayNonEmpty(observed.tables) ? observed : undefined,
         ),
       ),
 

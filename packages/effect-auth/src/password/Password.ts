@@ -12,11 +12,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { Digest, Kdf, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Types from "../Types.ts";
@@ -107,7 +107,9 @@ export class HashingConcurrencyConfigError extends Schema.TaggedError<
  */
 export const defaultHashingConcurrency = (): number => {
   const reported: unknown = globalThis.navigator?.hardwareConcurrency;
-  return P.isNumber(reported) && Number.isSafeInteger(reported) && reported > 0 ? reported : 4;
+  return Predicate.isNumber(reported) && Number.isSafeInteger(reported) && reported > 0
+    ? reported
+    : 4;
 };
 
 /**
@@ -250,6 +252,7 @@ export const normalizingHasher = (
       }
       if (normalized === password) return { valid: false, rehash: false };
       const valid = yield* inner.verify(password, hash);
+
       return { valid, rehash: valid };
     });
   return {
@@ -275,6 +278,7 @@ export const checkPassword = (
         const valid = yield* hasher.verify(password, hash);
         const rehash =
           valid && hasher.needsRehash !== undefined ? yield* hasher.needsRehash(hash) : false;
+
         return { valid, rehash };
       });
 
@@ -329,8 +333,8 @@ export const multiAlgorithmVerifier = (
   // The last hasher registered for an algorithm wins; the error lists each
   // algorithm once, in first-registered order.
   const findHasher = (algorithm: string) =>
-    Arr.findLast(hashers, (h) => h.algorithm === algorithm).pipe(Option.getOrUndefined);
-  const available = Arr.dedupe(Arr.map(hashers, (h) => h.algorithm));
+    Array.findLast(hashers, (h) => h.algorithm === algorithm).pipe(Option.getOrUndefined);
+  const available = Array.dedupe(Array.map(hashers, (h) => h.algorithm));
 
   const check = (password: string, hash: string) =>
     Effect.gen(function* () {
@@ -369,13 +373,13 @@ export const MAX_PASSWORD_BYTES = 1024;
 
 /** The `$`-separated fields of a stored hash, when there are exactly four. */
 const hashFields4 = (hash: string): Option.Option<readonly [string, string, string, string]> => {
-  const [a, b, c, d, ...rest] = hash.split("$");
-  return a !== undefined &&
-    b !== undefined &&
-    c !== undefined &&
-    d !== undefined &&
-    Arr.isReadonlyArrayEmpty(rest)
-    ? Option.some([a, b, c, d])
+  const [left, right, character, digits, ...rest] = hash.split("$");
+  return left !== undefined &&
+    right !== undefined &&
+    character !== undefined &&
+    digits !== undefined &&
+    Array.isReadonlyArrayEmpty(rest)
+    ? Option.some([left, right, character, digits])
     : Option.none();
 };
 
@@ -387,15 +391,15 @@ const hashFields4 = (hash: string): Option.Option<readonly [string, string, stri
 export const hashFields6 = (
   hash: string,
 ): Option.Option<readonly [string, string, string, string, string, string]> => {
-  const [a, b, c, d, e, f, ...rest] = hash.split("$");
-  return a !== undefined &&
-    b !== undefined &&
-    c !== undefined &&
-    d !== undefined &&
-    e !== undefined &&
-    f !== undefined &&
-    Arr.isReadonlyArrayEmpty(rest)
-    ? Option.some([a, b, c, d, e, f])
+  const [left, right, character, digits, entry, field, ...rest] = hash.split("$");
+  return left !== undefined &&
+    right !== undefined &&
+    character !== undefined &&
+    digits !== undefined &&
+    entry !== undefined &&
+    field !== undefined &&
+    Array.isReadonlyArrayEmpty(rest)
+    ? Option.some([left, right, character, digits, entry, field])
     : Option.none();
 };
 
@@ -409,13 +413,13 @@ export const exceedsPasswordCap = (password: string): boolean =>
 
 /** Refuse an empty or non-string password. @internal */
 export const refuseEmptyPassword = (password: string): Effect.Effect<void, Errors.HashingError> =>
-  !password || !P.isString(password)
+  !password || !Predicate.isString(password)
     ? Effect.fail(new Errors.HashingError({ message: "Password must be a non-empty string" }))
     : Effect.void;
 
 /** Refuse an empty or non-string stored hash. @internal */
 export const refuseEmptyHash = (hash: string): Effect.Effect<void, Errors.HashingError> =>
-  !hash || !P.isString(hash)
+  !hash || !Predicate.isString(hash)
     ? Effect.fail(new Errors.HashingError({ message: "Hash must be a non-empty string" }))
     : Effect.void;
 
@@ -465,6 +469,7 @@ const verifiableFields = <Fields extends ReadonlyArray<string>>(
         message: `Unsupported algorithm: ${fields[0]}`,
       });
     }
+
     return Option.some(fields);
   });
 
@@ -489,6 +494,7 @@ export const kdfHash = (
   })(function* (password: string) {
     yield* refuseUnhashablePassword(password);
     const hash = yield* encode(password);
+
     return { hash, algorithm };
   });
 
@@ -545,6 +551,7 @@ export const kdfVerify = <Fields extends ReadonlyArray<string>, Params>(
       return yield* new Errors.HashingError({ message: "Invalid hash format" });
     }
     const derivedKey = yield* deriveKey(password, salt, expectedHash.length, stored.params);
+
     // A substituted KDF that answers a shorter (or empty) key never verifies.
     return derivedKey.length === expectedHash.length && derivedKeyMatches(derivedKey, expectedHash);
   });

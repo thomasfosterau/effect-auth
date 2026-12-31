@@ -1,6 +1,6 @@
 /** `MagicLinkStore` over effect-orm: one row per outstanding link, keyed by its digest. */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -15,7 +15,7 @@ export interface MagicLinkTables {
 }
 
 const first = (rows: ReadonlyArray<unknown>) =>
-  Arr.head(rowsAs<Auth.MagicLink.MagicLinkToken>()(rows));
+  Array.head(rowsAs<Auth.MagicLink.MagicLinkToken>()(rows));
 
 /** `MagicLinkStore` over `tables`. */
 export const make = (

@@ -341,6 +341,7 @@ export const resolveSecondFactorCheck: Effect.Effect<SecondFactorCheck> = Effect
         return Option.none();
       }
       if (!(yield* gate.value.required(user))) return Option.none();
+
       return Option.some(yield* gate.value.begin(user));
     }),
 );
@@ -489,6 +490,7 @@ export const answeredByStandIn = (
       "email",
       result.identifier?.value ?? normalizeEmail(email),
     );
+
     return Option.isSome(holder)
       ? holder.value.userId !== result.user.id
       : Option.isNone(yield* users.get(result.user.id));
@@ -711,6 +713,7 @@ export const make = (
         const id =
           store.newUserId === undefined ? yield* random.uuidV4() : yield* store.newUserId();
         const now = yield* DateTime.now;
+
         return {
           user: {
             id,

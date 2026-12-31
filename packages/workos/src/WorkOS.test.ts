@@ -1,6 +1,6 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -62,7 +62,7 @@ const signUpAndIn = Effect.fn("signUpAndIn")(function* () {
 });
 
 const refreshCalls = (fake: Fake.FakeWorkOS) =>
-  fake.calls.filter((c) => c.body?.grant_type === "refresh_token").length;
+  fake.calls.filter((call) => call.body?.grant_type === "refresh_token").length;
 
 describe("sessions", () => {
   it.effect("signs in with a sealed cookie that validates without calling WorkOS", () =>
@@ -92,11 +92,11 @@ describe("sessions", () => {
       run((fake) =>
         Effect.gen(function* () {
           yield* signUpAndIn();
-          const calls = fake.calls.filter((c) => c.path.startsWith("/user_management"));
-          expect(calls.map((c) => c.authorization)).toEqual(
+          const calls = fake.calls.filter((call) => call.path.startsWith("/user_management"));
+          expect(calls.map((call) => call.authorization)).toEqual(
             calls.map(() => `Bearer ${Fake.API_KEY}`),
           );
-          const grant = fake.calls.find((c) => c.body?.grant_type === "password");
+          const grant = fake.calls.find((call) => call.body?.grant_type === "password");
           expect(grant?.body).toMatchObject({
             client_id: Fake.CLIENT_ID,
             client_secret: Fake.API_KEY,
@@ -143,7 +143,7 @@ describe("sessions", () => {
             ],
             { concurrency: "unbounded" },
           );
-          expect(results.every((r) => r.reissued !== undefined)).toBe(true);
+          expect(results.every((result) => result.reissued !== undefined)).toBe(true);
           expect(refreshCalls(fake)).toBe(1);
         }),
       ),
@@ -199,7 +199,9 @@ describe("sessions", () => {
             (bad) => Effect.flip(sessions.validateSession(bad)),
             { concurrency: 1 },
           );
-          expect(results.map((e) => e._tag)).toEqual(Array(4).fill("SessionNotFoundError"));
+          expect(results.map((result) => result._tag)).toEqual(
+            globalThis.Array(4).fill("SessionNotFoundError"),
+          );
         }),
       ),
     ),
@@ -258,8 +260,8 @@ describe("sessions", () => {
           const sessions = yield* Auth.SessionService.SessionService;
           yield* sessions.invalidateSession(first.token);
           const listed = yield* sessions.listSessions(first.user.id);
-          expect(listed.map((s) => s.id)).not.toContain(first.session.id);
-          const impersonated = listed.find((s) => s.id === second.session?.id);
+          expect(listed.map((state) => state.id)).not.toContain(first.session.id);
+          const impersonated = listed.find((state) => state.id === second.session?.id);
           assert(impersonated !== undefined);
           expect(impersonated.userId).toBe(first.user.id);
           expect(impersonated.attributes.impersonatedBy).toBe("admin@example.com");
@@ -280,7 +282,7 @@ describe("sessions", () => {
             const auth = yield* Auth.Email.EmailPasswordService;
             const first = yield* signUpAndIn();
             const more = yield* Effect.forEach(
-              Arr.range(1, 4),
+              Array.range(1, 4),
               () => Effect.map(auth.signIn({ email, password }), (result) => result.token),
               { concurrency: 1 },
             );
@@ -361,9 +363,9 @@ describe("sessions", () => {
           const user = yield* fake.addUser("eve@example.com", "x");
           const issue = (claims: Schema.JsonObject) =>
             Effect.flatMap(fake.sign(claims), (access_token) =>
-              Effect.flatMap(WorkOSSessions, (s) =>
+              Effect.flatMap(WorkOSSessions, (state) =>
                 Effect.result(
-                  s.issue({
+                  state.issue({
                     user,
                     organization_id: null,
                     access_token,
@@ -461,7 +463,7 @@ describe("email and password", () => {
               const auth = yield* Auth.Email.EmailPasswordService;
               yield* auth.signUp({ email, password });
               const results = yield* Effect.forEach(
-                Arr.range(1, 7),
+                Array.range(1, 7),
                 () => auth.signIn({ email, password }),
                 { concurrency: 1 },
               );
@@ -714,7 +716,7 @@ describe("AuthKit", () => {
             ],
             { concurrency: 1 },
           );
-          expect(Arr.map(refusals, ({ _tag }) => _tag)).toEqual([
+          expect(Array.map(refusals, ({ _tag }) => _tag)).toEqual([
             "SsoError",
             "SsoError",
             "AuthError",
@@ -747,13 +749,15 @@ describe("Authorization", () => {
               ),
               Effect.provideService(Auth.SessionContext.CurrentSession, session),
             );
-            const caller = resolved.find((e) => e.ref.type === "User");
+            const caller = resolved.find((entry) => entry.ref.type === "User");
             expect(caller?.ref.id).toBe(user.id);
-            expect(caller?.parents.map((p) => p.id)).toEqual(["admin", "billing"]);
-            expect(resolved.some((e) => e.ref.id === "user_someone_else")).toBe(false);
-            expect(resolved.find((e) => e.ref.id === "admin")?.parents.map((p) => p.id)).toEqual([
-              "member",
-            ]);
+            expect(caller?.parents.map((parent) => parent.id)).toEqual(["admin", "billing"]);
+            expect(resolved.some((entry) => entry.ref.id === "user_someone_else")).toBe(false);
+            expect(
+              resolved
+                .find((entry) => entry.ref.id === "admin")
+                ?.parents.map((parent) => parent.id),
+            ).toEqual(["member"]);
           }),
         { fake: { role: "admin", roles: ["admin", "billing"] } },
       ),
@@ -762,18 +766,18 @@ describe("Authorization", () => {
 });
 
 const sealer = (passwords: ReadonlyArray<string>) =>
-  Backend.Seal.make(passwords.map((p) => Redacted.make(p))).pipe(
+  Backend.Seal.make(passwords.map((path) => Redacted.make(path))).pipe(
     Effect.provide(Auth.PlatformCrypto.layer),
   );
 
 describe("Seal", () => {
-  const a = "a".repeat(32);
-  const b = "b".repeat(32);
+  const firstRepeatText = "a".repeat(32);
+  const secondRepeatText = "b".repeat(32);
 
   it.effect("opens what it sealed, and nothing tampered with or sealed by another key", () =>
     Effect.gen(function* () {
-      const one = yield* sealer([a]);
-      const other = yield* sealer([b]);
+      const one = yield* sealer([firstRepeatText]);
+      const other = yield* sealer([secondRepeatText]);
       const sealed = yield* one.seal("payload");
       expect(Option.getOrUndefined(yield* one.open(sealed))).toBe("payload");
       expect(Option.isNone(yield* other.open(sealed))).toBe(true);
@@ -788,15 +792,15 @@ describe("Seal", () => {
 
   it.effect("opens no value with any one character changed, dropped or repeated", () =>
     Effect.gen(function* () {
-      const one = yield* sealer([a]);
+      const one = yield* sealer([firstRepeatText]);
       const sealed = yield* one.seal("payload");
-      const edits = Arr.flatMap(Arr.range(0, sealed.length - 1), (at) =>
-        Arr.map(["", "A", "B", "~", "=", "\0", sealed.charAt(at).repeat(2)], (by) =>
+      const edits = Array.flatMap(Array.range(0, sealed.length - 1), (at) =>
+        Array.map(["", "A", "B", "~", "=", "\0", sealed.charAt(at).repeat(2)], (by) =>
           sealed.slice(0, at).concat(by, sealed.slice(at + 1)),
         ),
       );
       const opened = yield* Effect.filter(
-        Arr.filter(edits, (edit) => edit !== sealed),
+        Array.filter(edits, (edit) => edit !== sealed),
         (edit) => Effect.map(one.open(edit), Option.isSome),
         { concurrency: 1 },
       );
@@ -806,11 +810,11 @@ describe("Seal", () => {
 
   it.effect("opens no other spelling of the same bytes", () =>
     Effect.gen(function* () {
-      const one = yield* sealer([a]);
+      const one = yield* sealer([firstRepeatText]);
       // 35 sealed bytes leave two unused bits in the last character, so three others decode alike.
       const sealed = yield* one.seal("payload");
       const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-      const spellings = Arr.map(Arr.fromIterable(alphabet), (last) =>
+      const spellings = Array.map(Array.fromIterable(alphabet), (last) =>
         sealed.slice(0, -1).concat(last),
       );
       const opened = yield* Effect.filter(
@@ -824,11 +828,11 @@ describe("Seal", () => {
 
   it.effect("keeps opening a rotated-out password's cookies", () =>
     Effect.gen(function* () {
-      const old = yield* (yield* sealer([a])).seal("old");
-      const rotated = yield* sealer([b, a]);
+      const old = yield* (yield* sealer([firstRepeatText])).seal("old");
+      const rotated = yield* sealer([secondRepeatText, firstRepeatText]);
       expect(Option.getOrUndefined(yield* rotated.open(old))).toBe("old");
       const fresh = yield* rotated.seal("new");
-      expect(Option.isNone(yield* (yield* sealer([a])).open(fresh))).toBe(true);
+      expect(Option.isNone(yield* (yield* sealer([firstRepeatText])).open(fresh))).toBe(true);
     }),
   );
 

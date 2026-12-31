@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { SqlClient } from "effect/sql";
@@ -70,13 +70,14 @@ describe("D1-backed effect-auth storage", () => {
                 const rows = yield* sql<{
                   readonly name: string;
                 }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'auth_%' ORDER BY name`;
+
                 return rows.map((row) => row.name);
               }).pipe(Effect.provide(D1Client.layer({ db: database }))),
             ),
           ),
         ),
       );
-      expect(tables).toEqual(Arr.sort(authTableNames, Order.String));
+      expect(tables).toEqual(Array.sort(authTableNames, Order.String));
       expect(tables).toContain("auth_users");
       expect(tables).toContain("auth_sessions");
     }),
@@ -99,6 +100,7 @@ describe("D1-backed effect-auth storage", () => {
               const store = yield* Auth.UserStore.UserStore;
               return yield* store.get("u1");
             }).pipe(Effect.provide(layer(database)));
+
             return Option.map(users, (user) => user.name);
           }),
         ),
@@ -131,6 +133,7 @@ describe("D1-backed effect-auth storage", () => {
             const loaded = yield* sessions.get("sess-1");
             yield* sessions.delete("sess-1");
             const deleted = yield* sessions.get("sess-1");
+
             return { user, loaded, deleted };
           }),
         ),
@@ -153,6 +156,7 @@ describe("D1-backed effect-auth storage", () => {
             const second = yield* limits.increment("k", 60);
             yield* limits.delete("k");
             const deleted = yield* limits.get("k");
+
             return { first, second, deleted };
           }),
         ),
@@ -191,7 +195,7 @@ describe("D1-backed effect-auth storage", () => {
         ),
       );
       expect(result.magicLinks).toBe(1);
-      expect(Arr.reduce(R.values(result), 0, (sum, n) => sum + n)).toBe(1);
+      expect(Array.reduce(Record.values(result), 0, (sum, value) => sum + value)).toBe(1);
     }),
   );
 
@@ -248,9 +252,9 @@ describe("D1-backed effect-auth storage", () => {
           }),
         ),
       );
-      expect(Array.from(Option.getOrUndefined(result.challenge)?.challenge ?? [])).toEqual([
-        0, 1, 2, 250, 255,
-      ]);
+      expect(
+        globalThis.Array.from(Option.getOrUndefined(result.challenge)?.challenge ?? []),
+      ).toEqual([0, 1, 2, 250, 255]);
       expect(Option.getOrUndefined(result.challenge)?.ceremony).toBe("authentication");
       expect(Option.getOrUndefined(result.challenge)?.userId).toBeUndefined();
       expect(Option.getOrUndefined(result.state)?.codeVerifier).toBe("cv");
@@ -323,6 +327,7 @@ describe("D1-backed effect-auth storage", () => {
                 }),
               ),
             );
+
             return {
               replaced,
               taken,
@@ -377,6 +382,7 @@ describe("D1-backed effect-auth storage", () => {
                 ),
               { concurrency: "unbounded" },
             );
+
             return { outcomes, listed: yield* identifiers.listByUser("user-1") };
           }),
         ),
@@ -426,7 +432,7 @@ describe("D1-backed effect-auth storage: conformance", () => {
       yield* sql`INSERT INTO auth_users (id, name, image, password_hash, attributes, created_at, updated_at)
         VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${DateTime.toEpochMillis(user.createdAt)}, ${DateTime.toEpochMillis(user.updatedAt)})`;
     });
-  Arr.forEach(
+  Array.forEach(
     [
       Testing.sessionStoreConformance({ seedUser }),
       Testing.userStoreConformance({ seedUser }),
@@ -472,6 +478,7 @@ describe("D1Client transactions", () => {
   const ids = Effect.fn("ids")(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ readonly id: string }>`SELECT id FROM t ORDER BY id`;
+
     return rows.map((row) => row.id);
   });
 
@@ -494,6 +501,7 @@ describe("D1Client transactions", () => {
                 }),
               ),
             );
+
             return { failure, ids: yield* ids() };
           }),
         ),
@@ -520,6 +528,7 @@ describe("D1Client transactions", () => {
                 }>`DELETE FROM t WHERE id = 'a' RETURNING id`;
               }),
             );
+
             return { inside: inside.map((row) => row.id), ids: yield* ids() };
           }),
         ),
@@ -557,6 +566,7 @@ describe("D1Client transactions", () => {
                 );
               }),
             );
+
             return { afterRollback, afterNested: yield* ids() };
           }),
         ),
@@ -585,7 +595,11 @@ describe("D1Client transactions", () => {
             const streamed = yield* Stream.runCollect(
               sql<{ readonly id: string }>`SELECT id FROM t ORDER BY id`.stream,
             );
-            return { positional, streamed: Arr.map(Arr.fromIterable(streamed), (row) => row.id) };
+
+            return {
+              positional,
+              streamed: Array.map(Array.fromIterable(streamed), (row) => row.id),
+            };
           }),
         ),
       );

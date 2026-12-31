@@ -45,9 +45,9 @@ import {
   type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
 
@@ -83,7 +83,7 @@ const mysqlJson = (items: ReadonlyArray<unknown>): SQL => sql`CAST(${encodeJson(
 
 /** SQLite has no boolean: JSON `true` reads as `1` there, and better-sqlite3 binds no boolean. */
 const bindable = (dialect: Dialect, value: string | number | boolean): string | number | boolean =>
-  dialect === "sqlite" && P.isBoolean(value) ? (value ? 1 : 0) : value;
+  dialect === "sqlite" && Predicate.isBoolean(value) ? (value ? 1 : 0) : value;
 
 const INT4_MAX = 2_147_483_647;
 
@@ -97,7 +97,10 @@ const comparable = (
   scalar: Auth.ReadScope.Scalar,
 ): SQL | string | number | boolean => {
   const { value } = scalar;
-  if (dialect !== "pg" || !(P.isTagged(scalar, "Integer") || P.isTagged(scalar, "Instant"))) {
+  if (
+    dialect !== "pg" ||
+    !(Predicate.isTagged(scalar, "Integer") || Predicate.isTagged(scalar, "Instant"))
+  ) {
     return bindable(dialect, value);
   }
   if (!Number.isSafeInteger(value)) return sql`CAST(${value} AS NUMERIC)`;
@@ -110,16 +113,16 @@ const arrayTest = (
   column: SQLWrapper,
   values: ReadonlyArray<Auth.ReadScope.Scalar>,
 ): SQL => {
-  const raw = Arr.map(values, (scalar) => bindable(dialect, scalar.value));
+  const raw = Array.map(values, (scalar) => bindable(dialect, scalar.value));
   return Match.value(dialect).pipe(
     Match.when("pg", (): SQL => {
       const held = sql`CAST(${column} AS jsonb)`;
       return Match.value(op).pipe(
         Match.when("containsAll", (): SQL => sql`${held} @> ${jsonb(raw)}`),
         Match.when("containsAny", (): SQL =>
-          Arr.isReadonlyArrayNonEmpty(raw)
+          Array.isReadonlyArrayNonEmpty(raw)
             ? sql`(${sql.join(
-                Arr.map(raw, (value) => sql`${held} @> ${jsonb([value])}`),
+                Array.map(raw, (value) => sql`${held} @> ${jsonb([value])}`),
                 sql` OR `,
               )})`
             : none,
@@ -132,7 +135,7 @@ const arrayTest = (
       return Match.value(op).pipe(
         Match.when("containsAll", (): SQL => sql`JSON_CONTAINS(${column}, ${mysqlJson(raw)})`),
         Match.when("containsAny", (): SQL =>
-          Arr.isReadonlyArrayNonEmpty(raw)
+          Array.isReadonlyArrayNonEmpty(raw)
             ? sql`JSON_OVERLAPS(${column}, ${mysqlJson(raw)})`
             : none,
         ),
@@ -143,25 +146,25 @@ const arrayTest = (
     Match.when("sqlite", (): SQL => {
       const elements = sql`SELECT 1 FROM json_each(${column})`;
       const list = sql.join(
-        Arr.map(raw, (value) => sql`${value}`),
+        Array.map(raw, (value) => sql`${value}`),
         sql`, `,
       );
       return Match.value(op).pipe(
         Match.when("containsAll", (): SQL =>
-          Arr.isReadonlyArrayNonEmpty(raw)
+          Array.isReadonlyArrayNonEmpty(raw)
             ? sql`(${sql.join(
-                Arr.map(raw, (value) => sql`EXISTS (${elements} WHERE value = ${value})`),
+                Array.map(raw, (value) => sql`EXISTS (${elements} WHERE value = ${value})`),
                 sql` AND `,
               )})`
             : sql`1 = 1`,
         ),
         Match.when("containsAny", (): SQL =>
-          Arr.isReadonlyArrayNonEmpty(raw)
+          Array.isReadonlyArrayNonEmpty(raw)
             ? sql`EXISTS (${elements} WHERE value IN (${list}))`
             : none,
         ),
         Match.when("within", (): SQL =>
-          Arr.isReadonlyArrayNonEmpty(raw)
+          Array.isReadonlyArrayNonEmpty(raw)
             ? // `NULL NOT IN (…)` is not true, so a null element is named on its own.
               sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN (${list}))`
             : sql`NOT EXISTS (${elements})`,
@@ -191,8 +194,8 @@ export const readScopeFilter =
     const guarded = (name: string, test: SQL): SQL => and(isNotNull(column(name)), test) ?? none;
     const render = (predicate: Auth.ReadScope.Predicate): SQL =>
       Match.valueTags(predicate, {
-        And: ({ predicates }): SQL => and(...Arr.map(predicates, render)) ?? sql`1 = 1`,
-        Or: ({ predicates }): SQL => or(...Arr.map(predicates, render)) ?? none,
+        And: ({ predicates }): SQL => and(...Array.map(predicates, render)) ?? sql`1 = 1`,
+        Or: ({ predicates }): SQL => or(...Array.map(predicates, render)) ?? none,
         Not: ({ predicate: inner }): SQL => not(render(inner)),
         IsNull: ({ attribute }): SQL => isNull(column(attribute)),
         Eq: ({ attribute, value: scalar }): SQL =>
@@ -209,7 +212,7 @@ export const readScopeFilter =
       Deny: (): SQL | undefined => none,
       // A predicate reading a column the binding lacks lists nothing.
       Filter: ({ predicate }): SQL | undefined =>
-        Arr.some(
+        Array.some(
           Auth.ReadScope.attributes(predicate),
           (name) => binding.columns[name] === undefined,
         )

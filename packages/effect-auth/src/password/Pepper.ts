@@ -3,13 +3,13 @@
  * password under a key derived from the root secret, so a database leaked
  * without `AUTH_SECRET` cannot be cracked offline.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import type { Mac } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import * as Errors from "../Errors.ts";
@@ -46,11 +46,11 @@ interface Peppered {
 
 /** The suite a peppered hash names, or `None` for a hash without the prefix. */
 const pepperedSuite = (hash: string): Option.Option<RootSecret.KeySuite> =>
-  !P.isString(hash)
+  !Predicate.isString(hash)
     ? Option.none()
-    : Str.startsWith(PREFIXES.sha384)(hash)
+    : String.startsWith(PREFIXES.sha384)(hash)
       ? Option.some("sha384")
-      : Str.startsWith(PREFIXES.sha256)(hash)
+      : String.startsWith(PREFIXES.sha256)(hash)
         ? Option.some("sha256")
         : Option.none();
 
@@ -122,7 +122,7 @@ export const pepperedHasher = (
     // verifies before it asks `needsRehash`, so it is known by then.
     const current = MutableRef.make(Option.none<RootSecret.PasswordPepperKey>());
     const keys = Effect.tap(pepperKeys, (all) =>
-      Effect.sync(() => MutableRef.set(current, Option.some(Arr.headNonEmpty(all)))),
+      Effect.sync(() => MutableRef.set(current, Option.some(Array.headNonEmpty(all)))),
     );
 
     return {
@@ -144,8 +144,9 @@ export const pepperedHasher = (
 
       hash: Effect.fn("effect-auth.password.pepper")(function* (password: string) {
         yield* refuseUnhashablePassword(password);
-        const key = Arr.headNonEmpty(yield* keys);
+        const key = Array.headNonEmpty(yield* keys);
         const hashed = yield* inner.hash(yield* pepper(key, password));
+
         return {
           hash: `${PREFIXES[key.suite]}${key.id}$${hashed.hash}`,
           algorithm: PEPPERED_ALGORITHM,
@@ -158,7 +159,7 @@ export const pepperedHasher = (
       ) {
         const suite = pepperedSuite(hash);
         if (Option.isNone(suite)) return yield* inner.verify(password, hash);
-        if (!password || !P.isString(password)) {
+        if (!password || !Predicate.isString(password)) {
           return yield* new Errors.HashingError({
             message: "Password must be a non-empty string",
           });
@@ -170,7 +171,7 @@ export const pepperedHasher = (
           return yield* new Errors.HashingError({ message: "Invalid hash format" });
         }
         const { keyId } = peppered.value;
-        const key = Arr.findFirst(
+        const key = Array.findFirst(
           yield* keys,
           (candidate) => candidate.id === keyId && candidate.suite === suite.value,
         );

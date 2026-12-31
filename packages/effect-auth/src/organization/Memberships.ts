@@ -3,9 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { isManagedUser } from "../ManagedUser.ts";
@@ -352,7 +352,7 @@ const make = (config: MembershipConfig) =>
     // named `constructor` or `__proto__` is unknown rather than a prototype
     // member.
     const staticRolePermissions = (role: string): Option.Option<ReadonlyArray<string>> =>
-      R.get(roles, role);
+      Record.get(roles, role);
 
     const organizations = yield* OrganizationStore;
     const members = yield* MemberStore;
@@ -377,6 +377,7 @@ const make = (config: MembershipConfig) =>
     ): Effect.Effect<Option.Option<ReadonlyArray<string>>, Errors.AuthError> =>
       Effect.gen(function* () {
         const custom = yield* customRole(orgRoles, organizationId, role);
+
         if (Option.isSome(custom)) return Option.some(custom.value.permissions);
         return staticRolePermissions(role);
       });
@@ -428,7 +429,7 @@ const make = (config: MembershipConfig) =>
           yield* resolveRolePermissions(organizationId, actor.role),
           () => [],
         );
-        const unheld = Arr.findFirst(
+        const unheld = Array.findFirst(
           permissions,
           (permission) => !held.some((granted) => grantSatisfies(granted, permission)),
         );
@@ -493,6 +494,7 @@ const make = (config: MembershipConfig) =>
         if (!(yield* roleHasPermission(organizationId, member.value.role, permission))) {
           return yield* missingPermission(permission);
         }
+
         return member.value;
       });
 
@@ -505,6 +507,7 @@ const make = (config: MembershipConfig) =>
       Effect.gen(function* () {
         const member = yield* getActiveMember(organizationId, userId);
         if (Option.isNone(member)) return yield* notAMember();
+
         return member.value;
       });
 
@@ -552,6 +555,7 @@ const make = (config: MembershipConfig) =>
         if (Option.isNone(foundMember)) {
           return yield* new OrganizationError({ message: "Member not found" });
         }
+
         const member = foundMember.value;
         return member;
       });

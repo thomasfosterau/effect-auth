@@ -3,11 +3,11 @@
  * provider service.
  */
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -70,7 +70,7 @@ const ask = (service: Service, more: Partial<OidcProvider.OidcAuthorizeRequest> 
 
 /** The parameters of a response in the fragment. */
 const fragmentOf = ({ redirectTo }: { readonly redirectTo: string }) =>
-  R.fromEntries(new URLSearchParams(new URL(redirectTo).hash.slice(1)));
+  Record.fromEntries(new URLSearchParams(new URL(redirectTo).hash.slice(1)));
 
 /** The `error` of a refusal, wherever it was put. */
 const errorOf = (result: OidcProvider.OidcAuthorizeResult) =>
@@ -118,10 +118,10 @@ describe("the implicit and hybrid response types", () => {
         expect(new URL(answer.redirectTo).search).toBe("");
         const { iss, scope: _, state, ...issued } = fragmentOf(answer);
         expect({ iss, state }).toEqual({ iss: ISSUER, state: "s 1&" });
-        expect(R.keys(issued).toSorted()).toEqual(issues);
+        expect(Record.keys(issued).toSorted()).toEqual(issues);
         const claims = claimsOf(issued["id_token"]);
         expect(claims).toMatchObject({ aud: "rp", nonce: NONCE });
-        expect(Arr.filter(["at_hash", "c_hash"], (name) => name in claims)).toEqual(hashes);
+        expect(Array.filter(["at_hash", "c_hash"], (name) => name in claims)).toEqual(hashes);
       }),
   );
 
@@ -248,7 +248,7 @@ describe("the implicit and hybrid response types", () => {
       "code  token",
       "code x",
     ];
-    expect(Arr.getSomes(Arr.map(words, parseResponseType))).toEqual(["code id_token token"]);
+    expect(Array.getSomes(Array.map(words, parseResponseType))).toEqual(["code id_token token"]);
   });
 });
 
@@ -263,9 +263,9 @@ describe("response modes", () => {
         });
       const code = yield* posted({});
       expect(code?.action).toBe(REDIRECT_URI);
-      expect(R.keys(code?.fields ?? {})).toEqual(["code", "state", "iss"]);
+      expect(Record.keys(code?.fields ?? {})).toEqual(["code", "state", "iss"]);
       const hybrid = yield* posted({ responseType: "code id_token" });
-      expect(R.keys(hybrid?.fields ?? {})).toEqual(["code", "id_token", "state", "iss"]);
+      expect(Record.keys(hybrid?.fields ?? {})).toEqual(["code", "id_token", "state", "iss"]);
       const refused = yield* posted({ scope: "nope" });
       expect(refused?.fields).toEqual({ error: "invalid_scope", state: "s 1&", iss: ISSUER });
     }),
@@ -312,7 +312,7 @@ describe("response modes", () => {
         Effect.map(({ redirectTo }) => new URL(redirectTo).searchParams.get("error")),
         { concurrency: 1 },
       );
-      expect(inQuery).toEqual(Arr.replicate("request_not_supported", 4));
+      expect(inQuery).toEqual(Array.replicate("request_not_supported", 4));
     }),
   );
 

@@ -111,9 +111,10 @@ const run = () => {
             [Requests.getSession("committed"), Requests.getSession("committed")],
             { concurrency: "unbounded" },
           );
+
           return {
             direct: Option.getOrUndefined(direct)?.id ?? null,
-            batched: batched.map((s) => Option.getOrUndefined(s)?.id ?? null),
+            batched: batched.map((option) => Option.getOrUndefined(option)?.id ?? null),
           };
         }),
       );
@@ -132,6 +133,7 @@ const run = () => {
       phase = "outside";
       const afterRollback = yield* sessions.get("rolled-back");
       const committed = yield* sessions.get("committed");
+
       return {
         ...inside,
         afterRollback: Option.getOrUndefined(afterRollback)?.id ?? null,

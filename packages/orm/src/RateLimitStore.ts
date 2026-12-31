@@ -3,7 +3,7 @@
  * stored in the same table under `<key>#bucket`.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -81,7 +81,7 @@ export const make = (
     const get = (key: string, label: string) =>
       query(label, (db) =>
         db.select(column).from(table).where(eq(column.key, key)).limit(1).primary().asEffect(),
-      ).pipe(Effect.map((rows) => Option.map(Arr.head(asRows(rows)), toEntry)));
+      ).pipe(Effect.map((rows) => Option.map(Array.head(asRows(rows)), toEntry)));
 
     const upsert = (label: string, key: string, insert: RateLimitWrite, set: RateLimitWrite) =>
       query(label, (db) =>
@@ -122,7 +122,8 @@ export const make = (
             { count: 1, resetAt, blockedUntil: Option.none() },
             { count: sql`${column.count} + 1` },
           );
-          return Option.match(Arr.head(counted), { onNone: () => 1, onSome: (row) => row.count });
+
+          return Option.match(Array.head(counted), { onNone: () => 1, onSome: (row) => row.count });
         }),
 
       delete: (key) =>

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
@@ -24,7 +24,7 @@ const jsonString = Schema.fromJsonString(Schema.Unknown);
 const encodeJson = Schema.encodeSync(jsonString);
 const decodeJson = Schema.decodeSync(jsonString);
 
-const x = Condition.attr("resource", "x");
+const attr = Condition.attr("resource", "x");
 const cron = Entity.ref("System", "cron");
 const all = { op: "All" };
 const guard = {
@@ -94,10 +94,10 @@ describe("round trips through Cedar JSON", () => {
   });
 
   it("keeps a policy set, and the ids its links instantiate", () => {
-    const policies = Arr.dedupeWith(corePolicies, (a, b) => a.id === b.id);
+    const policies = Array.dedupeWith(corePolicies, (left, right) => left.id === right.id);
     const set = { policies, templates, links };
     const json = succeeded(Cedar.toCedarPolicySet(set));
-    expect(Arr.map(json.templateLinks, ({ newId }) => newId)).toEqual([
+    expect(Array.map(json.templateLinks, ({ newId }) => newId)).toEqual([
       "share-doc#l1",
       "org-members#l2",
       "ban#l3",
@@ -135,7 +135,7 @@ describe("system principals", () => {
 });
 
 describe("what Cedar cannot express is refused", () => {
-  const lit = (value: Entity.AttributeValue) => Condition.eq(x, Condition.lit(value));
+  const lit = (value: Entity.AttributeValue) => Condition.eq(attr, Condition.lit(value));
   it.each<readonly [string, Condition.Condition]>([
     ["null", lit(null)],
     ["null", lit({ nested: null })],
@@ -149,13 +149,13 @@ describe("what Cedar cannot express is refused", () => {
     ["entity type", lit(Entity.entityValue(Entity.ref("A::in", "a")))],
     ["set comparison", lit([1])],
     ["set comparison", Condition.not(lit({ a: [1] }))],
-    ["set comparison", Condition.contains(Condition.lit([[1]]), x)],
-    ["set comparison", Condition.contains(x, Condition.lit([1]))],
+    ["set comparison", Condition.contains(Condition.lit([[1]]), attr)],
+    ["set comparison", Condition.contains(attr, Condition.lit([1]))],
     ["set comparison", Condition.isIn(Condition.principal, Condition.lit([]))],
     [
       "depth",
-      Arr.reduce<number, Condition.Condition>(
-        Arr.makeBy(10_000, () => 0),
+      Array.reduce<number, Condition.Condition>(
+        Array.makeBy(10_000, () => 0),
         Condition.and(),
         (inner) => Condition.not(inner),
       ),
@@ -177,8 +177,8 @@ describe("what Cedar cannot express is refused", () => {
 const template = (changes: Changes) => Cedar.fromCedarTemplateJson(cedarPolicy(changes));
 
 const nest = (wrap: (inner: unknown) => unknown, inner: unknown) =>
-  Arr.reduce(
-    Arr.makeBy(100_000, () => 0),
+  Array.reduce(
+    Array.makeBy(100_000, () => 0),
     inner,
     wrap,
   );
@@ -260,7 +260,7 @@ describe("what the kernel cannot express is refused", () => {
     const deepPath = nest((left) => ({ ".": { left, attr: "a" } }), { Var: "principal" });
     const deepSet = nest((item) => ({ Set: [item] }), { Value: 1 });
     const deepValue = nest((item) => [item], 1);
-    Arr.forEach([deepNot, deepAnd, contains(deepSet), contains({ Value: deepValue })], (body) =>
+    Array.forEach([deepNot, deepAnd, contains(deepSet), contains({ Value: deepValue })], (body) =>
       expectUnsupported(Cedar.fromCedarJson(whenBody(body)), "depth"),
     );
     // A path is one flat array in the kernel, whatever its length.

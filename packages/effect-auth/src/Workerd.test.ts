@@ -26,7 +26,7 @@ import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/tes
 import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { aes256GcmCipher } from "./Cipher.ts";
@@ -693,7 +693,7 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
     ps256: "PS256",
   } as const satisfies Record<string, JwsAlgorithm>;
 
-  it.each(R.keys(JWS_RUNS))(
+  it.each(Record.keys(JWS_RUNS))(
     "signs and verifies %s inside the worker, and Node's KeyObject verifier agrees",
     (alg) => {
       const signed = valueOf(run[alg]);
@@ -724,7 +724,7 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
     jwtEdDSA: "EdDSA",
   } as const satisfies Record<string, JwsAlgorithm>;
 
-  it.each(R.keys(JWT_RUNS))(
+  it.each(Record.keys(JWT_RUNS))(
     "JwtService signs and verifies a token (%s), which Node verifies against its JWKS",
     (name) => {
       const jwt = valueOf(run[name]);

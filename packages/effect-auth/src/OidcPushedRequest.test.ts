@@ -7,7 +7,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
@@ -75,6 +75,7 @@ const accessTokenHash = (token: string) =>
 const assertion = (key: KeyPair, aud: Schema.Json = ISSUER) =>
   Effect.gen(function* () {
     const claims = yield* stamped({ iss: "rp", sub: "rp", aud });
+
     return {
       clientAssertionType: CLIENT_ASSERTION_TYPE,
       clientAssertion: sign(key, { alg: key.alg, typ: "JWT" }, { ...claims, exp: claims.iat + 60 }),
@@ -128,6 +129,7 @@ const push = (
       },
       ...request,
     });
+
     return { ...pushed, codeVerifier: pkce.codeVerifier };
   });
 
@@ -164,8 +166,8 @@ const outcome = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.match(effect, {
     onSuccess: () => "succeeded",
     onFailure: (error) => {
-      if (P.hasProperty(error, "error")) return error.error;
-      return P.hasProperty(error, "code") ? error.code : "other";
+      if (Predicate.hasProperty(error, "error")) return error.error;
+      return Predicate.hasProperty(error, "code") ? error.code : "other";
     },
   });
 

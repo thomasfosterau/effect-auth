@@ -7,8 +7,8 @@ import { RateLimitStore } from "../RateLimit.ts";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as TestClock from "effect/testing/TestClock";
 import { AccountActivityStore } from "../AccountActivityStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
@@ -51,7 +51,7 @@ const register = <E, R>(
   layer: () => Layer.Layer<R>,
 ): void => {
   describe(`${suite.contract} conformance over the memory store`, () => {
-    Arr.forEach(suite.cases, (testCase) => {
+    Array.forEach(suite.cases, (testCase) => {
       it(testCase.name, () =>
         expect(
           Effect.runPromise(testCase.run.pipe(Effect.provide(layer()))),
@@ -200,6 +200,7 @@ describe("memoryStores", () => {
             const { token } = yield* jwt.sign(signedIn.user);
             const claims = yield* jwt.verify(token);
             const users = yield* UserStore;
+
             return { signedUp, signedIn, claims, stored: yield* users.get(signedUp.user.id) };
           }).pipe(Effect.provide(services)),
         ),
@@ -247,6 +248,7 @@ describe("memoryStores", () => {
         assert(oauthUsers.updateUser !== undefined, "the memory store implements updateUser");
         const before = yield* accounts.hasPassword(user.id);
         yield* emailPassword.setPasswordHash(user.id, "hash");
+
         return {
           user,
           before,
@@ -276,6 +278,7 @@ describe("memoryStores", () => {
         const empty = yield* store.getActive;
         yield* store.create(key("old"));
         yield* store.create(key("new"));
+
         return { empty, active: yield* store.getActive, listed: yield* store.list };
       });
       expect(Option.isNone(result.empty)).toBe(true);
@@ -305,6 +308,7 @@ describe("memoryStores", () => {
           expiresAt: DateTime.makeUnsafe(20_000),
         });
         const purged = yield* purgeExpiredKV;
+
         return {
           purged,
           link: yield* links.get("old"),
@@ -312,7 +316,7 @@ describe("memoryStores", () => {
         };
       }).pipe(Effect.provide(Layer.merge(Testing.memoryStores, TestClock.layer())));
       expect(result.purged.magicLinks).toBe(1);
-      expect(Arr.reduce(R.values(result.purged), 0, (sum, n) => sum + n)).toBe(1);
+      expect(Array.reduce(Record.values(result.purged), 0, (sum, value) => sum + value)).toBe(1);
       expect(Option.isNone(result.link)).toBe(true);
       expect(Option.getOrUndefined(result.otp)?.expiresAt).toEqual(DateTime.makeUnsafe(20_000));
     }),

@@ -74,13 +74,16 @@ describe("ReauthenticationService", () => {
       const { sessions, session, attempts, reauthenticate } = setup();
       const exit = yield* Effect.promise(() => reauthenticate(session, PASSWORD));
       expect(Exit.isSuccess(exit)).toBe(true);
-      const stored = Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes);
+      const stored = Option.map(
+        MutableHashMap.get(sessions, session.id),
+        (state) => state.attributes,
+      );
       expect(Option.getOrUndefined(stored)).toMatchObject({
         keep: "me",
         authenticationMethods: ["password"],
         authenticatedAt: expect.any(Number),
       });
-      expect(attempts.map((a) => a.method)).toEqual(["email-password"]);
+      expect(attempts.map((attempt) => attempt.method)).toEqual(["email-password"]);
     }),
   );
 
@@ -92,7 +95,7 @@ describe("ReauthenticationService", () => {
       expect(attempts).toHaveLength(1);
       expect(
         Option.getOrUndefined(
-          Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes),
+          Option.map(MutableHashMap.get(sessions, session.id), (state) => state.attributes),
         ),
       ).toEqual({ keep: "me" });
     }),

@@ -157,7 +157,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { HttpApiMiddleware } from "effect/http-api";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 import { Authorizer, CurrentPrincipal, type AuthorizeInput } from "../Authorizer.ts";
@@ -210,7 +210,7 @@ const resolveAuthorizeInput = <R>(
   input: AuthorizationMiddlewareInput<R>,
   request: HttpServerRequest.HttpServerRequest,
 ): Effect.Effect<AuthorizeInput, never, R> => {
-  if (!P.isFunction(input)) return Effect.succeed(input);
+  if (!Predicate.isFunction(input)) return Effect.succeed(input);
   const result = input(request);
   return Effect.isEffect(result) ? result : Effect.succeed(result);
 };
@@ -440,13 +440,13 @@ export const makeAuthorizationMiddleware = <const Id extends string, R = never>(
 
         yield* authorizer.authorize(authInput).pipe(
           Effect.catchTags({
-            AuthorizationDeniedError: (e) =>
+            AuthorizationDeniedError: (error) =>
               Effect.logDebug("effect-auth: authorization denied", {
-                reason: e.decision.reason,
-                decision: e.decision,
+                reason: error.decision.reason,
+                decision: error.decision,
               }).pipe(Effect.andThen(Effect.fail(new S.Forbidden({ message: NOT_AUTHORIZED })))),
-            AuthError: (e) =>
-              Effect.logError("effect-auth: authorization check failed", e).pipe(
+            AuthError: (error) =>
+              Effect.logError("effect-auth: authorization check failed", error).pipe(
                 Effect.andThen(Effect.fail(new S.Forbidden({ message: NOT_AUTHORIZED }))),
               ),
           }),

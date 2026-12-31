@@ -3,7 +3,7 @@ import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -304,7 +304,7 @@ const make = (config: InvitationConfig) =>
     const ensureInvitationCapacity = (organizationId: string, now: DateTime.Utc) =>
       Effect.gen(function* () {
         const stored = yield* invitations.listInvitationsByOrganization(organizationId);
-        const pending = Arr.filter(
+        const pending = Array.filter(
           stored,
           (invitation) =>
             invitation.status === "pending" && DateTime.isGreaterThan(invitation.expiresAt, now),
@@ -327,7 +327,7 @@ const make = (config: InvitationConfig) =>
       organizationId: string,
       now: DateTime.Utc,
     ) => {
-      const lastSent = Arr.reduce(earlier, Number.NEGATIVE_INFINITY, (latest, invitation) =>
+      const lastSent = Array.reduce(earlier, Number.NEGATIVE_INFINITY, (latest, invitation) =>
         invitation.organizationId === organizationId
           ? Math.max(latest, DateTime.toEpochMillis(invitation.sentAt ?? invitation.createdAt))
           : latest,
@@ -374,6 +374,7 @@ const make = (config: InvitationConfig) =>
         });
       }
       const token = yield* randomBase64UrlToken(crypto);
+
       const deliver = (invitation: Invitation, organization: Organization) =>
         send({ invitation, organization, token });
       return { tokenHash: yield* hashToken(token), deliver };
@@ -384,6 +385,7 @@ const make = (config: InvitationConfig) =>
       Effect.gen(function* () {
         const addressed = yield* invitationsTo(invitations, email);
         const now = yield* DateTime.now;
+
         return addressed.filter(
           (invitation) =>
             invitation.status === "pending" && DateTime.isGreaterThan(invitation.expiresAt, now),
@@ -410,7 +412,7 @@ const make = (config: InvitationConfig) =>
         }
         const invitation = found.value;
         const email = normalizeEmail(invitation.email);
-        const identifier = Arr.findFirst(
+        const identifier = Array.findFirst(
           yield* identifiers.listByUser(userId),
           (id) => id.type === "email" && id.value === email,
         );
@@ -427,6 +429,7 @@ const make = (config: InvitationConfig) =>
               "Answering an invitation without its emailed token takes a verified email address",
           });
         }
+
         return { invitation, identifier };
       });
 
@@ -454,6 +457,7 @@ const make = (config: InvitationConfig) =>
         if (DateTime.isGreaterThan(yield* DateTime.now, invitation.expiresAt)) {
           return yield* new OrganizationError({ message: "Invitation has expired" });
         }
+
         return { invitation, identifier: identifier.value };
       });
 
@@ -506,6 +510,7 @@ const make = (config: InvitationConfig) =>
 
         const created = yield* invitations.createInvitation(invitation);
         yield* deliver(created, organization);
+
         return created;
       }),
 
@@ -541,6 +546,7 @@ const make = (config: InvitationConfig) =>
           invitation.role,
         );
         const accepted = yield* invitations.updateInvitation({ ...invitation, status: "accepted" });
+
         return { member, invitation: accepted };
       }),
 
@@ -615,6 +621,7 @@ const make = (config: InvitationConfig) =>
           sentAt: now,
         });
         yield* deliver(refreshed, organization);
+
         return refreshed;
       }),
 
@@ -643,6 +650,7 @@ const make = (config: InvitationConfig) =>
         const pending = yield* Effect.forEach(emails, pendingInvitationsTo, {
           concurrency: 1,
         });
+
         // Each invitation is addressed to one email, so the lists are disjoint.
         return pending.flat();
       }),

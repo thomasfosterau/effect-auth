@@ -5,7 +5,7 @@
  * (`/organization/…`, `/multi-session/…`, `GET /token`, …) fails here.
  */
 import { readFile } from "node:fs/promises";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { describe, expect, it } from "vite-plus/test";
 import { getOpenApiSpec } from "../http/HttpApi.ts";
 
@@ -44,7 +44,8 @@ const matches = (template: string, path: string): boolean => {
   return (
     expected.length === actual.length &&
     expected.every(
-      (segment, i) => segment.startsWith("{") || actual[i] === "*" || actual[i] === segment,
+      (segment, index) =>
+        segment.startsWith("{") || actual[index] === "*" || actual[index] === segment,
     )
   );
 };
@@ -57,7 +58,7 @@ describe("the client's routes", () => {
     expect(routes.length).toBeGreaterThan(60);
 
     // Every `METHOD path` the contract serves, its path as an OpenAPI template.
-    const served = R.toEntries(getOpenApiSpec().paths).flatMap(([template, item]) =>
+    const served = Record.toEntries(getOpenApiSpec().paths).flatMap(([template, item]) =>
       METHODS.filter((method) => item[method] !== undefined).map((method) => ({
         method: method.toUpperCase(),
         template,

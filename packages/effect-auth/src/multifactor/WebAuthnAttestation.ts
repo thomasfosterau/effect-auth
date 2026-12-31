@@ -8,13 +8,13 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Digest, type Signature } from "effect/crypto";
 import * as Cipher from "../Cipher.ts";
 import {
@@ -54,7 +54,7 @@ export type Statement =
   /** Signed by the credential's own key: proves possession, says nothing of the model. */
   | { readonly kind: "self" }
   /** Vouched for by a certificate chain, leaf first, not yet anchored. */
-  | { readonly kind: "certified"; readonly chain: Arr.NonEmptyReadonlyArray<Certificate> };
+  | { readonly kind: "certified"; readonly chain: Array.NonEmptyReadonlyArray<Certificate> };
 
 /** What {@link verifyStatement} reads from the registration. */
 export interface StatementInput {
@@ -95,24 +95,26 @@ const field = <A extends CBORValue>(
 
 const isBytes = (value: CBORValue): value is Uint8Array => value instanceof Uint8Array;
 const isInteger = (value: CBORValue): value is number =>
-  P.isNumber(value) && Number.isSafeInteger(value);
-const isText = (value: CBORValue): value is string => P.isString(value);
-const isList = (value: CBORValue): value is ReadonlyArray<CBORValue> => Array.isArray(value);
+  Predicate.isNumber(value) && Number.isSafeInteger(value);
+const isText = (value: CBORValue): value is string => Predicate.isString(value);
+const isList = (value: CBORValue): value is ReadonlyArray<CBORValue> =>
+  globalThis.Array.isArray(value);
 
 /** `x5c`, read: at least one certificate, the attestation certificate first. */
 const certificateChain = (
   statement: CBORMap,
-): Effect.Effect<Arr.NonEmptyReadonlyArray<Certificate>, string> =>
+): Effect.Effect<Array.NonEmptyReadonlyArray<Certificate>, string> =>
   Effect.gen(function* () {
     const list = yield* field(statement, "x5c", isList);
-    const ders = Arr.filter(list, isBytes);
-    if (ders.length !== list.length || !Arr.isReadonlyArrayNonEmpty(ders)) {
+    const ders = Array.filter(list, isBytes);
+    if (ders.length !== list.length || !Array.isReadonlyArrayNonEmpty(ders)) {
       return yield* refuse("missing or invalid 'x5c'");
     }
-    const read = Result.all(Arr.map(ders, readCertificate));
+    const read = Result.all(Array.map(ders, readCertificate));
     if (Result.isFailure(read)) return yield* refuse(`an attestation certificate ${read.failure}`);
     const [leaf, ...rest] = read.success;
     if (leaf === undefined) return yield* refuse("missing or invalid 'x5c'");
+
     return [leaf, ...rest];
   });
 
@@ -121,15 +123,15 @@ const onlyFields = (
   statement: CBORMap,
   names: ReadonlyArray<string>,
 ): Effect.Effect<void, string> => {
-  const extra = Arr.filter(Arr.fromIterable(statement.keys()), (key) => !names.includes(key));
-  return Arr.isReadonlyArrayNonEmpty(extra)
+  const extra = Array.filter(Array.fromIterable(statement.keys()), (key) => !names.includes(key));
+  return Array.isReadonlyArrayNonEmpty(extra)
     ? refuse(`unexpected field '${extra[0]}'`)
     : Effect.void;
 };
 
 const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  Arr.reduce(parts, 0, (offset, part) => {
+  Array.reduce(parts, 0, (offset, part) => {
     out.set(part, offset);
     return offset + part.length;
   });
@@ -141,7 +143,7 @@ const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
 // ---------------------------------------------------------------------------
 
 /** The statement signature algorithms read here, by COSE id, with the key each needs. */
-const STATEMENT_ALGORITHMS: R.ReadonlyRecord<
+const STATEMENT_ALGORITHMS: Record.ReadonlyRecord<
   string,
   {
     readonly spki: Cipher.ClassicalSpkiAlgorithm;
@@ -163,7 +165,7 @@ const STATEMENT_ALGORITHMS: R.ReadonlyRecord<
 };
 
 const statementAlgorithm = (input: StatementInput, algorithm: number) =>
-  Option.match(R.get(STATEMENT_ALGORITHMS, String(algorithm)), {
+  Option.match(Record.get(STATEMENT_ALGORITHMS, globalThis.String(algorithm)), {
     onNone: () => refuse(`unsupported signature algorithm ${algorithm}`),
     onSome: (known) =>
       input.allowsAlgorithm(algorithm)
@@ -200,6 +202,7 @@ const signedByCertificate = (
     if (!(yield* verifies(algorithm.spki, certificate.spki, message, signature))) {
       return yield* refuse("the attestation signature does not verify");
     }
+
     return undefined;
   });
 
@@ -220,7 +223,7 @@ const OID = {
 
 /** The element an extension wraps, when the certificate has it. */
 const extension = (certificate: Certificate, id: string) =>
-  Arr.findFirst(certificate.extensions.others, (other) => other.id === id);
+  Array.findFirst(certificate.extensions.others, (other) => other.id === id);
 
 /**
  * WebAuthn §8.2.1 and §8.3.1: an `id-fido-gen-ce-aaguid` extension, when the
@@ -267,7 +270,7 @@ const packedCertificate = (
       attributes.some(
         (attribute) =>
           attribute.type === type &&
-          Str.isNonEmpty(attribute.value) &&
+          String.isNonEmpty(attribute.value) &&
           (value === undefined || attribute.value === value),
       );
     if (!(
@@ -280,6 +283,7 @@ const packedCertificate = (
     }
     if (isCa(certificate)) return yield* refuse("the attestation certificate is a CA");
     yield* aaguidExtensionMatches(certificate, aaguid);
+
     return undefined;
   });
 
@@ -305,6 +309,7 @@ const packed = (input: StatementInput): Verified<Statement> =>
     const chain = yield* certificateChain(statement);
     yield* signedByCertificate(input, chain[0], signedData(input));
     yield* packedCertificate(chain[0], input.aaguid);
+
     return { kind: "certified", chain };
   });
 
@@ -346,20 +351,21 @@ const fidoU2f = (input: StatementInput): Verified<Statement> =>
     if (!(certificate.key.type === "ec" && certificate.key.curve === "P-256")) {
       return yield* refuse("the attestation key is not a P-256 key");
     }
-    const { x, y } = yield* p256Point(input);
+    const { x: firstBytes, y: secondBytes } = yield* p256Point(input);
     const message = concat(
       Uint8Array.of(0),
       input.authenticatorData.subarray(0, 32),
       input.clientDataHash,
       input.credentialId,
       Uint8Array.of(4),
-      x,
-      y,
+      firstBytes,
+      secondBytes,
     );
     const signature = yield* field(input.statement, "sig", isBytes);
     if (!(yield* verifies("ES256", certificate.spki, message, signature))) {
       return yield* refuse("the attestation signature does not verify");
     }
+
     return { kind: "certified", chain };
   });
 
@@ -381,7 +387,7 @@ const authorization = (
   number: number,
 ): Read<Option.Option<Tlv>> =>
   Option.match(
-    Arr.findFirst(
+    Array.findFirst(
       list,
       (entry) => (entry.tag & 0xc0) === CONTEXT_CLASS && entry.tagNumber === number,
     ),
@@ -423,16 +429,17 @@ const keyDescriptionHolds = (value: Uint8Array, clientDataHash: Uint8Array): Rea
     const purposes = yield* authorization(value, hardware, KEYMASTER.purpose);
     const purposeValues = Option.isSome(purposes)
       ? yield* Result.all(
-          Arr.map(yield* children(value, purposes.value), (purpose) =>
+          Array.map(yield* children(value, purposes.value), (purpose) =>
             smallInteger(value, purpose),
           ),
         )
       : [];
     const originValue = Option.isSome(origin) ? yield* smallInteger(value, origin.value) : -1;
+
     return (
       (yield* smallInteger(value, securityLevel)) !== SOFTWARE &&
       sameBytes(contents(value, challenge), clientDataHash) &&
-      Arr.isReadonlyArrayEmpty(allApplications) &&
+      Array.isReadonlyArrayEmpty(allApplications) &&
       originValue === KM_ORIGIN_GENERATED &&
       purposeValues.includes(KM_PURPOSE_SIGN)
     );
@@ -461,6 +468,7 @@ const androidKey = (input: StatementInput): Verified<Statement> =>
         "the key description does not describe a hardware key for this challenge",
       );
     }
+
     return { kind: "certified", chain };
   });
 
@@ -486,6 +494,7 @@ const apple = (input: StatementInput): Verified<Statement> =>
             return yield* Result.fail("expected a nonce");
           }
           const inner = yield* children(found.value, wrapper);
+
           const value = inner[0];
           return inner.length === 1 && value?.tag === TAG.octetString
             ? contents(found.value, value)
@@ -499,6 +508,7 @@ const apple = (input: StatementInput): Verified<Statement> =>
     if (!sameBytes(leaf.spki, input.credentialSpki)) {
       return yield* refuse("the attestation certificate certifies another key than the credential");
     }
+
     return { kind: "certified", chain };
   });
 
@@ -540,7 +550,7 @@ const TPM = {
   nistP256: 0x0003,
 } as const;
 
-const NAME_ALGORITHMS: R.ReadonlyRecord<string, Digest.Algorithm> = {
+const NAME_ALGORITHMS: Record.ReadonlyRecord<string, Digest.Algorithm> = {
   [TPM.sha256]: Digest.sha256,
   [TPM.sha384]: Digest.sha384,
   [TPM.sha512]: Digest.sha512,
@@ -579,17 +589,17 @@ const readPubArea = (bytes: Uint8Array): Read<TpmKey> =>
     if (type === TPM.rsa) {
       const [, afterBits] = yield* uint(afterScheme, 2);
       const [exponent, afterExponent] = yield* uint(afterBits, 4);
-      const [n, end] = yield* sized(afterExponent);
+      const [normals, end] = yield* sized(afterExponent);
       if (end.at !== bytes.length) return yield* Result.fail("trailing bytes in pubArea");
-      return { type: "rsa", nameAlg, n, e: exponent === 0 ? 65537 : exponent } as const;
+      return { type: "rsa", nameAlg, n: normals, e: exponent === 0 ? 65537 : exponent } as const;
     }
     if (type === TPM.ecc) {
       const [curve, afterCurve] = yield* uint(afterScheme, 2);
       const afterKdf = yield* scheme(afterCurve, false);
-      const [x, afterX] = yield* sized(afterKdf);
-      const [y, end] = yield* sized(afterX);
+      const [firstBytes, afterX] = yield* sized(afterKdf);
+      const [secondBytes, end] = yield* sized(afterX);
       if (end.at !== bytes.length) return yield* Result.fail("trailing bytes in pubArea");
-      return { type: "ecc", nameAlg, curve, x, y } as const;
+      return { type: "ecc", nameAlg, curve, x: firstBytes, y: secondBytes } as const;
     }
     return yield* Result.fail("unsupported TPM key type");
   });
@@ -611,6 +621,7 @@ const readCertInfo = (
     const [name, afterName] = yield* sized(afterClock);
     const [, end] = yield* sized(afterName);
     if (end.at !== bytes.length) return yield* Result.fail("trailing bytes in certInfo");
+
     return { extraData, name };
   });
 
@@ -662,6 +673,7 @@ const aikCertificate = (
     }
     if (isCa(certificate)) return yield* refuse("the AIK certificate is a CA");
     yield* aaguidExtensionMatches(certificate, aaguid);
+
     return undefined;
   });
 
@@ -689,7 +701,7 @@ const tpm = (input: StatementInput): Verified<Statement> =>
       return yield* refuse("certInfo was not made for this registration");
     }
     const nameAlgorithm = yield* Effect.fromOption(
-      R.get(NAME_ALGORITHMS, String(key.nameAlg)),
+      Record.get(NAME_ALGORITHMS, globalThis.String(key.nameAlg)),
     ).pipe(Effect.mapError(() => "unsupported TPM name algorithm"));
     const name = concat(
       Uint8Array.of(key.nameAlg >> 8, key.nameAlg & 0xff),
@@ -699,10 +711,11 @@ const tpm = (input: StatementInput): Verified<Statement> =>
     const chain = yield* certificateChain(statement);
     yield* signedByCertificate(input, chain[0], certInfo);
     yield* aikCertificate(chain[0], input.aaguid);
+
     return { kind: "certified", chain };
   });
 
-const FORMATS: R.ReadonlyRecord<string, (input: StatementInput) => Verified<Statement>> = {
+const FORMATS: Record.ReadonlyRecord<string, (input: StatementInput) => Verified<Statement>> = {
   none,
   packed,
   "fido-u2f": fidoU2f,
@@ -717,7 +730,7 @@ const FORMATS: R.ReadonlyRecord<string, (input: StatementInput) => Verified<Stat
  * (`android-safetynet`, a deprecated JWS format, among them).
  */
 export const verifyStatement = (input: StatementInput): Verified<Statement> =>
-  Option.match(R.get(FORMATS, input.format), {
+  Option.match(Record.get(FORMATS, input.format), {
     onNone: () => refuse(`attestation format '${input.format}' is not supported`),
     onSome: (verify) =>
       verify(input).pipe(Effect.mapError((reason) => `'${input.format}' statement: ${reason}`)),
@@ -744,7 +757,7 @@ export interface ChainCheck {
  * list an attestation certificate as its root) counts when it is valid.
  */
 export const anchoredChain = (
-  chain: Arr.NonEmptyReadonlyArray<Certificate>,
+  chain: Array.NonEmptyReadonlyArray<Certificate>,
   check: ChainCheck,
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
@@ -754,9 +767,10 @@ export const anchoredChain = (
     if (check.anchors.some((anchor) => sameBytes(anchor.der, leaf.der))) return valid([leaf]);
     const path = yield* buildPath(leaf, {
       anchors: check.anchors,
-      intermediates: Arr.filter(Arr.drop(chain, 1), isCa),
+      intermediates: Array.filter(Array.drop(chain, 1), isCa),
       maxLength: check.maxPathLength,
       signedBy: check.signedBy,
     });
+
     return Option.exists(path, valid);
   });

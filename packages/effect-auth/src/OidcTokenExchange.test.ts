@@ -1,7 +1,7 @@
 /** The token endpoint's machine grants: `client_credentials` and RFC 8693 token exchange. */
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -288,7 +288,7 @@ describe("token exchange (RFC 8693)", () => {
       const answers = yield* Effect.forEach(malformed, (request) => refusal(service, request), {
         concurrency: 1,
       });
-      expect(Arr.dedupe(answers)).toEqual(["invalid_request"]);
+      expect(Array.dedupe(answers)).toEqual(["invalid_request"]);
     }),
   );
 
@@ -382,7 +382,7 @@ describe("token exchange (RFC 8693)", () => {
       const answers = yield* Effect.forEach(refusals, (request) => refusal(service, request), {
         concurrency: 1,
       });
-      expect(Arr.dedupe(answers)).toEqual(["invalid_target"]);
+      expect(Array.dedupe(answers)).toEqual(["invalid_target"]);
     }),
   );
 
@@ -398,6 +398,7 @@ describe("token exchange (RFC 8693)", () => {
               actorTokenType: ACCESS_TOKEN,
             }),
           );
+
           return issued.accessToken;
         });
       const first = yield* exchangedBy("gateway", subject.accessToken);

@@ -1,5 +1,5 @@
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -48,7 +48,9 @@ const failureAnswer = Schema.Struct({
 const isFailure = Schema.is(failureAnswer);
 
 const messageOf = (cause: unknown): string =>
-  P.hasProperty(cause, "message") && P.isString(cause.message) ? cause.message : String(cause);
+  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+    ? cause.message
+    : String(cause);
 
 /** Calls cedar-wasm, which throws on input its bindings cannot read, and decodes its answer. */
 export const ask = <S extends Schema.ConstraintDecoder<unknown>>(
@@ -64,8 +66,8 @@ export const ask = <S extends Schema.ConstraintDecoder<unknown>>(
       isFailure(answer)
         ? Result.fail(
             new CedarEngineError({
-              message: Arr.join(
-                Arr.map(answer.errors, ({ message }) => message),
+              message: Array.join(
+                Array.map(answer.errors, ({ message }) => message),
                 "; ",
               ),
             }),

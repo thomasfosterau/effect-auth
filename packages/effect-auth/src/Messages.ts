@@ -54,7 +54,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { ErrorCode } from "./Errors.ts";
 import type * as Types from "./Types.ts";
 
@@ -101,7 +101,7 @@ type Resolver = (params?: MessageParams) => string;
 /** A printable interpolation parameter, or `fallback` when it is missing or not printable. */
 const param = (key: string, fallback: number, params?: MessageParams): string | number => {
   const value = params?.[key];
-  return P.isString(value) || P.isNumber(value) ? value : fallback;
+  return Predicate.isString(value) || Predicate.isNumber(value) ? value : fallback;
 };
 
 /** The error's own text, passed as the `detail` parameter, or `fallback` without one. */
@@ -109,7 +109,7 @@ const detailOr =
   (fallback: string): Resolver =>
   (params) => {
     const detail = params?.["detail"];
-    return P.isString(detail) ? detail : fallback;
+    return Predicate.isString(detail) ? detail : fallback;
   };
 
 /** Each code's English message, or the resolver that builds it from params. */
@@ -131,10 +131,10 @@ const catalog: Catalog = {
   [ErrorCode.EMAIL_IN_USE]: "A user with this email already exists",
   [ErrorCode.EMAIL_VERIFICATION_ERROR]: "Email verification failed",
 
-  [ErrorCode.PASSWORD_TOO_SHORT]: (p) =>
-    `Password must be at least ${param("minLength", 15, p)} characters`,
-  [ErrorCode.PASSWORD_TOO_LONG]: (p) =>
-    `Password must be at most ${param("maxLength", 128, p)} characters`,
+  [ErrorCode.PASSWORD_TOO_SHORT]: (jsonObject) =>
+    `Password must be at least ${param("minLength", 15, jsonObject)} characters`,
+  [ErrorCode.PASSWORD_TOO_LONG]: (jsonObject) =>
+    `Password must be at most ${param("maxLength", 128, jsonObject)} characters`,
   [ErrorCode.PASSWORD_SURROUNDING_WHITESPACE]: "Password must not start or end with a space",
   [ErrorCode.PASSWORD_ALREADY_SET]: "User already has a password; use changePassword instead",
   [ErrorCode.PWNED_PASSWORD]: "This password has appeared in a data breach; please choose another",
@@ -229,7 +229,7 @@ const catalog: Catalog = {
 function defaultResolve(code: string, _locale?: string, params?: MessageParams): string {
   const entry = catalog[code];
   if (entry === undefined) return code;
-  return P.isFunction(entry) ? entry(params) : entry;
+  return Predicate.isFunction(entry) ? entry(params) : entry;
 }
 
 // ---------------------------------------------------------------------------

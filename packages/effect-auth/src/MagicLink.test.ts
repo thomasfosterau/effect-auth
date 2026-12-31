@@ -18,9 +18,9 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Hooks } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
@@ -103,7 +103,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -129,8 +131,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
 };
 
 const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
-  Arr.findFirst(
-    Array.from(MutableHashMap.values(identifierRecords)),
+  Array.findFirst(
+    globalThis.Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
   );
 
@@ -186,7 +188,7 @@ const magicLinkStore = {
   getByEmail: (email: string) =>
     Effect.sync(() => {
       storeOps.push("getByEmail");
-      return Arr.findFirst(
+      return Array.findFirst(
         MutableHashMap.values(magicLinkTokens),
         (token) => token.email === email,
       );
@@ -370,7 +372,7 @@ describe("MagicLinkService", () => {
 
         expect(sentLinks.length).toBe(0);
         expect(
-          Arr.fromIterable(MutableHashMap.values(magicLinkTokens)).map((token) => token.email),
+          Array.fromIterable(MutableHashMap.values(magicLinkTokens)).map((token) => token.email),
         ).toEqual(["stranger@example.com"]);
       }),
   );
@@ -400,6 +402,7 @@ describe("MagicLinkService", () => {
             yield* service.send("member@example.com");
             const knownAddressOps = storeOps.splice(0);
             yield* service.send("missing@example.com");
+
             return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
           }),
           testContext,
@@ -713,7 +716,7 @@ describe("MagicLinkService", () => {
         expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
         expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
         expect(
-          Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
+          Array.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
         ).toEqual(["user-squat"]);
         expect(yield* apiKeys.listByUserId("user-squat")).toEqual([]);
         expect(MutableHashMap.has(identifierRecords, squatterPhone.id)).toBe(false);
@@ -813,7 +816,7 @@ describe("MagicLinkService", () => {
           yield* service.send("race@example.com");
           const token = recorded(sentLinks).token;
           return yield* Effect.all(
-            Arr.makeBy(4, () => Effect.result(service.verify(token))),
+            Array.makeBy(4, () => Effect.result(service.verify(token))),
             { concurrency: "unbounded" },
           );
         }),
@@ -998,6 +1001,7 @@ describe("MagicLinkService", () => {
               resendCooldown: 60_000,
               sendMagicLink: recordingSend,
             });
+
             const twice = (email: string) =>
               Effect.all([Effect.result(service.send(email)), Effect.result(service.send(email))], {
                 concurrency: 1,
@@ -1019,10 +1023,10 @@ describe("MagicLinkService", () => {
             message: "Please wait before requesting another magic link",
           },
         ]);
-        Arr.forEach([known[1], unknown[1]], (result) => {
+        Array.forEach([known[1], unknown[1]], (result) => {
           expect(result._tag).toBe("Failure");
           assert(Result.isFailure(result));
-          assert(P.isTagged(result.failure, "ResendTooSoonError"));
+          assert(Predicate.isTagged(result.failure, "ResendTooSoonError"));
           expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
           expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
         });
@@ -1030,8 +1034,8 @@ describe("MagicLinkService", () => {
         // undelivered token as its cooldown marker.
         expect(sentLinks.map((link) => link.email)).toEqual(["member@example.com"]);
         expect(
-          Arr.sort(
-            Array.from(MutableHashMap.values(magicLinkTokens), (token) => token.email),
+          Array.sort(
+            globalThis.Array.from(MutableHashMap.values(magicLinkTokens), (token) => token.email),
             Order.String,
           ),
         ).toEqual(["member@example.com", "missing@example.com"]);

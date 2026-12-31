@@ -44,7 +44,7 @@ import { and, eq, inArray, or, type SQL, type SQLWrapper } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Auth from "@thomasfosterau/effect-auth";
 
 /**
@@ -74,7 +74,9 @@ export interface OwnedColumns {
 }
 
 const isSqlWrapper = (value: unknown): value is SQLWrapper =>
-  P.isObjectOrArray(value) && P.hasProperty(value, "getSQL") && P.isFunction(value.getSQL);
+  Predicate.isObjectOrArray(value) &&
+  Predicate.hasProperty(value, "getSQL") &&
+  Predicate.isFunction(value.getSQL);
 
 /** A follow or group set as a nestable query; one this renderer cannot nest reads as `Nobody`. */
 const nested = (set: Auth.OwnedAccess.FollowingSet): SQLWrapper | undefined =>

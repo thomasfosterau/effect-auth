@@ -6,7 +6,7 @@
  *
  * Internal test support: not exported from `./testing`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import { memoryIdentifierStore, type Identifier, type IdentifierStore } from "../Identifier.ts";
@@ -26,7 +26,7 @@ export const looseCollationIdentifierStore = (
   ...memoryIdentifierStore(records),
   getByValue: (type, value) =>
     Effect.sync(() =>
-      Arr.findFirst(
+      Array.findFirst(
         MutableHashMap.values(records),
         (record) => record.type === type && fold(record.value) === fold(value),
       ),

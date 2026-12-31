@@ -4,7 +4,7 @@
  * @internal
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as S from "./HttpApiSchema.ts";
 import * as R from "./Resources.ts";
 import { IdentifierStore, type Identifier } from "../Identifier.ts";
@@ -14,7 +14,7 @@ import { ClientHiddenAttributes } from "./ServerSettings.ts";
 
 /** `user` without the attribute keys `hidden` names. */
 const withoutHiddenAttributes = (user: Types.User, hidden: ReadonlyArray<string>): Types.User =>
-  Arr.isReadonlyArrayEmpty(hidden)
+  Array.isReadonlyArrayEmpty(hidden)
     ? user
     : { ...user, attributes: withoutAttributes(user.attributes, hidden) };
 

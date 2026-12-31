@@ -5,9 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
@@ -133,7 +133,7 @@ const standIn = ((): {
       onEndpoint: ({ endpoint, group }) => pairs.push({ endpoint, group }),
     },
   );
-  return Option.match(Arr.head(pairs), {
+  return Option.match(Array.head(pairs), {
     onNone: () => assert.fail("HttpApi.reflect reported no endpoint"),
     onSome: (pair) => pair,
   });
@@ -174,6 +174,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
           Effect.gen(function* () {
             sessionCell.value = yield* CurrentSession;
             userCell.value = yield* CurrentUser;
+
             return ok;
           }),
         ),
@@ -212,6 +213,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
           makeWebRequest({ cookie: RAW_TOKEN }),
           Effect.gen(function* () {
             principalCell.value = yield* CurrentPrincipal;
+
             return ok;
           }),
         ),
@@ -231,6 +233,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
           makeWebRequest({ cookie: RAW_TOKEN }),
           Effect.gen(function* () {
             proofCell.value = yield* CurrentAuthentication;
+
             return ok;
           }),
         ),
@@ -267,6 +270,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
           action: "profile:read",
           resource: Entity.ref("User", "someone-else"),
         });
+
         return ok;
         // The policy layer cannot fail to build here; were it to, the test fails all the same.
       }).pipe(Effect.provide(authorizerLayer), Effect.orDie);
@@ -290,6 +294,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
           makeWebRequest({ authorization: `Bearer ${RAW_TOKEN}` }),
           Effect.gen(function* () {
             userCell.value = yield* CurrentUser;
+
             return ok;
           }),
         ),
@@ -329,6 +334,7 @@ describe("HttpMiddleware.layer – bearer handler", () => {
           Effect.gen(function* () {
             sessionCell.value = yield* CurrentSession;
             userCell.value = yield* CurrentUser;
+
             return ok;
           }),
         ),
@@ -349,6 +355,7 @@ describe("HttpMiddleware.layer – bearer handler", () => {
           RAW_TOKEN,
           Effect.gen(function* () {
             principalCell.value = yield* CurrentPrincipal;
+
             return ok;
           }),
         ),
@@ -368,6 +375,7 @@ describe("HttpMiddleware.layer – bearer handler", () => {
           RAW_TOKEN,
           Effect.gen(function* () {
             proofCell.value = yield* CurrentAuthentication;
+
             return ok;
           }),
         ),
@@ -421,6 +429,7 @@ describe("HttpMiddleware.layer – bearer handler", () => {
             })
             .pipe(provideRouterServices(request)),
         );
+
         return [viaSession, viaBearer] as const;
       }).pipe(
         Effect.provide(
@@ -449,6 +458,7 @@ describe("HttpMiddleware.optionalLayer", () => {
       const applied = svc(
         Effect.gen(function* () {
           maybeCell.value = yield* MaybeCurrentSession;
+
           return ok;
         }),
         standIn,
@@ -509,6 +519,7 @@ describe("HttpMiddleware.optionalLayer", () => {
       const applied = svc(
         Effect.gen(function* () {
           principalCell.value = yield* Effect.serviceOption(CurrentPrincipal);
+
           return ok;
         }),
         standIn,
@@ -552,7 +563,8 @@ const viewerRole = Effect.map(
   SessionContext.currentUserOption,
   Option.match({
     onNone: () => "anonymous",
-    onSome: (user) => (P.isString(user.attributes.email) ? user.attributes.email : "unknown"),
+    onSome: (user) =>
+      Predicate.isString(user.attributes.email) ? user.attributes.email : "unknown",
   }),
 );
 
@@ -571,6 +583,7 @@ describe("MaybeCurrentSession is provided by both middlewares", () => {
           const applied = svc.sessionCookie(
             Effect.gen(function* () {
               roleCell.value = yield* viewerRole;
+
               return ok;
             }),
             {
@@ -595,6 +608,7 @@ describe("MaybeCurrentSession is provided by both middlewares", () => {
         const applied = svc(
           Effect.gen(function* () {
             roleCell.value = yield* viewerRole;
+
             return ok;
           }),
           standIn,
@@ -638,7 +652,7 @@ describe("the OpenAPI session cookie scheme", () => {
   });
 
   it("names the cookie a configured server sets", () => {
-    Arr.forEach(
+    Array.forEach(
       [{ name: "app_session" }, { name: "app_session", secure: false }, { hostPrefix: false }],
       (config) => {
         const configured = HttpMiddleware.makeAuthMiddleware(config);

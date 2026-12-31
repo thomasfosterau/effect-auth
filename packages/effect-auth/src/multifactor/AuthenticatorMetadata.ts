@@ -7,7 +7,7 @@
  *
  * @since 0.13.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import { Jwk, Jws } from "effect/jose";
@@ -146,10 +146,13 @@ const text = new TextDecoder();
 /** The latest report's status; a report with no date counts as the earliest. */
 const latestStatus = (reports: ReadonlyArray<typeof StatusReport.Type>): Option.Option<string> =>
   Option.map(
-    Arr.last(
-      Arr.sort(
+    Array.last(
+      Array.sort(
         reports,
-        Order.mapInput(Str.Order, (report: typeof StatusReport.Type) => report.effectiveDate ?? ""),
+        Order.mapInput(
+          String.Order,
+          (report: typeof StatusReport.Type) => report.effectiveDate ?? "",
+        ),
       ),
     ),
     (report) => report.status,
@@ -158,15 +161,15 @@ const latestStatus = (reports: ReadonlyArray<typeof StatusReport.Type>): Option.
 const readEntry = (entry: typeof Entry.Type): Result.Result<AuthenticatorMetadataEntry, string> =>
   Result.map(
     Result.all(
-      Arr.map(entry.metadataStatement?.attestationRootCertificates ?? [], (root) =>
+      Array.map(entry.metadataStatement?.attestationRootCertificates ?? [], (root) =>
         decodeBase64(root),
       ),
     ),
     (roots) => ({
-      aaguid: Option.map(Option.fromNullishOr(entry.aaguid), Str.toLowerCase),
-      attestationCertificateKeyIdentifiers: Arr.map(
+      aaguid: Option.map(Option.fromNullishOr(entry.aaguid), String.toLowerCase),
+      attestationCertificateKeyIdentifiers: Array.map(
         entry.attestationCertificateKeyIdentifiers ?? [],
-        Str.toLowerCase,
+        String.toLowerCase,
       ),
       description: Option.fromNullishOr(entry.metadataStatement?.description),
       attestationRootCertificates: roots,
@@ -203,13 +206,13 @@ export const read = (
       );
     }
     const chain = Result.all(
-      Arr.map(header.value.x5c, (item) => Result.flatMap(decodeBase64(item), readCertificate)),
+      Array.map(header.value.x5c, (item) => Result.flatMap(decodeBase64(item), readCertificate)),
     );
     if (Result.isFailure(chain)) return yield* fail(`signing certificate ${chain.failure}`);
     const [leaf, ...intermediates] = chain.success;
     if (leaf === undefined) return yield* fail("has no signing certificate");
     const roots = Result.flatMap(derItems(options.root, "CERTIFICATE"), (items) =>
-      Result.all(Arr.map(items, readCertificate)),
+      Result.all(Array.map(items, readCertificate)),
     );
     if (Result.isFailure(roots)) return yield* fail(`root ${roots.failure}`);
     const signedBy = profileSignedBy(profile, yield* Effect.context<Signature.Signature>());
@@ -233,8 +236,9 @@ export const read = (
     if (Option.isNone(payload)) return yield* fail("payload does not parse");
     const nextUpdate = Option.map(DateTime.make(payload.value.nextUpdate), DateTime.toEpochMillis);
     if (Option.isNone(nextUpdate)) return yield* fail("has an unreadable nextUpdate");
-    const entries = Result.all(Arr.map(payload.value.entries, readEntry));
+    const entries = Result.all(Array.map(payload.value.entries, readEntry));
     if (Result.isFailure(entries)) return yield* fail(`root certificate ${entries.failure}`);
+
     return {
       serial: payload.value.no,
       nextUpdate: nextUpdate.value,

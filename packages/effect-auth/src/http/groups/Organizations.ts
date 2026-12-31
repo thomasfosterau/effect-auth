@@ -5,9 +5,9 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { AuthError, ResendTooSoonError } from "../../Errors.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import { HttpServerRequest } from "effect/http";
@@ -62,116 +62,129 @@ const teamService = resolveOptional(TeamService, "Teams are not enabled");
 // existed keep working); the wire view is total, so clients never branch on
 // "absent means the default".
 /** The `organizations` resource of a stored organization. */
-const organizationResource = (o: Organization): R.Organization =>
+const organizationResource = (organization: Organization): R.Organization =>
   R.Organization.make({
-    id: o.id,
+    id: organization.id,
     attributes: {
-      name: o.name,
-      slug: o.slug,
-      ...(o.logo !== undefined && { logo: o.logo }),
-      metadata: o.metadata,
-      defaultRole: o.defaultRole ?? "member",
-      jitProvisioning: o.jitProvisioning ?? false,
-      createdAt: DateTime.toEpochMillis(o.createdAt),
+      name: organization.name,
+      slug: organization.slug,
+      ...(organization.logo !== undefined && { logo: organization.logo }),
+      metadata: organization.metadata,
+      defaultRole: organization.defaultRole ?? "member",
+      jitProvisioning: organization.jitProvisioning ?? false,
+      createdAt: DateTime.toEpochMillis(organization.createdAt),
     },
   });
 
 /** The `organization-members` resource of a stored membership. */
-const memberResource = (m: Member): R.OrganizationMember =>
+const memberResource = (member: Member): R.OrganizationMember =>
   R.OrganizationMember.make({
-    id: m.id,
+    id: member.id,
     attributes: {
-      role: m.role,
-      status: m.status ?? "active",
-      ...(m.previousRole !== undefined && { previousRole: m.previousRole }),
-      createdAt: DateTime.toEpochMillis(m.createdAt),
+      role: member.role,
+      status: member.status ?? "active",
+      ...(member.previousRole !== undefined && { previousRole: member.previousRole }),
+      createdAt: DateTime.toEpochMillis(member.createdAt),
     },
     relationships: {
-      organization: { data: R.Organization.ref(m.organizationId) },
-      user: { data: R.User.ref(m.userId) },
+      organization: { data: R.Organization.ref(member.organizationId) },
+      user: { data: R.User.ref(member.userId) },
     },
   });
 
 /** A stored domain claim's `organization-domains` attributes. */
-const domainAttributes = (d: OrganizationDomain) => ({
-  domain: d.domain,
-  verificationState: d.verificationState,
-  verificationStrategy: d.verificationStrategy,
-  ...(d.verificationToken !== undefined && { verificationToken: d.verificationToken }),
-  createdAt: DateTime.toEpochMillis(d.createdAt),
-  ...(d.verifiedAt !== undefined && { verifiedAt: DateTime.toEpochMillis(d.verifiedAt) }),
+const domainAttributes = (organizationDomain: OrganizationDomain) => ({
+  domain: organizationDomain.domain,
+  verificationState: organizationDomain.verificationState,
+  verificationStrategy: organizationDomain.verificationStrategy,
+  ...(organizationDomain.verificationToken !== undefined && {
+    verificationToken: organizationDomain.verificationToken,
+  }),
+  createdAt: DateTime.toEpochMillis(organizationDomain.createdAt),
+  ...(organizationDomain.verifiedAt !== undefined && {
+    verifiedAt: DateTime.toEpochMillis(organizationDomain.verifiedAt),
+  }),
 });
 
 /** The `organization-domains` resource of a stored domain claim, as a tenant reads it. */
-const domainResource = (d: OrganizationDomain): R.OrganizationDomain =>
+const domainResource = (organizationDomain: OrganizationDomain): R.OrganizationDomain =>
   R.OrganizationDomain.make({
-    id: d.id,
-    attributes: domainAttributes(d),
-    relationships: { organization: { data: R.Organization.ref(d.organizationId) } },
+    id: organizationDomain.id,
+    attributes: domainAttributes(organizationDomain),
+    relationships: {
+      organization: { data: R.Organization.ref(organizationDomain.organizationId) },
+    },
   });
 
 /** The `organization-domains` resource of a stored domain claim, with its attester. */
-const operatorDomainResource = (d: OrganizationDomain): R.OperatorOrganizationDomain =>
+const operatorDomainResource = (
+  organizationDomain: OrganizationDomain,
+): R.OperatorOrganizationDomain =>
   R.OperatorOrganizationDomain.make({
-    id: d.id,
-    attributes: domainAttributes(d),
+    id: organizationDomain.id,
+    attributes: domainAttributes(organizationDomain),
     relationships: {
-      organization: { data: R.Organization.ref(d.organizationId) },
-      attester: { data: d.attestedBy === undefined ? null : R.User.ref(d.attestedBy) },
+      organization: { data: R.Organization.ref(organizationDomain.organizationId) },
+      attester: {
+        data:
+          organizationDomain.attestedBy === undefined
+            ? null
+            : R.User.ref(organizationDomain.attestedBy),
+      },
     },
   });
 
 /** The `invitations` resource of a stored invitation. */
-const invitationResource = (i: Invitation): R.Invitation =>
+const invitationResource = (invitation: Invitation): R.Invitation =>
   R.Invitation.make({
-    id: i.id,
+    id: invitation.id,
     attributes: {
-      email: i.email,
-      role: i.role,
-      status: i.status,
-      expiresAt: DateTime.toEpochMillis(i.expiresAt),
-      createdAt: DateTime.toEpochMillis(i.createdAt),
+      email: invitation.email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: DateTime.toEpochMillis(invitation.expiresAt),
+      createdAt: DateTime.toEpochMillis(invitation.createdAt),
     },
     relationships: {
-      organization: { data: R.Organization.ref(i.organizationId) },
-      inviter: { data: R.User.ref(i.inviterId) },
+      organization: { data: R.Organization.ref(invitation.organizationId) },
+      inviter: { data: R.User.ref(invitation.inviterId) },
     },
   });
 
 /** The `teams` resource of a stored team. */
-const teamResource = (t: Team): R.Team =>
+const teamResource = (team: Team): R.Team =>
   R.Team.make({
-    id: t.id,
+    id: team.id,
     attributes: {
-      name: t.name,
-      createdAt: DateTime.toEpochMillis(t.createdAt),
-      updatedAt: DateTime.toEpochMillis(t.updatedAt),
+      name: team.name,
+      createdAt: DateTime.toEpochMillis(team.createdAt),
+      updatedAt: DateTime.toEpochMillis(team.updatedAt),
     },
-    relationships: { organization: { data: R.Organization.ref(t.organizationId) } },
+    relationships: { organization: { data: R.Organization.ref(team.organizationId) } },
   });
 
 /** The `team-members` resource of a stored team membership. */
-const teamMemberResource = (m: TeamMember): R.TeamMember =>
+const teamMemberResource = (teamMember: TeamMember): R.TeamMember =>
   R.TeamMember.make({
-    id: m.id,
-    attributes: { createdAt: DateTime.toEpochMillis(m.createdAt) },
+    id: teamMember.id,
+    attributes: { createdAt: DateTime.toEpochMillis(teamMember.createdAt) },
     relationships: {
-      team: { data: R.Team.ref(m.teamId) },
-      user: { data: R.User.ref(m.userId) },
+      team: { data: R.Team.ref(teamMember.teamId) },
+      user: { data: R.User.ref(teamMember.userId) },
     },
   });
 
 /** The `organization-roles` resource of a stored custom role definition. */
-const orgRoleResource = (r: OrgRole): R.OrganizationRole =>
+const orgRoleResource = (orgRole: OrgRole): R.OrganizationRole =>
   R.OrganizationRole.make({
-    id: r.id,
+    id: orgRole.id,
     attributes: {
-      role: r.role,
-      permissions: r.permissions,
-      createdAt: DateTime.toEpochMillis(r.createdAt),
-      updatedAt: DateTime.toEpochMillis(r.updatedAt),
+      role: orgRole.role,
+      permissions: orgRole.permissions,
+      createdAt: DateTime.toEpochMillis(orgRole.createdAt),
+      updatedAt: DateTime.toEpochMillis(orgRole.updatedAt),
     },
-    relationships: { organization: { data: R.Organization.ref(r.organizationId) } },
+    relationships: { organization: { data: R.Organization.ref(orgRole.organizationId) } },
   });
 
 /**
@@ -186,8 +199,8 @@ const organizationRefusal =
   ): Effect.Effect<A, F | S.InternalServerError, R> =>
     self.pipe(
       Effect.catchTags({
-        OrganizationError: (e) => Effect.fail(refuse(e.message)),
-        AuthError: (e) => internalServerError(e),
+        OrganizationError: (error) => Effect.fail(refuse(error.message)),
+        AuthError: (error) => internalServerError(error),
       }),
     );
 
@@ -206,10 +219,10 @@ const refusedInvitationSend = <A, R>(
 ): Effect.Effect<A, S.Forbidden | S.TooManyRequests | S.InternalServerError, R> =>
   self.pipe(
     Effect.catchTags({
-      ResendTooSoonError: (e) =>
-        Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code })),
-      OrganizationError: (e) => Effect.fail(new S.Forbidden({ message: e.message })),
-      AuthError: (e) => internalServerError(e),
+      ResendTooSoonError: (error) =>
+        Effect.fail(new S.TooManyRequests({ message: error.message, code: error.code })),
+      OrganizationError: (error) => Effect.fail(new S.Forbidden({ message: error.message })),
+      AuthError: (error) => internalServerError(error),
     }),
   );
 
@@ -225,6 +238,7 @@ const organizationActor = <S>(
   Effect.gen(function* () {
     const { service } = yield* resolve;
     const resolved = yield* requireSession(request, cfg);
+
     return { service, actorId: resolved.user.id, resolved };
   });
 
@@ -272,6 +286,7 @@ const organizationTarget =
           }),
         ),
       );
+
       return { service, actorId, target };
     });
 
@@ -301,6 +316,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
         Effect.gen(function* () {
           const { service: organizations, resolved } = yield* actor(request, organizationService);
           const joined = yield* storeFailure(organizations.listOrganizations(resolved.user.id));
+
           return Handlers.collection(joined.map(organizationResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -316,6 +332,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
               ...(metadata !== undefined && { metadata }),
             }),
           );
+
           return Handlers.data(organizationResource(created));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -338,8 +355,8 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
             .setSessionAttributes(resolved.session.id, { activeOrganizationId: organizationId })
             .pipe(
               Effect.catchTags({
-                SessionNotFoundError: (e) => internalServerError(e),
-                AuthError: (e) => internalServerError(e),
+                SessionNotFoundError: (error) => internalServerError(error),
+                AuthError: (error) => internalServerError(error),
               }),
             );
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -347,6 +364,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       .handle("get", ({ params, request }) =>
         Effect.gen(function* () {
           const full = yield* fullOrganization(request, params.id);
+
           return Handlers.data(organizationResource(full.organization));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -367,9 +385,9 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
           // nothing at all) goes through `organization:update` first.
           const updated =
             defaultRole === undefined ||
-            Arr.some(
+            Array.some(
               [fields.name, fields.slug, fields.logo, fields.metadata, fields.jitProvisioning],
-              P.isNotUndefined,
+              Predicate.isNotUndefined,
             )
               ? yield* refusedForbidden(
                   organizations.updateOrganization(resolved.user.id, params.id, updates),
@@ -384,6 +402,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
           if (organization === undefined) {
             return yield* new S.NotFound({ message: "Organization not found" });
           }
+
           return Handlers.data(organizationResource(organization));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -396,6 +415,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       .handle("listMembers", ({ params, request }) =>
         Effect.gen(function* () {
           const full = yield* fullOrganization(request, params.id);
+
           return Handlers.collection(full.members.map(memberResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -410,6 +430,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
               payload.data.attributes?.role,
             ),
           );
+
           return Handlers.data(memberResource(member));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -429,6 +450,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
           const invitation = yield* refusedInvitationSend(
             invitations.inviteMember(resolved.user.id, params.id, payload.data.attributes),
           );
+
           return Handlers.data(invitationResource(invitation));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -467,7 +489,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
           // A create never replaces: an existing definition is changed through
           // its own resource.
           const defined = yield* refusedForbidden(roles.listOrgRoles(actorId, params.id));
-          if (Arr.some(defined, (definition) => definition.role === role)) {
+          if (Array.some(defined, (definition) => definition.role === role)) {
             return yield* new S.Conflict({
               message: `Role '${role}' is already defined; change it with PATCH /organization-roles/:id`,
             });
@@ -475,6 +497,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
           const created = yield* refusedForbidden(
             roles.upsertOrgRole(actorId, params.id, { role, permissions }),
           );
+
           return Handlers.data(orgRoleResource(created));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -551,6 +574,7 @@ export const organizationMembersGroupLayer = HttpApiBuilder.group(
                   memberships.deactivateMember(actorId, organizationId, userId),
                 )
               : reassigned;
+
             return Handlers.data(memberResource(settled));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
@@ -576,6 +600,7 @@ export const organizationMembersGroupLayer = HttpApiBuilder.group(
             const joined = yield* refusedForbidden(
               teams.listTeamsForMember(actorId, member.organizationId, member.userId),
             );
+
             return Handlers.collection(joined.map(teamResource));
           }).pipe(JsonApiErrors.mapHttpErrors),
         );
@@ -623,6 +648,7 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
               const verified = yield* refusedForbidden(
                 domains.verifyDomain(actorId, domain.organizationId, domain.id),
               );
+
               return Handlers.data(domainResource(verified));
             }).pipe(JsonApiErrors.mapHttpErrors),
           )
@@ -640,6 +666,7 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
                   { attestedBy: admin.id },
                 ),
               );
+
               return Handlers.data(operatorDomainResource(attested));
             }).pipe(JsonApiErrors.mapHttpErrors),
           )
@@ -652,6 +679,7 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
               const claims = yield* refusedBadRequest(
                 domains.listDomainClaims(query.filter?.domain ?? ""),
               );
+
               return Handlers.collection(claims.map(operatorDomainResource));
             }).pipe(JsonApiErrors.mapHttpErrors),
           )
@@ -712,6 +740,7 @@ export const organizationRolesGroupLayer = HttpApiBuilder.group(
                 permissions,
               }),
             );
+
             return Handlers.data(orgRoleResource(updated));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
@@ -813,6 +842,7 @@ export const invitationsGroupLayer = HttpApiBuilder.group(AuthApi, "invitations"
           // never carries the token digest.
           const { service: invitations, actorId } = yield* actor(request, invitationService);
           const pending = yield* storeFailure(invitations.listInvitationsForUser(actorId));
+
           return Handlers.collection(pending.map(invitationResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -862,6 +892,7 @@ export const invitationsGroupLayer = HttpApiBuilder.group(AuthApi, "invitations"
           const invitation = yield* refusedInvitationSend(
             invitations.resendInvitation(actorId, params.id),
           );
+
           return Handlers.data(invitationResource(invitation));
         }).pipe(JsonApiErrors.mapHttpErrors),
       );

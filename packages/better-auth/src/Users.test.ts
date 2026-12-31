@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
@@ -51,7 +51,7 @@ describe("UserStore conformance", () => {
       }),
   });
   const layer = userStoreLayer.pipe(Layer.provide(BetterAuthInstance.layer(auth)));
-  Arr.forEach(suite.cases, (testCase) => {
+  Array.forEach(suite.cases, (testCase) => {
     it(testCase.name, () =>
       expect(Effect.runPromise(testCase.run.pipe(Effect.provide(layer)))).resolves.toBeUndefined(),
     );
@@ -68,7 +68,7 @@ describe("UserService over BetterAuth", () => {
       const read = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(users, (s) => s.getUser(user.id)),
+          Effect.flatMap(users, (state) => state.getUser(user.id)),
         ),
       );
       expect(read).toMatchObject({ id: user.id, name: "Ada" });
@@ -77,7 +77,7 @@ describe("UserService over BetterAuth", () => {
       const missing = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(users, (s) => s.getUser("nobody")),
+          Effect.flatMap(users, (state) => state.getUser("nobody")),
         ),
       );
       expect(failure(missing)).toBeInstanceOf(Auth.Errors.UserNotFoundError);
@@ -91,8 +91,8 @@ describe("UserService over BetterAuth", () => {
       const renamed = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(users, (s) =>
-            s.updateUser(user.id, { name: "Grace", image: "https://x.test/g.png" }),
+          Effect.flatMap(users, (state) =>
+            state.updateUser(user.id, { name: "Grace", image: "https://x.test/g.png" }),
           ),
         ),
       );
@@ -100,7 +100,7 @@ describe("UserService over BetterAuth", () => {
       const planned = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
+          Effect.flatMap(users, (state) => state.updateUserAttributes(user.id, { plan: "pro" })),
         ),
       );
       expect(planned.attributes["plan"]).toBe("pro");
@@ -109,7 +109,9 @@ describe("UserService over BetterAuth", () => {
       const undeclared = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { favourite: "blue" })),
+          Effect.flatMap(users, (state) =>
+            state.updateUserAttributes(user.id, { favourite: "blue" }),
+          ),
         ),
       );
       expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
@@ -122,15 +124,17 @@ describe("UserService over BetterAuth", () => {
       const { user } = yield* Effect.promise(() => signUp(auth));
       const refused = yield* Effect.promise(() =>
         Promise.all(
-          Arr.map(["role", "banned", "banExpires"], (key) =>
+          Array.map(["role", "banned", "banExpires"], (key) =>
             runExit(
               auth,
-              Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { [key]: "admin" })),
+              Effect.flatMap(users, (state) =>
+                state.updateUserAttributes(user.id, { [key]: "admin" }),
+              ),
             ),
           ),
         ),
       );
-      Arr.forEach(refused, (exit) =>
+      Array.forEach(refused, (exit) =>
         expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
       );
     }),
@@ -150,17 +154,17 @@ describe("UserService over BetterAuth", () => {
         const { user } = yield* Effect.promise(() => signUp(auth));
         const refused = yield* Effect.promise(() =>
           Promise.all(
-            Arr.map(
+            Array.map(
               [{ twoFactorEnabled: false }, { credits: 1_000_000 }, { banReason: "x" }],
               (attributes) =>
                 runExit(
                   auth,
-                  Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, attributes)),
+                  Effect.flatMap(users, (state) => state.updateUserAttributes(user.id, attributes)),
                 ),
             ),
           ),
         );
-        Arr.forEach(refused, (exit) =>
+        Array.forEach(refused, (exit) =>
           expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
         );
       }),
@@ -176,7 +180,7 @@ describe("UserService over BetterAuth", () => {
       yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
+          Effect.flatMap(users, (state) => state.updateUserAttributes(user.id, { plan: "pro" })),
         ),
       );
       expect(row["banExpires"]).toEqual(expires);
@@ -194,21 +198,21 @@ describe("UserService over BetterAuth", () => {
         const current = yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(users, (s) => s.getUser(user.id)),
+            Effect.flatMap(users, (state) => state.getUser(user.id)),
           ),
         );
         const unchanged = yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(stores, (s) => s.update({ ...current, updatedAt })),
+            Effect.flatMap(stores, (state) => state.update({ ...current, updatedAt })),
           ),
         );
         expect(unchanged).toEqual(current);
         const renamed = yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(stores, (s) =>
-              s.update({
+            Effect.flatMap(stores, (state) =>
+              state.update({
                 ...current,
                 name: "Grace",
                 updatedAt,
@@ -222,8 +226,8 @@ describe("UserService over BetterAuth", () => {
         const undeclared = yield* Effect.promise(() =>
           runExit(
             auth,
-            Effect.flatMap(stores, (s) =>
-              s.update({
+            Effect.flatMap(stores, (state) =>
+              state.update({
                 ...current,
                 updatedAt,
                 attributes: { ...current.attributes, favourite: "blue" },
@@ -235,7 +239,9 @@ describe("UserService over BetterAuth", () => {
         const missing = yield* Effect.promise(() =>
           runExit(
             auth,
-            Effect.flatMap(stores, (s) => s.update({ ...current, id: "nobody", updatedAt })),
+            Effect.flatMap(stores, (state) =>
+              state.update({ ...current, id: "nobody", updatedAt }),
+            ),
           ),
         );
         expect(failure(missing)).toBeInstanceOf(Auth.Errors.AuthError);
@@ -245,17 +251,17 @@ describe("UserService over BetterAuth", () => {
   it.effect("deletes the user, its sessions and its accounts", () =>
     Effect.gen(function* () {
       const { auth, db } = makeAuth();
-      const a = yield* Effect.promise(() => signUp(auth));
-      const b = yield* Effect.promise(() => signUp(auth));
+      const firstPromiseResult = yield* Effect.promise(() => signUp(auth));
+      const secondPromiseResult = yield* Effect.promise(() => signUp(auth));
       yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(users, (s) => s.deleteUser(a.user.id)),
+          Effect.flatMap(users, (state) => state.deleteUser(firstPromiseResult.user.id)),
         ),
       );
-      expect(db["user"]?.map((u) => u["id"])).toEqual([b.user.id]);
-      expect(db["session"]?.map((s) => s["userId"])).toEqual([b.user.id]);
-      expect(db["account"]?.map((s) => s["userId"])).toEqual([b.user.id]);
+      expect(db["user"]?.map((row) => row["id"])).toEqual([secondPromiseResult.user.id]);
+      expect(db["session"]?.map((row) => row["userId"])).toEqual([secondPromiseResult.user.id]);
+      expect(db["account"]?.map((row) => row["userId"])).toEqual([secondPromiseResult.user.id]);
     }),
   );
 });
@@ -272,25 +278,27 @@ describe("IdentifierStore over BetterAuth", () => {
       const listed = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
+          Effect.flatMap(identifiers, (state) => state.listByUser(user.id)),
         ),
       );
-      expect(listed.map((i) => [i.id, i.type, i.value, i.verified])).toEqual([
+      expect(listed.map((item) => [item.id, item.type, item.value, item.verified])).toEqual([
         [identifierId(user.id, "email"), "email", email, false],
         [identifierId(user.id, "username"), "username", "ada", true],
       ]);
       const byEmail = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "email", email)),
+          Effect.flatMap(identifiers, (state) =>
+            Auth.Identifier.lookupIdentifier(state, "email", email),
+          ),
         ),
       );
       expect(Option.getOrUndefined(byEmail)?.userId).toBe(user.id);
       const byUsername = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            Auth.Identifier.lookupIdentifier(s, "username", "ada"),
+          Effect.flatMap(identifiers, (state) =>
+            Auth.Identifier.lookupIdentifier(state, "username", "ada"),
           ),
         ),
       );
@@ -298,8 +306,8 @@ describe("IdentifierStore over BetterAuth", () => {
       const none = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            Auth.Identifier.lookupIdentifier(s, "phone", "+15550100"),
+          Effect.flatMap(identifiers, (state) =>
+            Auth.Identifier.lookupIdentifier(state, "phone", "+15550100"),
           ),
         ),
       );
@@ -318,8 +326,8 @@ describe("IdentifierStore over BetterAuth", () => {
       const found = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            Auth.Identifier.lookupIdentifier(s, "phone", "+15550100"),
+          Effect.flatMap(identifiers, (state) =>
+            Auth.Identifier.lookupIdentifier(state, "phone", "+15550100"),
           ),
         ),
       );
@@ -330,8 +338,8 @@ describe("IdentifierStore over BetterAuth", () => {
       const verified = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            s.setVerified(identifierId(user.id, "phone"), DateTime.nowUnsafe()),
+          Effect.flatMap(identifiers, (state) =>
+            state.setVerified(identifierId(user.id, "phone"), DateTime.nowUnsafe()),
           ),
         ),
       );
@@ -340,8 +348,8 @@ describe("IdentifierStore over BetterAuth", () => {
       const none = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            Auth.Identifier.lookupIdentifier(s, "username", "ada"),
+          Effect.flatMap(identifiers, (state) =>
+            Auth.Identifier.lookupIdentifier(state, "username", "ada"),
           ),
         ),
       );
@@ -356,8 +364,8 @@ describe("IdentifierStore over BetterAuth", () => {
       const verified = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) =>
-            s.setVerified(identifierId(user.id, "email"), DateTime.nowUnsafe()),
+          Effect.flatMap(identifiers, (state) =>
+            state.setVerified(identifierId(user.id, "email"), DateTime.nowUnsafe()),
           ),
         ),
       );
@@ -366,7 +374,9 @@ describe("IdentifierStore over BetterAuth", () => {
       const unknown = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) => s.setVerified("not-derived", DateTime.nowUnsafe())),
+          Effect.flatMap(identifiers, (state) =>
+            state.setVerified("not-derived", DateTime.nowUnsafe()),
+          ),
         ),
       );
       expect(Option.isNone(unknown)).toBe(true);
@@ -380,7 +390,7 @@ describe("IdentifierStore over BetterAuth", () => {
       const [current] = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
+          Effect.flatMap(identifiers, (state) => state.listByUser(user.id)),
         ),
       );
       assert(current !== undefined, "the email identifier is derived");
@@ -388,7 +398,7 @@ describe("IdentifierStore over BetterAuth", () => {
       const create = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(identifiers, (s) => s.create(next)),
+          Effect.flatMap(identifiers, (state) => state.create(next)),
         ),
       );
       expect(failure(create)).toBeInstanceOf(Auth.Identifier.IdentifierRefusedError);
@@ -397,14 +407,16 @@ describe("IdentifierStore over BetterAuth", () => {
           s: typeof Auth.Identifier.IdentifierStore.Service,
         ) => Effect.Effect<unknown, Auth.Errors.AuthError>
       > = [
-        (s) => s.replace(current, next),
-        (s) => s.delete(current.id),
-        (s) => s.deleteByUser(user.id),
+        (state) => state.replace(current, next),
+        (state) => state.delete(current.id),
+        (state) => state.deleteByUser(user.id),
       ];
       const refused = yield* Effect.promise(() =>
-        Promise.all(Arr.map(writes, (write) => runExit(auth, Effect.flatMap(identifiers, write)))),
+        Promise.all(
+          Array.map(writes, (write) => runExit(auth, Effect.flatMap(identifiers, write))),
+        ),
       );
-      Arr.forEach(refused, (exit) => expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError));
+      Array.forEach(refused, (exit) => expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError));
       expect(db["user"]?.[0]?.["email"]).toBe(email);
     }),
   );

@@ -5,7 +5,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as Result from "effect/Result";
 import {
   type CBORParseError,
@@ -24,8 +24,8 @@ export const decode = (bytes: Uint8Array): Result.Result<CBORValue, CBORParseErr
 
 /** `parts`, joined. */
 export const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
-  const out = new Uint8Array(Arr.reduce(parts, 0, (size, part) => size + part.length));
-  Arr.reduce(parts, 0, (offset, part) => {
+  const out = new Uint8Array(Array.reduce(parts, 0, (size, part) => size + part.length));
+  Array.reduce(parts, 0, (offset, part) => {
     out.set(part, offset);
     return offset + part.length;
   });
@@ -67,6 +67,6 @@ export const array = (items: ReadonlyArray<Uint8Array>): Uint8Array =>
   concat([head(4, items.length), ...items]);
 /** A map of encoded keys and values, in the order given. */
 export const map = (entries: ReadonlyArray<readonly [Uint8Array, Uint8Array]>): Uint8Array =>
-  concat([head(5, entries.length), ...Arr.flatten(entries)]);
+  concat([head(5, entries.length), ...Array.flatten(entries)]);
 /** `#6.24(bstr .cbor item)`, how an mdoc embeds encoded CBOR. */
 export const embedded = (item: Uint8Array): Uint8Array => concat([head(6, 24), bytes(item)]);

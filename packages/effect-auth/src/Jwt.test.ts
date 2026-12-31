@@ -11,9 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { Jwk, Jwt as JoseJwt } from "effect/jose";
@@ -84,6 +84,7 @@ describe("JwtService", () => {
           const service = yield* Jwt.make({ ...baseConfig, algorithm: "ES256" });
           const signed = yield* service.sign(user);
           const payload = yield* service.verify(signed.token);
+
           return { signed, payload };
         }),
       );
@@ -129,6 +130,7 @@ describe("JwtService", () => {
           const service = yield* Jwt.make({ ...baseConfig, algorithm: "EdDSA" });
           const signed = yield* service.sign(user);
           const payload = yield* service.verify(signed.token);
+
           return { signed, payload };
         }),
       );
@@ -146,6 +148,7 @@ describe("JwtService", () => {
           Effect.gen(function* () {
             const service = yield* Jwt.make({ ...baseConfig, algorithm });
             const signed = yield* service.sign(user);
+
             return { token: signed.token, payload: yield* service.verify(signed.token) };
           }),
         ),
@@ -305,8 +308,8 @@ describe("JwtService", () => {
         Effect.gen(function* () {
           const service = yield* Jwt.make({
             ...baseConfig,
-            definePayload: (u) => ({
-              email: Option.getOrNull(Option.fromNullishOr(u.attributes["email"])),
+            definePayload: (input) => ({
+              email: Option.getOrNull(Option.fromNullishOr(input.attributes["email"])),
               plan: "pro",
             }),
           });
@@ -326,6 +329,7 @@ describe("JwtService", () => {
       const token = yield* run(
         Effect.gen(function* () {
           const service = yield* Jwt.make(baseConfig);
+
           return (yield* service.sign(user)).token;
         }),
       );
@@ -369,6 +373,7 @@ describe("JwtService", () => {
         Effect.gen(function* () {
           const service = yield* Jwt.make(baseConfig);
           const token = yield* service.signSecurityEvent(claims);
+
           return { signed: token, result: yield* Effect.result(service.verify(token)) };
         }),
       );
@@ -430,6 +435,7 @@ describe("JwtService", () => {
             aud: "client-1",
             nonce: "n",
           });
+
           const [header, body] = jwsSegments(token.split("."));
           return {
             header: decodeJsonObject(Buffer.from(header, "base64url").toString("utf8")),
@@ -439,7 +445,14 @@ describe("JwtService", () => {
       );
 
       expect(payload.header["typ"]).toBe("JWT");
-      expect(R.keys(payload.body).toSorted()).toEqual(["aud", "exp", "iat", "iss", "nonce", "sub"]);
+      expect(Record.keys(payload.body).toSorted()).toEqual([
+        "aud",
+        "exp",
+        "iat",
+        "iss",
+        "nonce",
+        "sub",
+      ]);
       expect(payload.body["aud"]).toBe("client-1");
     }),
   );
@@ -450,7 +463,7 @@ describe("JwtService", () => {
         Effect.gen(function* () {
           const service = yield* Jwt.make({
             ...baseConfig,
-            getSubject: (u) => `urn:users:${u.id}`,
+            getSubject: (input) => `urn:users:${input.id}`,
           });
           const { token } = yield* service.sign(user);
           return yield* service.verify(token);
@@ -478,7 +491,7 @@ describe("JwtService", () => {
 
       expect(jwks.keys).toHaveLength(2);
 
-      Arr.forEach(jwks.keys, (key) => {
+      Array.forEach(jwks.keys, (key) => {
         expect(key["kid"]).toBeTypeOf("string");
         expect(key["use"]).toBe("sig");
         expect(["ES256", "EdDSA"]).toContain(key["alg"]);
@@ -666,6 +679,7 @@ describe("JwtService with private key encryption", () => {
           });
           const signed = yield* service.sign(user);
           const payload = yield* service.verify(signed.token);
+
           return { signed, payload };
         }),
       );
@@ -698,6 +712,7 @@ describe("JwtService with private key encryption", () => {
           });
           const signed = yield* service.sign(user);
           const payload = yield* service.verify(signed.token);
+
           return { payload };
         }),
       );
@@ -719,6 +734,7 @@ describe("JwtService with private key encryption", () => {
           });
           const signed = yield* service.sign(user);
           const payload = yield* service.verify(signed.token);
+
           return { payload };
         }),
       );
@@ -1072,6 +1088,7 @@ describe("RemoteJwksVerifier", () => {
         Effect.gen(function* () {
           const service = yield* Jwt.make(baseConfig);
           const { token } = yield* service.sign(user);
+
           return token;
         }),
       ),
@@ -1179,10 +1196,11 @@ describe("RemoteJwksVerifier", () => {
             issuer: baseConfig.issuer,
           });
           yield* Effect.forEach(
-            Arr.makeBy(20, (i) => forged(`forged-${i}`)),
+            Array.makeBy(20, (index) => forged(`forged-${index}`)),
             (token) => Effect.flip(verifier.verify(token)),
             { concurrency: 1 },
           );
+
           return (yield* verifier.verify(signedToken))["sub"];
         }),
       );
@@ -1225,6 +1243,7 @@ describe("RemoteJwksVerifier", () => {
           const { token } = yield* service.sign(user, {
             nbf: Math.floor((yield* Clock.currentTimeMillis) / 1000) + 3600,
           });
+
           return token;
         }),
       );
@@ -1263,6 +1282,7 @@ describe("RemoteJwksVerifier", () => {
           });
           const r1 = yield* verifier.verify(signedToken);
           const r2 = yield* verifier.verify(signedToken);
+
           return [r1, r2] as const;
         }),
       );
@@ -1278,6 +1298,7 @@ describe("RemoteJwksVerifier", () => {
       const idToken = yield* runRemote(
         Effect.gen(function* () {
           const service = yield* Jwt.make(baseConfig);
+
           return (yield* service.signIdToken({
             iss: baseConfig.issuer,
             sub: user.id,

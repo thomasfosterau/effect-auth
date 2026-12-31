@@ -298,6 +298,7 @@ export const AccountLockoutPlugin = (config: AccountLockoutConfig = {}) => {
             const subject = `user:${session.userId}`;
             yield* store.delete(firstFactorKey(subject));
             yield* store.delete(secondFactorKey(subject));
+
             return session;
           }),
       };

@@ -14,7 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
@@ -105,8 +105,8 @@ const removeWhere = <V>(
   map: MutableHashMap.MutableHashMap<string, V>,
   predicate: (value: V) => boolean,
 ): void =>
-  Arr.forEach(
-    Arr.filter(Arr.fromIterable(map), ([, value]) => predicate(value)),
+  Array.forEach(
+    Array.filter(Array.fromIterable(map), ([, value]) => predicate(value)),
     ([key]) => void MutableHashMap.remove(map, key),
   );
 
@@ -176,10 +176,10 @@ export const memoryUserStore = (
 export const memoryUserUpdates = (
   users: MutableHashMap.MutableHashMap<string, Types.User>,
 ): Pick<typeof UserServiceStore.Service, "updateProfile" | "updateAttributes"> => {
-  const modify = (userId: string, f: (user: Types.User) => Types.User) =>
+  const modify = (userId: string, transform: (user: Types.User) => Types.User) =>
     Effect.sync(() =>
       Option.map(MutableHashMap.get(users, userId), (user) => {
-        const updated = f(user);
+        const updated = transform(user);
         MutableHashMap.set(users, userId, updated);
         return updated;
       }),
@@ -283,13 +283,13 @@ export const memorySessionStore = (
   // the decision and the write.
   createWithinLimit: (session, limit) =>
     Effect.sync(() => {
-      const held = Arr.filter(
-        Arr.fromIterable(MutableHashMap.values(sessions)),
+      const held = Array.filter(
+        Array.fromIterable(MutableHashMap.values(sessions)),
         (stored) => stored.userId === session.userId,
       );
       const outcome = planSessionLimit(held, limit);
       if (Option.isSome(outcome)) {
-        Arr.forEach(outcome.value, (evicted) => MutableHashMap.remove(sessions, evicted.id));
+        Array.forEach(outcome.value, (evicted) => MutableHashMap.remove(sessions, evicted.id));
         MutableHashMap.set(sessions, session.id, session);
       }
       return outcome;
@@ -334,7 +334,7 @@ export const memorySessionStore = (
     }),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(sessions)).filter(
+      Array.fromIterable(MutableHashMap.values(sessions)).filter(
         (session) => session.userId === userId,
       ),
     ),
@@ -353,7 +353,7 @@ export const memoryAuditStore = (
   checkpoints: Array<AuditCheckpoint> = [],
 ): typeof AuditStore.Service => ({
   append: (record) => Effect.sync(() => insertBySequence(records, record)),
-  head: Effect.sync(() => Arr.last(records)),
+  head: Effect.sync(() => Array.last(records)),
   records: (sequence, limit) => Effect.sync(() => afterSequence(records, sequence, limit)),
   appendCheckpoint: (checkpoint) =>
     Effect.sync(() => void insertBySequence(checkpoints, checkpoint)),
@@ -365,8 +365,8 @@ const insertBySequence = <A extends { readonly sequence: number }>(
   items: Array<A>,
   item: A,
 ): boolean => {
-  if (Arr.some(items, (stored) => stored.sequence === item.sequence)) return false;
-  const index = Arr.findFirstIndex(items, (stored) => stored.sequence > item.sequence);
+  if (Array.some(items, (stored) => stored.sequence === item.sequence)) return false;
+  const index = Array.findFirstIndex(items, (stored) => stored.sequence > item.sequence);
   items.splice(
     Option.getOrElse(index, () => items.length),
     0,
@@ -380,8 +380,8 @@ const afterSequence = <A extends { readonly sequence: number }>(
   sequence: number,
   limit: number,
 ): ReadonlyArray<A> =>
-  Arr.take(
-    Arr.filter(items, (item) => item.sequence > sequence),
+  Array.take(
+    Array.filter(items, (item) => item.sequence > sequence),
     limit,
   );
 
@@ -406,8 +406,8 @@ export const memoryAccountActivityStore = (
   lastSignIn: (userId) => Effect.sync(() => MutableHashMap.get(signIns, userId)),
   listIdle: ({ before, after, limit }) =>
     Effect.sync(() =>
-      Arr.sort(
-        Arr.filterMap(Arr.fromIterable(MutableHashMap.values(table.users)), (user) => {
+      Array.sort(
+        Array.filterMap(Array.fromIterable(MutableHashMap.values(table.users)), (user) => {
           const lastSignInAt = MutableHashMap.get(signIns, user.id);
           const used = Option.getOrElse(lastSignInAt, () => user.createdAt);
           return (after === undefined || user.id > after) && DateTime.isLessThan(used, before)
@@ -435,8 +435,8 @@ export const memoryClientCertificateStore = (
 ): typeof ClientCertificateStore.Service => ({
   create: (binding) =>
     Effect.suspend(() =>
-      Arr.some(
-        Arr.fromIterable(MutableHashMap.values(bindings)),
+      Array.some(
+        Array.fromIterable(MutableHashMap.values(bindings)),
         (held) => held.kind === binding.kind && held.value === binding.value,
       )
         ? Effect.fail(new Errors.AuthError({ message: "Certificate binding already exists" }))
@@ -444,22 +444,22 @@ export const memoryClientCertificateStore = (
     ),
   findByValue: (kind, value) =>
     Effect.sync(() =>
-      Arr.findFirst(
+      Array.findFirst(
         MutableHashMap.values(bindings),
         (held) => held.kind === kind && held.value === value,
       ),
     ),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.filter(
-        Arr.fromIterable(MutableHashMap.values(bindings)),
+      Array.filter(
+        Array.fromIterable(MutableHashMap.values(bindings)),
         (held) => held.userId === userId,
       ),
     ),
   delete: (id) => Effect.sync(() => void MutableHashMap.remove(bindings, id)),
   deleteByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(bindings))
+      Array.fromIterable(MutableHashMap.values(bindings))
         .filter((held) => held.userId === userId)
         .forEach((held) => MutableHashMap.remove(bindings, held.id)),
     ),
@@ -480,7 +480,9 @@ export const memoryApiKeyStore = (
   create: (key) => Effect.sync(() => (MutableHashMap.set(keys, key.id, key), key)),
   get: (id) => Effect.sync(() => MutableHashMap.get(keys, id)),
   getByHash: (keyHash) =>
-    Effect.sync(() => Arr.findFirst(MutableHashMap.values(keys), (key) => key.keyHash === keyHash)),
+    Effect.sync(() =>
+      Array.findFirst(MutableHashMap.values(keys), (key) => key.keyHash === keyHash),
+    ),
   update: (id, changes) =>
     Effect.sync(() => {
       const updated = Option.map(MutableHashMap.get(keys, id), (stored) =>
@@ -500,7 +502,7 @@ export const memoryApiKeyStore = (
   delete: (id) => Effect.sync(() => void MutableHashMap.remove(keys, id)),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.filter(Arr.fromIterable(MutableHashMap.values(keys)), (key) => key.userId === userId),
+      Array.filter(Array.fromIterable(MutableHashMap.values(keys)), (key) => key.userId === userId),
     ),
   deleteByUserId: (userId) =>
     Effect.sync(() => {
@@ -550,8 +552,8 @@ export const memoryCredentialStore = (
     Effect.sync(() => void MutableHashMap.remove(credentials, credentialId)),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.filter(
-        Arr.fromIterable(MutableHashMap.values(credentials)),
+      Array.filter(
+        Array.fromIterable(MutableHashMap.values(credentials)),
         (credential) => credential.userId === userId,
       ),
     ),
@@ -764,7 +766,7 @@ export const memoryRateLimitStore = (
  * @category constructors
  */
 export const memoryJwtKeyStore = (keys: Array<JwtKeyPair> = []): typeof JwtKeyStore.Service => ({
-  getActive: Effect.sync(() => Arr.findLast(keys, (pair) => pair.retiredAt === undefined)),
+  getActive: Effect.sync(() => Array.findLast(keys, (pair) => pair.retiredAt === undefined)),
   create: (pair) => Effect.sync(() => (keys.push(pair), pair)),
   list: Effect.sync(() => [...keys]),
   retire: (id, retiredAt) =>
@@ -877,13 +879,13 @@ export const memoryOAuthAccountStore = (
       Effect.sync(() => MutableHashMap.get(accounts, accountKey(provider, providerId))),
     getByUserId: (userId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(accounts)).filter(
+        Array.fromIterable(MutableHashMap.values(accounts)).filter(
           (account) => account.userId === userId,
         ),
       ),
     update: (account) =>
       Effect.sync(() => {
-        const stored = Arr.findFirst(
+        const stored = Array.findFirst(
           MutableHashMap.values(accounts),
           (candidate) => candidate.id === account.id,
         );
@@ -955,7 +957,7 @@ export const memoryOidcClientStore = (
       return client;
     }),
   delete: (clientId) => Effect.sync(() => void MutableHashMap.remove(clients, clientId)),
-  list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(clients))),
+  list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(clients))),
 });
 
 /**
@@ -1027,7 +1029,7 @@ export const memoryOidcConsentStore = (
       ),
     listByUserId: (userId) =>
       Effect.sync(() =>
-        Arr.filter(MutableHashMap.values(consents), (consent) => consent.userId === userId),
+        Array.filter(MutableHashMap.values(consents), (consent) => consent.userId === userId),
       ),
     delete: (userId, clientId) =>
       Effect.sync(() => void MutableHashMap.remove(consents, key(userId, clientId))),
@@ -1057,7 +1059,7 @@ export const memoryDeviceAuthorizationStore = (
   > = MutableHashMap.empty(),
 ): typeof DeviceAuthorizationStore.Service => {
   const byUserCode = (userCode: string) =>
-    Arr.findFirst(MutableHashMap.values(records), (r) => r.userCode === userCode);
+    Array.findFirst(MutableHashMap.values(records), (value) => value.userCode === userCode);
   return {
     create: (record) =>
       Effect.sync(() => {
@@ -1142,9 +1144,9 @@ export const memoryDualAuthorizationStore = (
     get: (id) => Effect.sync(() => MutableHashMap.get(requests, id)),
     listPending: (now) =>
       Effect.sync(() =>
-        Arr.sort(
-          Arr.filter(
-            Arr.fromIterable(MutableHashMap.values(requests)),
+        Array.sort(
+          Array.filter(
+            Array.fromIterable(MutableHashMap.values(requests)),
             (request) =>
               request.status === "pending" &&
               DateTime.isGreaterThanOrEqualTo(request.expiresAt, now),

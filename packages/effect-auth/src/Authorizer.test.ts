@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Entity from "./Entity.ts";
 import * as Condition from "./Condition.ts";
 import * as Policy from "./Policy.ts";
@@ -36,7 +36,7 @@ describe("memoryEntityResolver", () => {
         Entity.entity(org),
       ]);
       const result = yield* resolver.resolve([alice]);
-      const refs = result.map((e) => e.ref);
+      const refs = result.map((entry) => entry.ref);
       expect(refs).toContainEqual(alice);
       expect(refs).toContainEqual(team);
       expect(refs).toContainEqual(org);
@@ -48,25 +48,25 @@ describe("memoryEntityResolver", () => {
     Effect.gen(function* () {
       const resolver = Authorizer.memoryEntityResolver([Entity.entity(alice)]);
       const result = yield* resolver.resolve([alice, bob]);
-      expect(result.map((e) => e.ref)).toEqual([alice]);
+      expect(result.map((entry) => entry.ref)).toEqual([alice]);
     }),
   );
 
   it.effect("handles a cyclic parent hierarchy without hanging", () =>
     Effect.gen(function* () {
-      const a = Entity.ref("Group", "a");
-      const b = Entity.ref("Group", "b");
+      const firstRefResult = Entity.ref("Group", "a");
+      const secondRefResult = Entity.ref("Group", "b");
       const resolver = Authorizer.memoryEntityResolver([
-        Entity.entity(a, { parents: [b] }),
-        Entity.entity(b, { parents: [a] }),
+        Entity.entity(firstRefResult, { parents: [secondRefResult] }),
+        Entity.entity(secondRefResult, { parents: [firstRefResult] }),
       ]);
-      const result = yield* resolver.resolve([a]);
+      const result = yield* resolver.resolve([firstRefResult]);
       expect(
-        Arr.sort(
-          result.map((e) => e.ref),
+        Array.sort(
+          result.map((entry) => entry.ref),
           Order.mapInput(Order.String, (ref: Entity.EntityRef) => ref.id),
         ),
-      ).toEqual([a, b]);
+      ).toEqual([firstRefResult, secondRefResult]);
     }),
   );
 });
@@ -180,6 +180,7 @@ describe("Authorizer", () => {
           const denied = yield* authorizer
             .check({ action: readDoc, resource: doc1 })
             .pipe(Authorizer.CurrentPrincipal.provide(bob));
+
           return { allowed, denied };
         }),
         layer,
@@ -234,6 +235,7 @@ describe("Authorizer", () => {
           const deniedForNonAdmin = yield* authorizer
             .check({ action: readDoc, resource: doc1 })
             .pipe(Authorizer.CurrentPrincipal.provide(bob));
+
           return { allowedForAdmin, deniedForNonAdmin };
         }),
         layer,
@@ -323,6 +325,7 @@ describe("Authorizer", () => {
             const denied = yield* authorizer
               .check({ action: readDoc, resource: doc1, context: { mfa: false } })
               .pipe(Authorizer.CurrentPrincipal.provide(alice));
+
             return { allowed, denied };
           }),
           layer,
@@ -511,6 +514,7 @@ describe("Authorizer + CurrentAuthentication", () => {
             Option.some({ at: provedAt, methods: ["passkey", "totp"] }),
           ),
         );
+
         return { at: provedAt, request: built };
       }).pipe(Authorizer.CurrentPrincipal.provide(alice));
       expect(request.context["authenticationMethods"]).toEqual(["passkey", "totp"]);
@@ -572,6 +576,7 @@ describe("Authorizer + PolicyStore", () => {
           const aliceAllowed = yield* authorizer
             .check({ action: readDoc, resource: doc1 })
             .pipe(Authorizer.CurrentPrincipal.provide(alice));
+
           // The stored forbid overrides a static allow-all permit.
           return { bobAllowed, aliceAllowed };
         }),
@@ -598,6 +603,7 @@ describe("Authorizer + PolicyStore", () => {
           const denied = yield* check;
           yield* store.deletePolicy("stored-deny-delete");
           const allowedAfterDelete = yield* check;
+
           return { denied, allowedAfterDelete };
         }),
         authorizerLayer,

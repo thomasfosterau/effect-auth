@@ -55,7 +55,7 @@ describe("Http.make over WorkOS", () => {
       expect(session?.user.id).toBe(signedIn.user?.id);
 
       const refreshes = () =>
-        fake.calls.filter((c) => c.body?.grant_type === "refresh_token").length;
+        fake.calls.filter((call) => call.body?.grant_type === "refresh_token").length;
       expect(refreshes()).toBe(0);
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2_100)));
       const before = responses.length;

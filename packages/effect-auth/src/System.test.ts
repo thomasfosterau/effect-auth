@@ -5,9 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Condition from "./Condition.ts";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
@@ -180,7 +180,7 @@ describe("a system principal is denied by default", () => {
       expect(failure._tag).toBe("Failure");
       assert(Result.isFailure(failure));
       expect(failure.failure._tag).toBe("AuthorizationDeniedError");
-      assert(P.isTagged(failure.failure, "AuthorizationDeniedError"));
+      assert(Predicate.isTagged(failure.failure, "AuthorizationDeniedError"));
       expect(failure.failure.message).toContain('System::"billing-cron"');
       expect(failure.failure.message).toContain("default-deny");
       expect(failure.failure.decision.determining).toEqual([]);
@@ -466,7 +466,7 @@ const allowedActions = async (
   context: Readonly<Record<string, Entity.AttributeValue>> = {},
 ): Promise<ReadonlyArray<string>> => {
   const allowed: string[] = [];
-  await Arr.reduce(everyAction, Promise.resolve(), async (previous, action) => {
+  await Array.reduce(everyAction, Promise.resolve(), async (previous, action) => {
     await previous;
     if (
       await Effect.runPromise(decideAs(principal, policies, action, resource, resolved, context))
@@ -498,7 +498,7 @@ describe("a system principal is denied under every library policy set with no gr
   it("OwnedAccess.policies: no action on a public, followers, private or draft row", async () => {
     // Every arm's condition holds for the system principal: the row is public,
     // it is the owner, it holds the viewPrivate rung, and it follows the owner.
-    await Arr.reduce(
+    await Array.reduce(
       [
         ["public", false],
         ["followers", false],

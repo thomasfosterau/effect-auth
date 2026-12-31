@@ -9,9 +9,9 @@
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Errors from "./Errors.ts";
 
@@ -108,7 +108,7 @@ export type Session = typeof Session.Type;
  * ```
  */
 export const isImpersonationSession = (session: Session): boolean =>
-  P.isString(session.attributes["impersonatedBy"]);
+  Predicate.isString(session.attributes["impersonatedBy"]);
 
 /**
  * The session attribute recording how the session was issued: `"machine"`
@@ -247,8 +247,11 @@ export const sessionAuthentication = (session: Session): SessionAuthentication =
   const at = session.attributes[AUTHENTICATED_AT_ATTRIBUTE];
   const methods = session.attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
   return {
-    at: P.isNumber(at) && Number.isFinite(at) ? at : DateTime.toEpochMillis(session.createdAt),
-    methods: Arr.isArray(methods) ? methods.filter(P.isString) : [],
+    at:
+      Predicate.isNumber(at) && Number.isFinite(at)
+        ? at
+        : DateTime.toEpochMillis(session.createdAt),
+    methods: Array.isArray(methods) ? methods.filter(Predicate.isString) : [],
   };
 };
 

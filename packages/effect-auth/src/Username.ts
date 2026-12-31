@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { stampAuthentication } from "./Reauthentication.ts";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Errors from "./Errors.ts";
 import {
   answeredByStandIn,
@@ -199,6 +199,7 @@ const make = (
         if (config.usernameValidator !== undefined) {
           yield* config.usernameValidator(trimmed);
         }
+
         return normalizeUsername(trimmed);
       });
 
@@ -365,7 +366,7 @@ const make = (
         // Replace any previous username identifier, then claim the new one.
         const current = yield* identifiers.listByUser(userId);
         yield* Effect.forEach(
-          Arr.filter(current, (id) => id.type === "username"),
+          Array.filter(current, (id) => id.type === "username"),
           (id) => identifiers.delete(id.id),
           { concurrency: 1, discard: true },
         );

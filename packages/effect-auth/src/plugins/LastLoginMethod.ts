@@ -23,6 +23,7 @@ import * as Hooks from "../Hooks.ts";
 export const LastLoginMethodPlugin = Hooks.makePlugin(
   Effect.gen(function* () {
     const sessionManager = yield* SessionService;
+
     const record = (result: AuthResult) =>
       result.session !== undefined && result.method !== undefined
         ? sessionManager

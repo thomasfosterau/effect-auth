@@ -10,8 +10,8 @@ import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import { type Digest, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import type { AuthError } from "./Errors.ts";
@@ -134,7 +134,7 @@ interface SignInCore<E> {
 /** The email the provider vouches for, if any. */
 const attestedEmail = (claims: Types.JsonObject): Option.Option<string> => {
   const email = claims["email"];
-  return P.isString(email) && Str.isNonEmpty(email) && claims["email_verified"] === true
+  return Predicate.isString(email) && String.isNonEmpty(email) && claims["email_verified"] === true
     ? Option.some(normalizeEmail(email))
     : Option.none();
 };
@@ -174,6 +174,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
       if (DateTime.isGreaterThan(yield* DateTime.now, spent.value.value.expiresAt)) {
         return yield* Effect.fail(refuse("nonce-expired", "Nonce has expired"));
       }
+
       return undefined;
     });
 
@@ -200,6 +201,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
       const link = yield* store.get(provider, subject);
       if (Option.isNone(link)) return Option.none<Types.User>();
       const user = yield* users.get(link.value.userId);
+
       return Option.isSome(user) ? user : yield* Effect.fail(unavailable());
     });
 
@@ -216,12 +218,13 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
         email,
         (identifier) =>
           userStore.createUser({
-            ...(P.isString(name) && { name }),
-            ...(P.isString(picture) && { image: picture }),
+            ...(Predicate.isString(name) && { name }),
+            ...(Predicate.isString(picture) && { image: picture }),
             identifier,
           }),
         () => refuse("email-in-use", "This email is already in use"),
       );
+
       return { user, isNewUser: Option.isNone(found) };
     });
 
@@ -237,7 +240,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
       claims: Types.JsonObject,
     ) {
       const subject = claims["sub"];
-      if (!P.isString(subject) || Str.isEmpty(subject)) {
+      if (!Predicate.isString(subject) || String.isEmpty(subject)) {
         return yield* Effect.fail(refuse("token-invalid", "id_token has no sub"));
       }
       const linked = yield* linkedUser(store, provider, subject);
@@ -251,6 +254,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
         userId: named.user.id,
         email,
       });
+
       return named;
     });
 
@@ -261,6 +265,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
         );
         const expiresAt = DateTime.add(yield* DateTime.now, { milliseconds: nonceTtlMs });
         yield* nonceStore.create(yield* hashNonce(nonce), expiresAt);
+
         return nonce;
       }),
       signIn: Effect.fnUntraced(function* (issuer: TokenIssuer, token: string, nonce: string) {
@@ -270,6 +275,7 @@ export const make = <E>(options: Options<E>): Effect.Effect<SignInCore<E>, never
           ? Effect.flatMap(requireEmail(claims), (email) => userByEmail(claims, email))
           : userBySubject(links, issuer.id, claims);
         const issued = yield* sessionOrChallenge(sessions, checkSecondFactor, user, options.method);
+
         return { user, ...issued, isNewUser, claims } satisfies SignInResult;
       }),
     };

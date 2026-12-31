@@ -1,5 +1,5 @@
 /** The identity provider's FedCM endpoints and login status, over the HTTP handler. */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Schema from "effect/Schema";
@@ -306,7 +306,7 @@ describe("FedCM login status", () => {
     Effect.gen(function* () {
       const { fedcm, resource, server, signUp, signUpAs } = setup({}, { multiSession: {} });
       yield* signUp;
-      const [ada = ""] = Arr.fromIterable(MutableHashMap.keys(server.sessions));
+      const [ada = ""] = Array.fromIterable(MutableHashMap.keys(server.sessions));
       yield* signUpAs("bob@example.com", "Bob");
       const offered = Effect.map(
         Effect.flatMap(fedcm("/fedcm/accounts"), accountsOf),

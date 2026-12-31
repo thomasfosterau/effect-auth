@@ -5,13 +5,13 @@
  * through them. Reads stay the plain SQL of the other store modules.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -123,18 +123,18 @@ const model = <
 
   const where = (lookup: Auth.Domain.Records.Where<State, Lookup>) =>
     and(
-      ...Arr.map(Struct.keys(lookup), (field) => {
+      ...Array.map(Struct.keys(lookup), (field) => {
         const column = columnOf(table, field);
         const wanted = lookup[field];
-        return Arr.isArray(wanted) ? inArray(column, wanted) : eq(column, wanted);
+        return Array.isArray(wanted) ? inArray(column, wanted) : eq(column, wanted);
       }),
     );
 
   /** The model's name for the constraint a write broke, whatever its index is called. */
   const violated = (cause: UniqueViolation) =>
     Option.map(
-      Arr.findFirst(R.toEntries(unique), ([, fields]) =>
-        Arr.every(fields, (field) => cause.columns.includes(columnOf(table, field).name)),
+      Array.findFirst(Record.toEntries(unique), ([, fields]) =>
+        Array.every(fields, (field) => cause.columns.includes(columnOf(table, field).name)),
       ),
       ([constraint]) => constraint,
     );
@@ -165,8 +165,8 @@ const model = <
       ).pipe(
         Effect.map((rows) =>
           Option.zipWith(
-            Arr.head(toStates(rows)),
-            Arr.head(rowsAs<{ readonly version: number }>()(rows)),
+            Array.head(toStates(rows)),
+            Array.head(rowsAs<{ readonly version: number }>()(rows)),
             (state, row) => ({ state, version: BigInt(row.version) }),
           ),
         ),
@@ -199,7 +199,8 @@ const model = <
           ),
           writeFailure(key),
         );
-        return Arr.isReadonlyArrayNonEmpty(written)
+
+        return Array.isReadonlyArrayNonEmpty(written)
           ? next
           : yield* new VersionConflict({ aggregate: aggregate.name, id: key });
       }),
@@ -217,7 +218,7 @@ const model = <
               db.deleteFrom(table).where(where(lookup)).returning({ id, version }).asEffect(),
             ).pipe(
               Effect.map((rows) =>
-                Arr.map(
+                Array.map(
                   rowsAs<{ readonly id: string; readonly version: number }>()(rows),
                   (row) => ({ id: row.id, version: BigInt(row.version) }),
                 ),
@@ -234,7 +235,7 @@ const userRows = (tables: Portable.Tables): Rows<Auth.Types.User> => {
   return {
     table: users.table,
     columns: selection(users),
-    toStates: (rows) => Arr.map(rowsAs<UserRow>()(rows), toUser),
+    toStates: (rows) => Array.map(rowsAs<UserRow>()(rows), toUser),
     toValues: (user) =>
       writeValues(users, {
         id: user.id,
@@ -252,7 +253,7 @@ const apiKeyRows = (tables: Portable.Tables): Rows<Auth.ApiKey.ApiKey> => {
   return {
     table: schema.table,
     columns: schema.columns,
-    toStates: (rows) => Arr.map(rowsAs<ApiKeyRow>()(rows), toApiKey),
+    toStates: (rows) => Array.map(rowsAs<ApiKeyRow>()(rows), toApiKey),
     toValues: (key) =>
       writeValues(schema, { id: key.id, createdAt: key.createdAt, ...mutableValues(key) }),
   };
@@ -317,13 +318,13 @@ export const backendLayer = (
     Layer.effectContext(
       Effect.map(OrmDatabase, (handle) => {
         const recordsEvents = options?.outbox !== undefined;
-        const D = Auth.Domain;
+        const domain = Auth.Domain;
         return Context.make(Transaction, { atomically: atomically(handle) }).pipe(
-          Context.merge(model(D.User, userRows(tables), handle, recordsEvents)),
-          Context.merge(model(D.ApiKey, apiKeyRows(tables), handle, recordsEvents)),
+          Context.merge(model(domain.User, userRows(tables), handle, recordsEvents)),
+          Context.merge(model(domain.ApiKey, apiKeyRows(tables), handle, recordsEvents)),
           Context.merge(
             model(
-              D.Organization,
+              domain.Organization,
               recordRows<Auth.Organization.Organization>(
                 tables.organizations,
                 organizationFields,
@@ -335,7 +336,7 @@ export const backendLayer = (
           ),
           Context.merge(
             model(
-              D.Membership,
+              domain.Membership,
               recordRows<Auth.Organization.Member>(
                 tables.organizationMembers,
                 memberFields,
@@ -347,7 +348,7 @@ export const backendLayer = (
           ),
           Context.merge(
             model(
-              D.Invitation,
+              domain.Invitation,
               recordRows<Auth.Organization.Invitation>(
                 tables.organizationInvitations,
                 invitationFields,
@@ -359,7 +360,7 @@ export const backendLayer = (
           ),
           Context.merge(
             model(
-              D.Team,
+              domain.Team,
               recordRows<Auth.Organization.Team>(tables.teams, teamFields),
               handle,
               recordsEvents,
@@ -367,7 +368,7 @@ export const backendLayer = (
           ),
           Context.merge(
             model(
-              D.TeamMembership,
+              domain.TeamMembership,
               recordRows<Auth.Organization.TeamMember>(tables.teamMembers, teamMemberFields),
               handle,
               recordsEvents,
@@ -375,7 +376,7 @@ export const backendLayer = (
           ),
           Context.merge(
             model(
-              D.OrganizationRole,
+              domain.OrganizationRole,
               recordRows<Auth.Organization.OrgRole>(tables.organizationRoles, orgRoleFields),
               handle,
               recordsEvents,
@@ -445,6 +446,7 @@ const apiKeyStore = (tables: Portable.Tables) =>
     Effect.gen(function* () {
       const rows = yield* ApiKeyStore.make(tables, { versionColumn: tables.apiKeys.version });
       const writes = yield* Auth.Domain.makeApiKeyStore();
+
       return {
         ...rows,
         ...Struct.pick(writes, ["create", "update", "delete", "deleteByUserId"]),
@@ -459,6 +461,7 @@ const organizationStore = (tables: Portable.Tables) =>
       const handle = yield* OrmDatabase;
       const rows = yield* OrganizationStores.makeOrganizationStore(tables);
       const writes = yield* Auth.Domain.makeOrganizationStore();
+
       const domains = tables.organizationDomains;
       return Auth.Organization.organizationStores({
         ...rows,

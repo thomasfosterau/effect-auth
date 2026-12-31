@@ -9,7 +9,7 @@ import { assert } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
 /** The success of `result`; a failure fails the test with its message. */
@@ -42,8 +42,8 @@ export const expectFailTag = <A, E>(exit: Exit.Exit<A, E>, tag: string): E => {
     `expected a typed failure tagged ${tag}, got a defect:\n${Cause.pretty(exit.cause)}`,
   );
   assert(
-    P.hasProperty(failure.value, "_tag") && failure.value._tag === tag,
-    `expected failure tagged ${tag}, got ${String(P.hasProperty(failure.value, "_tag") ? failure.value._tag : "no _tag")}`,
+    Predicate.hasProperty(failure.value, "_tag") && failure.value._tag === tag,
+    `expected failure tagged ${tag}, got ${String(Predicate.hasProperty(failure.value, "_tag") ? failure.value._tag : "no _tag")}`,
   );
   return failure.value;
 };
@@ -55,8 +55,8 @@ export const expectFailTag = <A, E>(exit: Exit.Exit<A, E>, tag: string): E => {
 export const expectFailTagResult = <A, E>(result: Result.Result<A, E>, tag: string): E => {
   assert(Result.isFailure(result), "expected a failure, got a success");
   assert(
-    P.hasProperty(result.failure, "_tag") && result.failure._tag === tag,
-    `expected failure tagged ${tag}, got ${String(P.hasProperty(result.failure, "_tag") ? result.failure._tag : "no _tag")}`,
+    Predicate.hasProperty(result.failure, "_tag") && result.failure._tag === tag,
+    `expected failure tagged ${tag}, got ${String(Predicate.hasProperty(result.failure, "_tag") ? result.failure._tag : "no _tag")}`,
   );
   return result.failure;
 };
@@ -74,7 +74,7 @@ export const expectDieTag = <A, E>(exit: Exit.Exit<A, E>, tag: string): void => 
   );
   const defect = die.success.defect;
   assert(
-    P.hasProperty(defect, "_tag") && defect._tag === tag,
-    `expected defect tagged ${tag}, got ${String(P.hasProperty(defect, "_tag") ? defect._tag : "no _tag")}`,
+    Predicate.hasProperty(defect, "_tag") && defect._tag === tag,
+    `expected defect tagged ${tag}, got ${String(Predicate.hasProperty(defect, "_tag") ? defect._tag : "no _tag")}`,
   );
 };

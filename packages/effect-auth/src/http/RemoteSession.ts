@@ -9,10 +9,10 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import type { ApiKey } from "../ApiKey.ts";
@@ -105,7 +105,7 @@ const unreadAnswer = <A>(
 const asFetch =
   (fetcher: FetcherLike) =>
   (request: Request): Promise<Response> =>
-    P.isFunction(fetcher) ? fetcher(request) : fetcher.fetch(request);
+    Predicate.isFunction(fetcher) ? fetcher(request) : fetcher.fetch(request);
 
 const asWebRequest = (...[input, init]: Parameters<typeof globalThis.fetch>): Request =>
   input instanceof Request && init === undefined ? input : new Request(input, init);
@@ -257,7 +257,7 @@ export const forwardedHeaders = (inbound: Request | Headers, policy?: HeaderPoli
     const value = source.get(name);
     if (value !== null) out.set(name, value);
   });
-  R.toEntries(policy?.set ?? {}).forEach(([name, value]) => out.set(name, value));
+  Record.toEntries(policy?.set ?? {}).forEach(([name, value]) => out.set(name, value));
   return out;
 };
 
@@ -348,25 +348,29 @@ export const fromApiKeyDocument = (
 ): Option.Option<{ readonly apiKey: RemoteApiKey; readonly user: Types.User }> => {
   const key = document.data;
   const userId = key.relationships?.user.data.id;
-  const a = key.attributes;
+  const attributes = key.attributes;
   return Option.map(
-    Arr.findFirst(document.included ?? [], (resource) => resource.id === userId),
+    Array.findFirst(document.included ?? [], (resource) => resource.id === userId),
     (user) => ({
       apiKey: {
         id: key.id,
         userId: user.id,
-        ...(a.name !== undefined && { name: a.name }),
-        ...(a.prefix !== undefined && { prefix: a.prefix }),
-        start: a.start,
-        enabled: a.enabled,
-        ...(a.expiresAt !== undefined && { expiresAt: DateTime.makeUnsafe(a.expiresAt) }),
-        ...(a.lastUsedAt !== undefined && { lastUsedAt: DateTime.makeUnsafe(a.lastUsedAt) }),
-        ...(a.permissions !== undefined && { permissions: a.permissions }),
-        metadata: a.metadata,
-        ...(a.remaining !== undefined && { remaining: a.remaining }),
-        ...(a.rateLimit !== undefined && { rateLimit: a.rateLimit }),
-        createdAt: DateTime.makeUnsafe(a.createdAt),
-        updatedAt: DateTime.makeUnsafe(a.updatedAt),
+        ...(attributes.name !== undefined && { name: attributes.name }),
+        ...(attributes.prefix !== undefined && { prefix: attributes.prefix }),
+        start: attributes.start,
+        enabled: attributes.enabled,
+        ...(attributes.expiresAt !== undefined && {
+          expiresAt: DateTime.makeUnsafe(attributes.expiresAt),
+        }),
+        ...(attributes.lastUsedAt !== undefined && {
+          lastUsedAt: DateTime.makeUnsafe(attributes.lastUsedAt),
+        }),
+        ...(attributes.permissions !== undefined && { permissions: attributes.permissions }),
+        metadata: attributes.metadata,
+        ...(attributes.remaining !== undefined && { remaining: attributes.remaining }),
+        ...(attributes.rateLimit !== undefined && { rateLimit: attributes.rateLimit }),
+        createdAt: DateTime.makeUnsafe(attributes.createdAt),
+        updatedAt: DateTime.makeUnsafe(attributes.updatedAt),
       },
       user: fromUserResource(user),
     }),
@@ -403,7 +407,7 @@ export const fromSessionDocument = (
   const session = document.data;
   const userId = session.relationships?.user.data.id;
   return Option.map(
-    Arr.findFirst(document.included ?? [], (resource) => resource.id === userId),
+    Array.findFirst(document.included ?? [], (resource) => resource.id === userId),
     (user): Types.SessionWithUser => ({
       session: {
         id: session.id,
@@ -751,7 +755,7 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
       // for the session instead of the key.
       const headers = outboundHeaders(request, context);
       headers.delete("cookie");
-      if (!Arr.some(apiKeyHeaders, (name) => name.toLowerCase() === "authorization")) {
+      if (!Array.some(apiKeyHeaders, (name) => name.toLowerCase() === "authorization")) {
         headers.delete("authorization");
       }
       headers.set("accept", MEDIA_TYPE);
@@ -864,7 +868,7 @@ export const relayResponse = (
   inbound: SessionResolution.CredentialPresence,
 ): Response => {
   const cookies = upstream.headers.getSetCookie();
-  if (Arr.isReadonlyArrayEmpty(cookies)) return upstream;
+  if (Array.isReadonlyArrayEmpty(cookies)) return upstream;
 
   // A key- or token-bearing caller is not a browser. The mixed case — a
   // request carrying both a cookie and a key or token — is excluded too: the
@@ -1102,7 +1106,7 @@ export const resolveAtEdgeFailOpen = (
  * @category constructors
  */
 export const withSetCookie = (response: Response, setCookie: ReadonlyArray<string>): Response => {
-  if (Arr.isReadonlyArrayEmpty(setCookie)) return response;
+  if (Array.isReadonlyArrayEmpty(setCookie)) return response;
   const headers = new Headers(response.headers);
   setCookie.forEach((cookie) => headers.append("set-cookie", cookie));
   return noStoreWithSetCookie(

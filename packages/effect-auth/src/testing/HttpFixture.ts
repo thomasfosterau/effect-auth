@@ -9,9 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as HttpServer from "../http/HttpServer.ts";
 import * as Password from "../password/Password.ts";
@@ -288,7 +288,7 @@ export const makeFixture = (
       }),
     listByUserId: (userId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter(
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
           (session) => session.userId === userId,
         ),
       ),
@@ -349,19 +349,19 @@ export const makeFixture = (
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(verifications, token)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(verifications, (v, token) => {
-          if (v.userId === userId) MutableHashMap.remove(verifications, token);
+        MutableHashMap.forEach(verifications, (verification, token) => {
+          if (verification.userId === userId) MutableHashMap.remove(verifications, token);
         });
       }),
     getLatestByUserId: (userId) =>
       Effect.sync(() => {
         let latest = Option.none<EmailVerification>();
-        MutableHashMap.forEach(verifications, (v) => {
+        MutableHashMap.forEach(verifications, (verification) => {
           if (
-            v.userId === userId &&
-            !Option.exists(latest, (held) => held.createdAt >= v.createdAt)
+            verification.userId === userId &&
+            !Option.exists(latest, (held) => held.createdAt >= verification.createdAt)
           ) {
-            latest = Option.some(v);
+            latest = Option.some(verification);
           }
         });
         return latest;
@@ -470,7 +470,7 @@ export const makeFixture = (
       }),
     getByEmail: (email) =>
       Effect.sync(() => {
-        return Arr.findFirst(MutableHashMap.values(magicLinks), (link) => link.email === email);
+        return Array.findFirst(MutableHashMap.values(magicLinks), (link) => link.email === email);
       }),
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(magicLinks, token)),
     deleteByEmail: (email) =>
@@ -567,8 +567,8 @@ export const makeFixture = (
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(accountTokens, token)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(accountTokens, (rec, t) => {
-          if (rec.userId === userId) MutableHashMap.remove(accountTokens, t);
+        MutableHashMap.forEach(accountTokens, (rec, text) => {
+          if (rec.userId === userId) MutableHashMap.remove(accountTokens, text);
         });
       }),
   };
@@ -749,7 +749,7 @@ export const makeFixture = (
     seedUnverifiedEmailUser,
     verifyAddress,
     sessionStoreReads: () => sessionStoreReads,
-    verificationRecords: () => Arr.fromIterable(MutableHashMap.values(verifications)),
+    verificationRecords: () => Array.fromIterable(MutableHashMap.values(verifications)),
     userExists: (userId) => MutableHashMap.has(usersById, userId),
     clearPasswords: () => MutableHashMap.clear(passwordHashes),
     editSessions: (edit) =>
@@ -963,7 +963,7 @@ export const deleteRequest = (path: string, headers: Record<string, string> = {}
   new Request(`http://test${path}`, { method: "DELETE", headers });
 
 export const firstValue = <A>(values: ReadonlyArray<A>): A =>
-  Option.match(Arr.head(values), {
+  Option.match(Array.head(values), {
     onNone: () => assert.fail("expected at least one value"),
     onSome: (value) => value,
   });
@@ -1074,7 +1074,7 @@ export const authRequest = (
   headers: Record<string, string> = {},
 ): Request => {
   const { rememberMe, token, ...rest } = fields;
-  const id = P.isString(token) ? token : "";
+  const id = Predicate.isString(token) ? token : "";
   const signIn = (credential: { readonly [key: string]: Schema.Json }) =>
     writeRequest(
       "POST",
@@ -1239,7 +1239,7 @@ export const previousTotpFor = (secret: string) =>
 /** Everything a caller can observe of a response. */
 export const observe = async (response: Response) => ({
   status: response.status,
-  headers: Array.from(response.headers.entries()),
+  headers: globalThis.Array.from(response.headers.entries()),
   body: await response.text(),
 });
 
@@ -1248,7 +1248,7 @@ export const inSequence = <A>(
   items: ReadonlyArray<A>,
   step: (item: A) => Promise<void>,
 ): Promise<void> =>
-  Arr.reduce(items, Promise.resolve(), async (previous, item) => {
+  Array.reduce(items, Promise.resolve(), async (previous, item) => {
     await previous;
     await step(item);
   });

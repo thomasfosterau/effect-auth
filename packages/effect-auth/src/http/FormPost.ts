@@ -2,8 +2,8 @@
  * The page that posts an OAuth authorization response to the client (OAuth 2.0
  * Form Post Response Mode). Internal to the HTTP tier.
  */
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { HttpServerResponse } from "effect/http";
 import type { OidcFormPost } from "../OidcResponseTypes.ts";
 import { escapeHtml } from "./Html.ts";
@@ -17,8 +17,8 @@ export const formPostResponse = ({
   action,
   fields,
 }: OidcFormPost): HttpServerResponse.HttpServerResponse => {
-  const inputs = Arr.map(
-    R.toEntries(fields),
+  const inputs = Array.map(
+    Record.toEntries(fields),
     ([name, value]) =>
       `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`,
   ).join("");

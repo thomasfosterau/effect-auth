@@ -125,6 +125,7 @@ export const makeAppWriter = (
         try: () => insertUser(toRow(id, DateTime.toDateUtc(now), input.identifier)),
         catch: (cause) => new Auth.Errors.AuthError({ message: "insert into users failed", cause }),
       });
+
       const user: Auth.Types.User = { id, createdAt: now, updatedAt: now, attributes: {} };
       MutableHashMap.set(users, id, user);
       return { user, created: true };
@@ -146,11 +147,11 @@ export const makeAppWriter = (
   };
 
   /**
-   * Run `f` against an `EmailPasswordService` over the ambient identifier store,
+   * Run `transform` against an `EmailPasswordService` over the ambient identifier store,
    * passed through `wrap` when given (to stage a concurrent sign-up).
    */
   const withService = <A, E>(
-    f: (service: typeof Email.EmailPasswordService.Service) => Effect.Effect<A, E>,
+    transform: (service: typeof Email.EmailPasswordService.Service) => Effect.Effect<A, E>,
     wrap?: (
       store: typeof Auth.Identifier.IdentifierStore.Service,
     ) => typeof Auth.Identifier.IdentifierStore.Service,
@@ -175,7 +176,7 @@ export const makeAppWriter = (
         ),
       );
       return yield* Effect.gen(function* () {
-        return yield* f(yield* Email.EmailPasswordService);
+        return yield* transform(yield* Email.EmailPasswordService);
       }).pipe(Effect.provide(layer));
     });
 
@@ -204,6 +205,7 @@ export const signUpContract = (label: string, nullable: boolean, harness: SignUp
           Effect.gen(function* () {
             const signUpResult = yield* service.signUp({ email: ADA, password: PASSWORD });
             const signInResult = yield* service.signIn({ email: ADA, password: PASSWORD });
+
             return { signedUp: signUpResult, signedIn: signInResult };
           }),
         ),
@@ -300,6 +302,7 @@ export const signUpContract = (label: string, nullable: boolean, harness: SignUp
             const attacker = yield* Effect.flip(
               service.signIn({ email: ADA, password: "attacker password" }),
             );
+
             return { own, attacker };
           }),
         ),
@@ -320,6 +323,7 @@ export const signUpContract = (label: string, nullable: boolean, harness: SignUp
       const { flagged, dropped } = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
+
           const verified = { type: "email", verified: true, verifiedAt } as const;
           return {
             flagged: yield* Auth.UserStore.createUserWithIdentifier(
@@ -358,6 +362,7 @@ export const signUpContract = (label: string, nullable: boolean, harness: SignUp
             Effect.gen(function* () {
               const signUpResult = yield* service.signUp({ email: ADA, password: PASSWORD });
               const signInResult = yield* service.signIn({ email: ADA, password: PASSWORD });
+
               return { signedUp: signUpResult, signedIn: signInResult };
             }),
           ),

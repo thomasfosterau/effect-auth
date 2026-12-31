@@ -15,9 +15,9 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
@@ -492,13 +492,13 @@ const browserHolds = (
     ? Effect.succeed(false)
     : Effect.zipWith(digest(browserState.value), digest(requestState), constantTimeHashEqual);
 
-/** `provider` with its OIDC client secret passed through `f`; a SAML connection as it is. */
+/** `provider` with its OIDC client secret passed through `transform`; a SAML connection as it is. */
 const mapClientSecret = (
   provider: SsoProvider,
-  f: (secret: string, row: string) => Effect.Effect<string, AuthError>,
+  transform: (secret: string, row: string) => Effect.Effect<string, AuthError>,
 ): Effect.Effect<SsoProvider, AuthError> =>
   provider.protocol === "oidc"
-    ? Effect.map(f(provider.clientSecret, provider.id), (clientSecret) => ({
+    ? Effect.map(transform(provider.clientSecret, provider.id), (clientSecret) => ({
         ...provider,
         clientSecret,
       }))
@@ -630,7 +630,7 @@ const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
 const checkPinnedCertificates = Effect.fn("SsoService.checkPinnedCertificates")(function* (
   idpCertificates: ReadonlyArray<string>,
 ) {
-  if (Arr.isReadonlyArrayEmpty(idpCertificates)) {
+  if (Array.isReadonlyArrayEmpty(idpCertificates)) {
     return yield* new SsoError({
       code: ErrorCode.SSO_CONFIGURATION_INVALID,
       message:
@@ -638,7 +638,8 @@ const checkPinnedCertificates = Effect.fn("SsoService.checkPinnedCertificates")(
     });
   }
   const { refusals } = assessPinnedCertificates(idpCertificates, yield* Clock.currentTimeMillis);
-  return Arr.isReadonlyArrayNonEmpty(refusals)
+
+  return Array.isReadonlyArrayNonEmpty(refusals)
     ? yield* new SsoError({
         code: ErrorCode.SSO_CONFIGURATION_INVALID,
         message: refusals.join("; "),
@@ -731,6 +732,7 @@ const checkLogoutEndpoints = Effect.fn("SsoService.checkLogoutEndpoints")(functi
       message: problem.value,
     });
   }
+
   return undefined;
 });
 
@@ -742,7 +744,7 @@ const applyProviderUpdate = Effect.fn("SsoService.applyProviderUpdate")(function
   signing?: SamlSpSigning,
 ) {
   if (provider.protocol === "oidc") {
-    const refused = Arr.findFirst(
+    const refused = Array.findFirst(
       ["idpCertificates", "sloUrl", "spSloUrl"] as const,
       (field) => input[field] !== undefined,
     );
@@ -764,6 +766,7 @@ const applyProviderUpdate = Effect.fn("SsoService.applyProviderUpdate")(function
   }
   if (input.idpCertificates !== undefined) yield* checkPinnedCertificates(input.idpCertificates);
   yield* checkLogoutEndpoints(input, urlPolicy, signing);
+
   return {
     ...provider,
     ...(input.idpCertificates !== undefined && { idpCertificates: input.idpCertificates }),
@@ -898,6 +901,7 @@ export const make = (
           message: "SAML support is not installed: provide a SamlReplayStore layer",
         });
       }
+
       return { verifier: verifier.value, replay: replay.value };
     });
 
@@ -947,6 +951,7 @@ export const make = (
             message: "SAML response answers a sign-in this browser did not start",
           });
         }
+
         return pending;
       });
 
@@ -967,6 +972,7 @@ export const make = (
             message: `SSO provider "${providerId}" is an OIDC connection, not a SAML one`,
           });
         }
+
         return provider;
       });
 
@@ -988,10 +994,10 @@ export const make = (
       const owned = yield* identifiers.listByUser(userId);
       // The sign-in address is IdP-attested; the rest must carry their own
       // proof, or a self-asserted alias would be a free ticket into a tenant.
-      const proven = Arr.dedupe([
+      const proven = Array.dedupe([
         signInEmail,
-        ...Arr.map(
-          Arr.filter(owned, (identifier) => identifier.type === "email" && identifier.verified),
+        ...Array.map(
+          Array.filter(owned, (identifier) => identifier.type === "email" && identifier.verified),
           (identifier) => identifier.value,
         ),
       ]);
@@ -1022,7 +1028,9 @@ export const make = (
           role:
             config.defaultRole ??
             Option.getOrElse(
-              Option.flatMap(organization, (o) => Option.fromUndefinedOr(o.defaultRole)),
+              Option.flatMap(organization, (options) =>
+                Option.fromUndefinedOr(options.defaultRole),
+              ),
               () => "member",
             ),
           status: "active",
@@ -1040,6 +1048,7 @@ export const make = (
       const memberStore = yield* Effect.serviceOption(MemberStore);
       if (Option.isNone(memberStore)) return false;
       const member = yield* memberStore.value.getMember(organizationId, userId);
+
       return Option.exists(member, isActiveMember);
     });
 
@@ -1073,6 +1082,7 @@ export const make = (
       }
       const domainStore = yield* Effect.serviceOption(OrganizationDomainStore);
       const domains = yield* verifiedDomains(domainStore, provider.organizationId);
+
       return isOnDomains(email, domains);
     });
 
@@ -1117,6 +1127,7 @@ export const make = (
             message: "This SSO connection does not manage that email address",
           });
         }
+
         return found;
       });
 
@@ -1140,6 +1151,7 @@ export const make = (
         );
         const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
         yield* logout.remember(provider, user.id, identity, issued);
+
         return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
       });
 
@@ -1193,7 +1205,7 @@ export const make = (
         !(yield* managesAddress(
           provider,
           email,
-          Option.map(owned, (o) => o.user),
+          Option.map(owned, (options) => options.user),
         ))
       ) {
         return yield* new SsoError({
@@ -1272,8 +1284,8 @@ export const make = (
               message: "SSO provider not found",
             });
           }
-          const p = foundP.value;
-          return p;
+          const foundPValue = foundP.value;
+          return foundPValue;
         }
         const domain =
           selector.domain !== undefined
@@ -1294,8 +1306,9 @@ export const make = (
             message: `No SSO provider for domain "${domain}"`,
           });
         }
-        const p = foundP.value;
-        return p;
+
+        const value = foundP.value;
+        return value;
       });
 
     /** The issuer's discovery document; `discoverOAuthEndpoints` refuses one naming another issuer. */
@@ -1303,8 +1316,12 @@ export const make = (
       discoverOAuthEndpoints(issuer).pipe(
         OutboundHttp.provide(outbound),
         Effect.mapError(
-          (e) =>
-            new SsoError({ code: ErrorCode.SSO_DISCOVERY_FAILED, message: e.message, cause: e }),
+          (error) =>
+            new SsoError({
+              code: ErrorCode.SSO_DISCOVERY_FAILED,
+              message: error.message,
+              cause: error,
+            }),
         ),
       );
 
@@ -1330,9 +1347,9 @@ export const make = (
         // The endpoints this service fetches from, and the one it sends the
         // browser to; each fetch and each sign-in checks its URL again, so a
         // record written another way is held to it too.
-        const refusal = Arr.findFirst(
+        const refusal = Array.findFirst(
           [authorizationEndpoint, tokenEndpoint, userInfoEndpoint, jwksEndpoint].filter(
-            P.isNotUndefined,
+            Predicate.isNotUndefined,
           ),
           urlPolicy,
         );
@@ -1370,6 +1387,7 @@ export const make = (
             message: "SSO provider store returned a record for the wrong protocol",
           });
         }
+
         return created;
       }),
 
@@ -1378,7 +1396,7 @@ export const make = (
         input: RegisterSamlProviderInput,
       ) {
         yield* checkPinnedCertificates(input.idpCertificates);
-        const invalidUrl = Arr.findFirst(
+        const invalidUrl = Array.findFirst(
           [
             ["ssoUrl", input.ssoUrl],
             ["acsUrl", input.acsUrl],
@@ -1440,6 +1458,7 @@ export const make = (
           });
         }
         yield* logCertificateWarnings(created);
+
         return created;
       }),
 
@@ -1462,6 +1481,7 @@ export const make = (
           });
         }
         yield* logCertificateWarnings(written.value);
+
         return written.value;
       }),
 
@@ -1511,11 +1531,11 @@ export const make = (
             })
             .pipe(
               Effect.mapError(
-                (e) =>
+                (error) =>
                   new SsoError({
                     code: ErrorCode.SSO_CONFIGURATION_INVALID,
-                    message: e.message,
-                    cause: e,
+                    message: error.message,
+                    cause: error,
                   }),
               ),
             );
@@ -1550,14 +1570,15 @@ export const make = (
           Effect.provideService(Mac.Mac, mac),
           Effect.provideService(RootSecret.RootSecret, rootSecret),
           Effect.mapError(
-            (e) =>
+            (error) =>
               new SsoError({
                 code: ErrorCode.SSO_CONFIGURATION_INVALID,
-                message: e.message,
-                cause: e,
+                message: error.message,
+                cause: error,
               }),
           ),
         );
+
         return { url: result.url, state: result.state };
       }),
 
@@ -1629,7 +1650,9 @@ export const make = (
           stateEntry.codeVerifier ?? (provider.usePKCE ? yield* deriveVerifier(state) : undefined);
         const tokens = yield* oauth.exchangeCode(code, codeVerifier).pipe(
           OutboundHttp.provide(outbound),
-          Effect.mapError((e) => new SsoUpstreamError({ message: e.message, cause: e })),
+          Effect.mapError(
+            (error) => new SsoUpstreamError({ message: error.message, cause: error }),
+          ),
         );
         const profile = yield* oauth
           .getProfile(tokens, {
@@ -1637,7 +1660,9 @@ export const make = (
           })
           .pipe(
             OutboundHttp.provide(outbound),
-            Effect.mapError((e) => new SsoUpstreamError({ message: e.message, cause: e })),
+            Effect.mapError(
+              (error) => new SsoUpstreamError({ message: error.message, cause: error }),
+            ),
           );
 
         // A missing claim is not a verified address, unless the connection
@@ -1698,11 +1723,11 @@ export const make = (
           })
           .pipe(
             Effect.mapError(
-              (e) =>
+              (error) =>
                 new SsoError({
                   code: ErrorCode.SSO_ASSERTION_INVALID,
-                  message: e.message,
-                  cause: e,
+                  message: error.message,
+                  cause: error,
                 }),
             ),
           );
@@ -1793,11 +1818,11 @@ export const make = (
           })
           .pipe(
             Effect.mapError(
-              (e) =>
+              (error) =>
                 new SsoError({
                   code: ErrorCode.SSO_CONFIGURATION_INVALID,
-                  message: e.message,
-                  cause: e,
+                  message: error.message,
+                  cause: error,
                 }),
             ),
           );

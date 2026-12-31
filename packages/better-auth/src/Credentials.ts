@@ -136,6 +136,7 @@ const post = (
         email,
       );
     }
+
     return { status: response.status, text, setCookie };
   });
 
@@ -165,6 +166,7 @@ const signedIn = (
     if (status === "signed-in") {
       return yield* new Auth.Errors.AuthError({ message: "BetterAuth answered no user" });
     }
+
     return { status, user: toUser(body.user), setCookie } as const;
   });
 

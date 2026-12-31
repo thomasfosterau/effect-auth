@@ -15,14 +15,14 @@ const MAX_CODE_POINT = 0x10ffff;
 
 /** RFC 3492 §6.1. */
 const adapt = (delta: number, points: number, first: boolean): number => {
-  let d = first ? Math.floor(delta / DAMP) : delta >> 1;
-  d += Math.floor(d / points);
-  let k = 0;
-  while (d > ((BASE - T_MIN) * T_MAX) >> 1) {
-    d = Math.floor(d / (BASE - T_MIN));
-    k += BASE;
+  let whole = first ? Math.floor(delta / DAMP) : delta >> 1;
+  whole += Math.floor(whole / points);
+  let position = 0;
+  while (whole > ((BASE - T_MIN) * T_MAX) >> 1) {
+    whole = Math.floor(whole / (BASE - T_MIN));
+    position += BASE;
   }
-  return k + Math.floor(((BASE - T_MIN + 1) * d) / (d + SKEW));
+  return position + Math.floor(((BASE - T_MIN + 1) * whole) / (whole + SKEW));
 };
 
 /** A basic code point's digit value, or `BASE` for one that is no digit. */
@@ -34,31 +34,31 @@ const digitOf = (cp: number): number => {
 };
 
 /** The threshold for the digit at `k` (RFC 3492 §6.2). */
-const threshold = (k: number, bias: number): number =>
-  k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
+const threshold = (position: number, bias: number): number =>
+  position <= bias ? T_MIN : position >= bias + T_MAX ? T_MAX : position - bias;
 
 /**
- * Read one variable-length integer from `pos`, added to `i`: the new `i` and
+ * Read one variable-length integer from `pos`, added to `index`: the new `index` and
  * the position after it, or none when the input ends inside it, holds a
  * non-digit or overflows.
  */
 const readDelta = (
   input: string,
   start: number,
-  i: number,
+  index: number,
   bias: number,
 ): Option.Option<readonly [number, number]> => {
   let pos = start;
-  let value = i;
-  let w = 1;
-  for (let k = BASE; pos < input.length; k += BASE) {
+  let value = index;
+  let weight = 1;
+  for (let position = BASE; pos < input.length; position += BASE) {
     const digit = digitOf(input.charCodeAt(pos++));
     if (digit >= BASE) return Option.none();
-    value += digit * w;
-    const t = threshold(k, bias);
-    if (digit < t) return Option.some([value, pos] as const);
-    w *= BASE - t;
-    if (!Number.isSafeInteger(value) || !Number.isSafeInteger(w)) return Option.none();
+    value += digit * weight;
+    const thresholdValue = threshold(position, bias);
+    if (digit < thresholdValue) return Option.some([value, pos] as const);
+    weight *= BASE - thresholdValue;
+    if (!Number.isSafeInteger(value) || !Number.isSafeInteger(weight)) return Option.none();
   }
   return Option.none();
 };
@@ -84,21 +84,21 @@ export const decodePunycode = (input: string): Option.Option<string> => {
   const basic = basicPrefix(input, delimiter);
   if (Option.isNone(basic)) return Option.none();
   const output = basic.value;
-  let n = 0x80;
+  let count = 0x80;
   let bias = 72;
-  let i = 0;
+  let index = 0;
   let pos = delimiter < 0 ? 0 : delimiter + 1;
   while (pos < input.length) {
-    const read = readDelta(input, pos, i, bias);
+    const read = readDelta(input, pos, index, bias);
     if (Option.isNone(read)) return Option.none();
     const [next, after] = read.value;
     const length = output.length + 1;
-    bias = adapt(next - i, length, i === 0);
-    n += Math.floor(next / length);
-    if (n > MAX_CODE_POINT) return Option.none();
-    i = next % length;
-    output.splice(i, 0, n);
-    i++;
+    bias = adapt(next - index, length, index === 0);
+    count += Math.floor(next / length);
+    if (count > MAX_CODE_POINT) return Option.none();
+    index = next % length;
+    output.splice(index, 0, count);
+    index++;
     pos = after;
   }
   return Option.some(String.fromCodePoint(...output));

@@ -31,7 +31,7 @@
  *
  * @module trusted-device
  */
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -315,6 +315,7 @@ export const make = (
           expiresAt: DateTime.add(now, { milliseconds: maxAge }),
         };
         yield* store.upsert(record);
+
         return {
           cookieValue: `${signed}.${hmac}`,
           expiresAt: record.expiresAt,
@@ -374,7 +375,7 @@ export const gate = (
 ): typeof SecondFactorGate.Service => ({
   required: (user: Types.User) =>
     Effect.gen(function* () {
-      const cookie = Option.filter(yield* TrustedDeviceCookieRef, Str.isNonEmpty);
+      const cookie = Option.filter(yield* TrustedDeviceCookieRef, String.isNonEmpty);
       if (Option.isSome(cookie)) {
         const userId = yield* service.verify(cookie.value);
         if (Option.contains(userId, user.id)) return false;

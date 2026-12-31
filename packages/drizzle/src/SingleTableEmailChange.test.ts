@@ -178,8 +178,8 @@ const makeHarness = (
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(tokens, token)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(tokens, (rec, t) => {
-          if (rec.userId === userId) MutableHashMap.remove(tokens, t);
+        MutableHashMap.forEach(tokens, (rec, target) => {
+          if (rec.userId === userId) MutableHashMap.remove(tokens, target);
         });
       }),
   };
@@ -221,6 +221,7 @@ const makeHarness = (
           Auth.Identifier.IdentifierStore,
           Effect.gen(function* () {
             const store = yield* Auth.Identifier.IdentifierStore;
+
             return wrap === undefined ? store : wrap(store);
           }),
         ).pipe(
@@ -234,14 +235,14 @@ const makeHarness = (
 
   return {
     run: <A, E>(
-      f: (
+      transform: (
         svc: typeof Auth.AccountManagement.AccountManagementService.Service,
       ) => Effect.Effect<A, E>,
     ): Promise<A> =>
       Effect.runPromise(
         Effect.gen(function* () {
           const svc = yield* Auth.AccountManagement.AccountManagementService;
-          return yield* f(svc);
+          return yield* transform(svc);
         }).pipe(Effect.provide(layer)),
       ),
     tokens,
@@ -278,13 +279,13 @@ describe("single-table IdentifierStore: email change", () => {
       "changes the address in place: the row holds the new address, verified, and the token is consumed",
       () =>
         Effect.gen(function* () {
-          const h = makeHarness(mapping, async () => {});
+          const harness = makeHarness(mapping, async () => {});
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const { user } = yield* Effect.promise(() =>
-            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+            harness.run((svc) => svc.confirmEmailChange(token, USER.ada)),
           );
 
           expect(user.id).toBe(USER.ada);
@@ -296,7 +297,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: null,
             emailVerified: false,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(false);
         }),
     );
 
@@ -306,7 +307,7 @@ describe("single-table IdentifierStore: email change", () => {
         Effect.gen(function* () {
           // Grace takes the new address just before the store writes it, so only the
           // unique index can refuse it.
-          const h = makeHarness(
+          const harness = makeHarness(
             mapping,
             async () => {},
             (store) => ({
@@ -326,11 +327,11 @@ describe("single-table IdentifierStore: email change", () => {
             }),
           );
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const err = yield* Effect.promise(() =>
-            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+            harness.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
           );
 
           expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
@@ -343,7 +344,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: NEW,
             emailVerified: true,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(true);
         }),
     );
 
@@ -354,7 +355,7 @@ describe("single-table IdentifierStore: email change", () => {
           // A concurrent writer moves Ada's row to the new address, unverified, just
           // before the store writes: the guarded UPDATE matches nothing, and the
           // store reports the row as it stands.
-          const h = makeHarness(
+          const harness = makeHarness(
             mapping,
             async () => {},
             (store) => ({
@@ -374,11 +375,11 @@ describe("single-table IdentifierStore: email change", () => {
             }),
           );
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const { user } = yield* Effect.promise(() =>
-            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+            harness.run((svc) => svc.confirmEmailChange(token, USER.ada)),
           );
 
           expect(user.id).toBe(USER.ada);
@@ -386,7 +387,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: NEW,
             emailVerified: true,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(false);
         }),
     );
 
@@ -394,9 +395,9 @@ describe("single-table IdentifierStore: email change", () => {
       "an address another user claims after the change is requested fails with AccountTokenError and the previous address stays",
       () =>
         Effect.gen(function* () {
-          const h = makeHarness(mapping, async () => {});
+          const harness = makeHarness(mapping, async () => {});
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
           yield* Effect.promise(() =>
             drizzle({ client })
@@ -406,7 +407,7 @@ describe("single-table IdentifierStore: email change", () => {
           );
 
           const err = yield* Effect.promise(() =>
-            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+            harness.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
           );
 
           expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
@@ -433,13 +434,13 @@ describe("single-table IdentifierStore: email change", () => {
       "changes the address in place without ever writing NULL, and consumes the token",
       () =>
         Effect.gen(function* () {
-          const h = makeHarness(strictMapping, deleteStrictRow);
+          const harness = makeHarness(strictMapping, deleteStrictRow);
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const { user } = yield* Effect.promise(() =>
-            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+            harness.run((svc) => svc.confirmEmailChange(token, USER.ada)),
           );
 
           expect(user.id).toBe(USER.ada);
@@ -451,7 +452,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: GRACE,
             emailVerified: false,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(false);
         }),
     );
 
@@ -459,7 +460,7 @@ describe("single-table IdentifierStore: email change", () => {
       "an address another user claims between the confirm-time check and the write fails with AccountTokenError; the previous address and the token stay",
       () =>
         Effect.gen(function* () {
-          const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
+          const harness = makeHarness(strictMapping, deleteStrictRow, (store) => ({
             ...store,
             replace: (from, to) =>
               Effect.orDie(
@@ -475,11 +476,11 @@ describe("single-table IdentifierStore: email change", () => {
               ).pipe(Effect.andThen(store.replace(from, to))),
           }));
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const err = yield* Effect.promise(() =>
-            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+            harness.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
           );
 
           expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
@@ -488,7 +489,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: OLD,
             emailVerified: true,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(true);
         }),
     );
 
@@ -499,7 +500,7 @@ describe("single-table IdentifierStore: email change", () => {
           // A concurrent writer moves Ada's row to the new address, unverified, just
           // before the store writes: the guarded UPDATE matches nothing, and the
           // store reports the row as it stands.
-          const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
+          const harness = makeHarness(strictMapping, deleteStrictRow, (store) => ({
             ...store,
             replace: (from, to) =>
               Effect.orDie(
@@ -515,11 +516,11 @@ describe("single-table IdentifierStore: email change", () => {
               ).pipe(Effect.andThen(store.replace(from, to))),
           }));
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+            harness.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
           );
 
           const { user } = yield* Effect.promise(() =>
-            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+            harness.run((svc) => svc.confirmEmailChange(token, USER.ada)),
           );
 
           expect(user.id).toBe(USER.ada);
@@ -527,7 +528,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: NEW,
             emailVerified: true,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(false);
         }),
     );
 
@@ -535,13 +536,13 @@ describe("single-table IdentifierStore: email change", () => {
       "account deletion completes: the user row and its address go, the token is consumed, and the other user is untouched",
       () =>
         Effect.gen(function* () {
-          const h = makeHarness(strictMapping, deleteStrictRow);
+          const harness = makeHarness(strictMapping, deleteStrictRow);
           const { token } = yield* Effect.promise(() =>
-            h.run((svc) => svc.requestAccountDeletion(USER.ada)),
+            harness.run((svc) => svc.requestAccountDeletion(USER.ada)),
           );
 
           const deleted = yield* Effect.promise(() =>
-            h.run((svc) => svc.confirmAccountDeletion(token)),
+            harness.run((svc) => svc.confirmAccountDeletion(token)),
           );
 
           expect(deleted).toEqual({ userId: USER.ada });
@@ -550,7 +551,7 @@ describe("single-table IdentifierStore: email change", () => {
             email: GRACE,
             emailVerified: false,
           });
-          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+          expect(MutableHashMap.has(harness.tokens, digest(token))).toBe(false);
         }),
     );
   });

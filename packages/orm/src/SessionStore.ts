@@ -2,7 +2,7 @@
  * `SessionStore` over effect-orm.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -104,20 +104,21 @@ export const make = (
           const outcome = Auth.SessionStore.planSessionLimit(held.map(toSession), limit);
           if (Option.isSome(outcome)) {
             const evicted = outcome.value.map((evictee) => evictee.id);
-            if (Arr.isReadonlyArrayNonEmpty(evicted)) {
+            if (Array.isReadonlyArrayNonEmpty(evicted)) {
               yield* on("session.createWithinLimit.evict", (db) =>
                 db.deleteFrom(table).where(inArray(column.id, evicted)),
               );
             }
             yield* on("session.createWithinLimit.insert", (db) => insert(db, session));
           }
+
           return outcome;
         }),
       );
 
     const get = (label: string, sessionId: string) =>
       query(label, (db) => read(byId(db, sessionId)).asEffect()).pipe(
-        Effect.map((rows) => Option.map(Arr.head(asRows(rows)), toSession)),
+        Effect.map((rows) => Option.map(Array.head(asRows(rows)), toSession)),
       );
 
     // The bag is one column with no version beside it, so the write is a
@@ -139,7 +140,7 @@ export const make = (
             .limit(1)
             .primary()
             .asEffect(),
-        ).pipe(Effect.map((rows) => Arr.head(rowsAs<StoredSessionRow>()(rows))));
+        ).pipe(Effect.map((rows) => Array.head(rowsAs<StoredSessionRow>()(rows))));
         if (Option.isNone(found)) return Option.none();
         const next = Auth.SessionStore.applySessionAttributes(toSession(found.value), change);
         if (Option.isNone(next)) return Option.none();
@@ -150,7 +151,7 @@ export const make = (
             .where(and(eq(column.id, sessionId), eq(storedText, found.value.storedText)))
             .returning(column),
         );
-        if (landed(rows)) return Option.map(Arr.head(asRows(rows)), toSession);
+        if (landed(rows)) return Option.map(Array.head(asRows(rows)), toSession);
         if (attempt >= ATTRIBUTE_WRITE_ATTEMPTS) {
           return yield* new Auth.Errors.AuthError({
             message: `effect-orm ${label} failed: the session changed under ${attempt} attempts`,
@@ -195,7 +196,7 @@ export const make = (
             )
             .where(and(eq(column.id, sessionId), gte(column.expiresAt, touch.lastActivityAt)))
             .returning(column),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(asRows(rows)), toSession))),
+        ).pipe(Effect.map((rows) => Option.map(Array.head(asRows(rows)), toSession))),
 
       delete: (sessionId) =>
         query("session.delete", (db) => db.deleteFrom(table).where(eq(column.id, sessionId))).pipe(

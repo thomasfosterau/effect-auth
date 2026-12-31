@@ -326,7 +326,9 @@ describe("passkeys without WebAuthn", () => {
 });
 
 const decode = (text: string) =>
-  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (character) =>
+    character.charCodeAt(0),
+  );
 
 const text = (bytes: ArrayBuffer) => Base64Url.encode(new Uint8Array(bytes));
 

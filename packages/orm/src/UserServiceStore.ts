@@ -3,12 +3,12 @@
  * on the users row.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { and, eq } from "@thomasfosterau/effect-orm";
@@ -35,10 +35,13 @@ export const make = (
     const projection = selection(users);
     const toUser = userFromRow(users);
     const keys = promotedKeys(users);
-    const cleared = R.fromEntries(R.values(keys).map((key) => [key, Option.none()] as const));
+    const cleared = Record.fromEntries(
+      Record.values(keys).map((key) => [key, Option.none()] as const),
+    );
     const asRows = rowsAs<UserRow>();
 
-    const firstUser = (rows: ReadonlyArray<unknown>) => Option.map(Arr.head(asRows(rows)), toUser);
+    const firstUser = (rows: ReadonlyArray<unknown>) =>
+      Option.map(Array.head(asRows(rows)), toUser);
 
     const read = (userId: string, label: string) =>
       query(label, (db) =>
@@ -70,6 +73,7 @@ export const make = (
             })
             .where(eq(column.id, user.id)),
         );
+
         return user;
       });
 
@@ -112,18 +116,18 @@ export const make = (
         ).pipe(Effect.map(firstUser));
         if (Option.isNone(found)) return Option.none();
         const current = found.value;
-        const named = [...(change.remove ?? []), ...R.keys(change.set ?? {})];
+        const named = [...(change.remove ?? []), ...Record.keys(change.set ?? {})];
         const next = Auth.User.applyAttributesUpdate(current, change);
         const { columns, bag } = yield* splitAttributes(users, keys, next.attributes, label);
-        const namedColumns = R.fromEntries(
-          Arr.filterMap(named, (name) => {
+        const namedColumns = Record.fromEntries(
+          Array.filterMap(named, (name) => {
             const key = keys[name];
             return key === undefined
               ? Result.failVoid
               : Result.succeed([key, writeOptional(columns[key])] as const);
           }),
         );
-        const touchesBag = Arr.some(named, (name) => !R.has(keys, name));
+        const touchesBag = Array.some(named, (name) => !Record.has(keys, name));
         const updatedAt = touchesBag
           ? DateTime.max(change.updatedAt, DateTime.add(current.updatedAt, { milliseconds: 1 }))
           : change.updatedAt;

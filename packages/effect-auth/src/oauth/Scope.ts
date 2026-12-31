@@ -8,9 +8,9 @@
  */
 
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import * as Errors from "../Errors.ts";
 
 /**
@@ -18,7 +18,7 @@ import * as Errors from "../Errors.ts";
  * entries. Splitting on any run of whitespace tolerates extra spaces.
  */
 export const parseScopes = (scope: string): readonly string[] =>
-  Arr.filter(scope.split(/\s+/), Str.isNonEmpty);
+  Array.filter(scope.split(/\s+/), String.isNonEmpty);
 
 /**
  * Format an iterable of scopes into a single space-delimited string.
@@ -28,13 +28,13 @@ export const formatScopes = (scopes: Iterable<string>): string => [...scopes].jo
 // The granted scopes, deduplicated in first-seen order (the order
 // `grantedScopes` reports them in).
 const toScopeList = (granted: string | Iterable<string>): ReadonlyArray<string> =>
-  Arr.dedupe(P.isString(granted) ? parseScopes(granted) : granted);
+  Array.dedupe(Predicate.isString(granted) ? parseScopes(granted) : granted);
 
 /**
  * Check whether the granted scopes include the required scope.
  */
 export const hasScope = (granted: string | Iterable<string>, required: string): boolean =>
-  Arr.contains(toScopeList(granted), required);
+  Array.contains(toScopeList(granted), required);
 
 /**
  * Check whether the granted scopes include *all* of the required scopes.
@@ -45,10 +45,10 @@ export const hasAllScopes = (
   required: Iterable<string>,
 ): boolean => {
   const set = toScopeList(granted);
-  const requiredArr = Arr.fromIterable(required);
+  const requiredArr = Array.fromIterable(required);
   return (
-    Arr.isReadonlyArrayNonEmpty(requiredArr) &&
-    Arr.every(requiredArr, (scope) => Arr.contains(set, scope))
+    Array.isReadonlyArrayNonEmpty(requiredArr) &&
+    Array.every(requiredArr, (scope) => Array.contains(set, scope))
   );
 };
 
@@ -61,7 +61,7 @@ export const hasAnyScope = (
   required: Iterable<string>,
 ): boolean => {
   const set = toScopeList(granted);
-  return Arr.some(Arr.fromIterable(required), (scope) => Arr.contains(set, scope));
+  return Array.some(Array.fromIterable(required), (scope) => Array.contains(set, scope));
 };
 
 /**
@@ -94,7 +94,7 @@ export const requireAllScopes = (
   const set = toScopeList(granted);
   const requiredArr = [...required];
 
-  if (Arr.isReadonlyArrayEmpty(requiredArr)) {
+  if (Array.isReadonlyArrayEmpty(requiredArr)) {
     return Effect.fail(
       new Errors.InsufficientScopeError({
         message: "Insufficient scope: no scopes provided",
@@ -104,8 +104,8 @@ export const requireAllScopes = (
     );
   }
 
-  const missing = Arr.filter(requiredArr, (scope) => !Arr.contains(set, scope));
-  return Arr.match(missing, {
+  const missing = Array.filter(requiredArr, (scope) => !Array.contains(set, scope));
+  return Array.match(missing, {
     onEmpty: () => Effect.void,
     onNonEmpty: (absent) =>
       Effect.fail(

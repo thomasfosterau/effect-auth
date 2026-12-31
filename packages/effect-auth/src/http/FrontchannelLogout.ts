@@ -2,7 +2,7 @@
  * The page that has the browser tell the clients of a session it ended
  * (OpenID Connect Front-Channel Logout). Internal to the HTTP tier.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { HttpServerResponse } from "effect/http";
 import { escapeHtml } from "./Html.ts";
 
@@ -19,12 +19,12 @@ export const frontchannelLogoutResponse = (
   next: string,
 ): HttpServerResponse.HttpServerResponse => {
   const target = escapeHtml(next);
-  const frames = Arr.map(
+  const frames = Array.map(
     uris,
     (uri) =>
       `<iframe hidden title="Signing out" sandbox="allow-scripts allow-same-origin allow-forms" src="${escapeHtml(uri)}"></iframe>`,
   ).join("");
-  const origins = Arr.dedupe(Arr.map(uris, (uri) => new URL(uri).origin)).join(" ");
+  const origins = Array.dedupe(Array.map(uris, (uri) => new URL(uri).origin)).join(" ");
   return HttpServerResponse.html(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signing out</title>` +
       `<noscript><meta http-equiv="refresh" content="5;url=${target}"></noscript></head>` +

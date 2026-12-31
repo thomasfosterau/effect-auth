@@ -7,9 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { credentialAction } from "@thomasfosterau/effect-auth-sveltekit/Actions";
 import { handle, type LocalsAuth } from "@thomasfosterau/effect-auth-sveltekit/Handle";
 import { twoFactor } from "better-auth/plugins";
@@ -38,7 +38,7 @@ const kit = {
 
 const formText = (form: FormData, name: string): string => {
   const value = form.get(name);
-  return P.isString(value) ? value : "";
+  return Predicate.isString(value) ? value : "";
 };
 
 const sessionsOf = async (auth: TestAuth) => {
@@ -52,8 +52,8 @@ const event = (cookie: string | undefined) => {
   const request = new Request("http://localhost/dashboard", {
     headers: cookie === undefined ? {} : { cookie },
   });
-  const jar = R.fromEntries(
-    Arr.map((cookie ?? "").split("; "), (pair) => {
+  const jar = Record.fromEntries(
+    Array.map((cookie ?? "").split("; "), (pair) => {
       const at = pair.indexOf("=");
       return [pair.slice(0, at), pair.slice(at + 1)] as const;
     }),
@@ -154,7 +154,7 @@ describe("credentialAction against BetterAuth's sign-in route", () => {
     const { auth, db } = makeAuth({ plugins: [twoFactor()] });
     db["twoFactor"] = [];
     const { email, password, user } = await signUp(auth);
-    const row = rowOf(db, "user", (u) => u["id"] === user.id);
+    const row = rowOf(db, "user", (value) => value["id"] === user.id);
     row["twoFactorEnabled"] = true;
     const { event: input, values } = submit(email, password);
     await expect(signInAction(auth)(input)).rejects.toBeInstanceOf(Redirect);

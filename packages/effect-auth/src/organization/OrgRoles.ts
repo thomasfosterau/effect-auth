@@ -100,7 +100,10 @@ const make = Effect.fnUntraced(function* () {
         organizationId,
         role: input.role,
         permissions: input.permissions,
-        createdAt: Option.match(existing, { onNone: () => now, onSome: (r) => r.createdAt }),
+        createdAt: Option.match(existing, {
+          onNone: () => now,
+          onSome: (orgRole) => orgRole.createdAt,
+        }),
         updatedAt: now,
       });
     }),

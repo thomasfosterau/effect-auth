@@ -9,7 +9,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import type * as Guard from "./Guard.ts";
@@ -208,10 +208,10 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
       attributes: {
         ...definedKeys({
           visibility: row.visibility,
-          followersOf: P.isString(row.followersOf)
+          followersOf: Predicate.isString(row.followersOf)
             ? Entity.entityValue(Entity.ref(guards.principalType, row.followersOf))
             : undefined,
-          group: P.isString(row.groupId) ? row.groupId : undefined,
+          group: Predicate.isString(row.groupId) ? row.groupId : undefined,
         }),
       },
     });
@@ -235,6 +235,7 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
       if (decide(viewer, row, { follows: false, member: false })) return true;
       if (Option.isNone(viewer)) return false;
       const facts = yield* OwnedAccess.relationFacts(viewer.value.id, questionsFor(row));
+
       return (facts.follows || facts.member) && decide(viewer, row, facts);
     });
 

@@ -1,7 +1,7 @@
 import * as Arbitrary from "effect/Arbitrary";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -21,8 +21,8 @@ const deleteDoc = Entity.ref("Action", "doc:delete");
 const ctx = (name: string) => Condition.attr("context", name);
 
 const nestedNot = (levels: number): Condition.Condition =>
-  Arr.reduce<number, Condition.Condition>(
-    Arr.makeBy(levels, (level) => level),
+  Array.reduce<number, Condition.Condition>(
+    Array.makeBy(levels, (level) => level),
     Condition.has("context", "a"),
     (inner) => Condition.not(inner),
   );
@@ -194,8 +194,8 @@ const pick = <const A extends SchemaAST.LiteralValue>(...choices: ReadonlyArray<
 
 const oneOf = <A>(...choices: ReadonlyArray<Arbitrary.Arbitrary<A>>): Arbitrary.Arbitrary<A> =>
   Arbitrary.flatMap(
-    Arbitrary.schema(Schema.Literals(Arr.map(choices, (_, index) => index))),
-    (index) => Arr.getUnsafe(choices, index),
+    Arbitrary.schema(Schema.Literals(Array.map(choices, (_, index) => index))),
+    (index) => Array.getUnsafe(choices, index),
   );
 
 const refs = [
@@ -208,8 +208,8 @@ const refs = [
   Entity.ref("System", "cron"),
 ];
 
-const ref = Arbitrary.map(pick(...Arr.map(refs, (_, index) => index)), (index) =>
-  Arr.getUnsafe(refs, index),
+const ref = Arbitrary.map(pick(...Array.map(refs, (_, index) => index)), (index) =>
+  Array.getUnsafe(refs, index),
 );
 
 const scalar: Arbitrary.Arbitrary<Entity.AttributeValue> = oneOf<Entity.AttributeValue>(
@@ -222,7 +222,7 @@ const scalar: Arbitrary.Arbitrary<Entity.AttributeValue> = oneOf<Entity.Attribut
 const scalars = Arbitrary.array(scalar, { maxLength: 3 });
 
 const named = <A extends Entity.AttributeValue>(name: string, values: ReadonlyArray<A>) =>
-  Arr.map(values, (value) => [name, value] as const);
+  Array.map(values, (value) => [name, value] as const);
 
 /**
  * Attributes are named for what they hold: the entity, the arrays and the
@@ -239,13 +239,13 @@ const attributes: Arbitrary.Arbitrary<Readonly<Record<string, Entity.AttributeVa
       inner: Arbitrary.array(scalar, { maxLength: 1 }),
       hasInner: Schema.Boolean.pipe(Arbitrary.schema),
     }),
-    ({ n, s, tags, groups, inner, hasInner }) =>
-      R.fromEntries<readonly [string, Entity.AttributeValue]>([
-        ...named("n", n),
-        ...named("s", s),
+    ({ n: firstAttributeValues, s: secondAttributeValues, tags, groups, inner, hasInner }) =>
+      Record.fromEntries<readonly [string, Entity.AttributeValue]>([
+        ...named("n", firstAttributeValues),
+        ...named("s", secondAttributeValues),
         ...named("tags", tags),
         ...named("groups", groups),
-        ...(hasInner ? named("rec", [R.fromEntries(named("x", inner))]) : []),
+        ...(hasInner ? named("rec", [Record.fromEntries(named("x", inner))]) : []),
       ]),
   );
 
@@ -269,15 +269,25 @@ const setOperand: Arbitrary.Arbitrary<Condition.Operand> = oneOf<Condition.Opera
 );
 
 const leaf: Arbitrary.Arbitrary<Condition.Condition> = oneOf<Condition.Condition>(
-  Arbitrary.map(Arbitrary.all([scalarOperand, scalarOperand]), ([l, r]) => Condition.eq(l, r)),
+  Arbitrary.map(Arbitrary.all([scalarOperand, scalarOperand]), ([left, result]) =>
+    Condition.eq(left, result),
+  ),
   Arbitrary.map(
     Arbitrary.all([pick("lt", "lte", "gt", "gte"), scalarOperand, scalarOperand]),
     ([op, left, right]) => ({ _tag: "Compare", op, left, right }),
   ),
-  Arbitrary.map(Arbitrary.all([setOperand, scalarOperand]), ([l, r]) => Condition.contains(l, r)),
-  Arbitrary.map(Arbitrary.all([setOperand, setOperand]), ([l, r]) => Condition.containsAll(l, r)),
-  Arbitrary.map(Arbitrary.all([setOperand, setOperand]), ([l, r]) => Condition.containsAny(l, r)),
-  Arbitrary.map(Arbitrary.all([scalarOperand, scalarOperand]), ([l, r]) => Condition.isIn(l, r)),
+  Arbitrary.map(Arbitrary.all([setOperand, scalarOperand]), ([left, result]) =>
+    Condition.contains(left, result),
+  ),
+  Arbitrary.map(Arbitrary.all([setOperand, setOperand]), ([left, result]) =>
+    Condition.containsAll(left, result),
+  ),
+  Arbitrary.map(Arbitrary.all([setOperand, setOperand]), ([left, result]) =>
+    Condition.containsAny(left, result),
+  ),
+  Arbitrary.map(Arbitrary.all([scalarOperand, scalarOperand]), ([left, result]) =>
+    Condition.isIn(left, result),
+  ),
   Arbitrary.map(Arbitrary.all([slot, pick("n", "tags", "missing")]), ([of, name]) =>
     Condition.has(of, name),
   ),
@@ -324,12 +334,12 @@ const policy = Arbitrary.map(
   ({ effect, when, ...scopes }): Policy.DeclarativePolicy => ({
     ...Policy.permit({ id: "generated", ...scopes }),
     effect,
-    ...(Arr.isReadonlyArrayNonEmpty(when) && { when: Arr.headNonEmpty(when) }),
+    ...(Array.isReadonlyArrayNonEmpty(when) && { when: Array.headNonEmpty(when) }),
   }),
 );
 
 export const policySet = Arbitrary.map(Arbitrary.array(policy, { maxLength: 4 }), (all) =>
-  Arr.map(all, (one, index) => ({ ...one, id: `generated-${index}` })),
+  Array.map(all, (one, index) => ({ ...one, id: `generated-${index}` })),
 );
 
 export const situation = Arbitrary.map(
@@ -353,7 +363,7 @@ export const situation = Arbitrary.map(
     return {
       request: Policy.request({ principal, action: readDoc, resource, context }),
       slice: Entity.slice([
-        ...Arr.map(refs, (known) => entity(known, {})),
+        ...Array.map(refs, (known) => entity(known, {})),
         entity(principal, bags[0]),
         entity(resource, bags[1]),
         Entity.entity(readDoc, { parents: [Entity.ref("Action", "doc:all")] }),

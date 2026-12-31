@@ -5,7 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { verifyCode, type VerifyFailure } from "./OtpCode.ts";
 import type { PhoneOtpPurpose, PhoneOtpStore } from "./PhoneOtp.ts";
 import { memoryPhoneOtpStore } from "./testing/MemoryStores.ts";
@@ -51,7 +51,7 @@ describe("verifyCode under concurrency", () => {
           });
           // Nine wrong guesses, then the right one: every guess reads the code
           // before any is counted, as a burst of parallel requests does.
-          const guesses = [...Arr.makeBy(9, (i) => String(100_000 + i)), code];
+          const guesses = [...Array.makeBy(9, (index) => String(100_000 + index)), code];
           return yield* Effect.forEach(guesses, (guess) => verify(store, guess), {
             concurrency: "unbounded",
           });

@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { testVerifyJws } from "../testing/TestJws.ts";
@@ -82,7 +82,7 @@ const makeFixture = (
   const teams = MutableHashMap.empty<string, Team>();
   const teamMembers: TeamMember[] = [];
   const removeTeamMembers = (teamId: string): void => {
-    const kept = teamMembers.filter((m) => m.teamId !== teamId);
+    const kept = teamMembers.filter((teamMember) => teamMember.teamId !== teamId);
     teamMembers.splice(0, teamMembers.length, ...kept);
   };
   const orgRoles = MutableHashMap.empty<string, OrgRole>();
@@ -173,24 +173,26 @@ const makeFixture = (
       Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
     deleteByUserId: (userId: string) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(sessions, (s, id) => {
-          if (s.userId === userId) MutableHashMap.remove(sessions, id);
+        MutableHashMap.forEach(sessions, (session, id) => {
+          if (session.userId === userId) MutableHashMap.remove(sessions, id);
         });
       }),
     listByUserId: (userId: string) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
+          (value) => value.userId === userId,
+        ),
       ),
   };
 
   const orgStore = {
-    createOrganization: (o: Organization) =>
-      Effect.sync(() => (MutableHashMap.set(orgs, o.id, o), o)),
+    createOrganization: (organization: Organization) =>
+      Effect.sync(() => (MutableHashMap.set(orgs, organization.id, organization), organization)),
     getOrganizationById: (id: string) => Effect.succeed(MutableHashMap.get(orgs, id)),
     getOrganizationBySlug: (slug: string) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(orgs), (o) => o.slug === slug)),
-    updateOrganization: (o: Organization) =>
-      Effect.sync(() => (MutableHashMap.set(orgs, o.id, o), o)),
+      Effect.succeed(Array.findFirst(MutableHashMap.values(orgs), (value) => value.slug === slug)),
+    updateOrganization: (organization: Organization) =>
+      Effect.sync(() => (MutableHashMap.set(orgs, organization.id, organization), organization)),
     deleteOrganization: (id: string) =>
       Effect.sync(() => {
         MutableHashMap.remove(orgs, id);
@@ -203,30 +205,33 @@ const makeFixture = (
           removeTeamMembers(teamId);
         });
       }),
-    createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
+    createMember: (member: Member) => Effect.sync(() => (members.push(member), member)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
     getMemberById: (memberId: string) =>
-      Effect.succeed(Arr.findFirst(members, (m) => m.id === memberId)),
-    updateMember: (m: Member) =>
+      Effect.succeed(Array.findFirst(members, (member) => member.id === memberId)),
+    updateMember: (member: Member) =>
       Effect.sync(() => {
-        const i = members.findIndex((x) => x.id === m.id);
-        if (i >= 0) members[i] = m;
-        return m;
+        const index = members.findIndex((item) => item.id === member.id);
+        if (index >= 0) members[index] = member;
+        return member;
       }),
     deleteMember: (memberId: string) =>
       Effect.sync(() => {
-        const i = members.findIndex((x) => x.id === memberId);
-        if (i >= 0) members.splice(i, 1);
+        const index = members.findIndex((member) => member.id === memberId);
+        if (index >= 0) members.splice(index, 1);
       }),
     listMembersByOrganization: (organizationId: string) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId)),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId)),
     listMembersByUser: (userId: string) =>
-      Effect.succeed(members.filter((m) => m.userId === userId)),
+      Effect.succeed(members.filter((member) => member.userId === userId)),
     countMembersByOrganization: (organizationId: string) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId).length),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId).length),
     createInvitation: (inv: Invitation) =>
       Effect.sync(() => (MutableHashMap.set(invitations, inv.id, inv), inv)),
     getInvitation: (id: string) => Effect.succeed(MutableHashMap.get(invitations, id)),
@@ -234,21 +239,23 @@ const makeFixture = (
       Effect.sync(() => (MutableHashMap.set(invitations, inv.id, inv), inv)),
     listInvitationsByOrganization: (organizationId: string) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(invitations)).filter(
-          (i) => i.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(invitations)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     listInvitationsByEmail: (email: string) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(invitations)).filter((i) => i.email === email),
+        Array.fromIterable(MutableHashMap.values(invitations)).filter(
+          (value) => value.email === email,
+        ),
       ),
-    createTeam: (t: Team) => Effect.sync(() => (MutableHashMap.set(teams, t.id, t), t)),
+    createTeam: (team: Team) => Effect.sync(() => (MutableHashMap.set(teams, team.id, team), team)),
     getTeam: (teamId: string) => Effect.succeed(MutableHashMap.get(teams, teamId)),
-    updateTeam: (t: Team) =>
+    updateTeam: (team: Team) =>
       Effect.sync(() => {
-        if (!MutableHashMap.has(teams, t.id)) return Option.none();
-        MutableHashMap.set(teams, t.id, t);
-        return Option.fromNullishOr(t);
+        if (!MutableHashMap.has(teams, team.id)) return Option.none();
+        MutableHashMap.set(teams, team.id, team);
+        return Option.fromNullishOr(team);
       }),
     deleteTeam: (teamId: string) =>
       Effect.sync(() => {
@@ -257,38 +264,49 @@ const makeFixture = (
       }),
     listTeams: (organizationId: string) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(teams)).filter(
-          (t) => t.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(teams)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     addTeamMember: (teamMember: TeamMember) =>
       Effect.sync(() => (teamMembers.push(teamMember), teamMember)),
     getTeamMemberById: (teamMemberId: string) =>
-      Effect.succeed(Arr.findFirst(teamMembers, (m) => m.id === teamMemberId)),
+      Effect.succeed(Array.findFirst(teamMembers, (teamMember) => teamMember.id === teamMemberId)),
     removeTeamMember: (teamId: string, userId: string) =>
       Effect.sync(() => {
-        const i = teamMembers.findIndex((m) => m.teamId === teamId && m.userId === userId);
-        if (i >= 0) teamMembers.splice(i, 1);
+        const index = teamMembers.findIndex(
+          (teamMember) => teamMember.teamId === teamId && teamMember.userId === userId,
+        );
+        if (index >= 0) teamMembers.splice(index, 1);
       }),
     listTeamMembers: (teamId: string) =>
-      Effect.succeed(teamMembers.filter((m) => m.teamId === teamId)),
+      Effect.succeed(teamMembers.filter((teamMember) => teamMember.teamId === teamId)),
     listTeamsForMember: (organizationId: string, userId: string) =>
       Effect.succeed(
         teamMembers
-          .filter((m) => m.userId === userId)
-          .map((m) => Option.getOrUndefined(MutableHashMap.get(teams, m.teamId)))
-          .filter((t): t is Team => t !== undefined && t.organizationId === organizationId),
+          .filter((teamMember) => teamMember.userId === userId)
+          .map((teamMember) => Option.getOrUndefined(MutableHashMap.get(teams, teamMember.teamId)))
+          .filter(
+            (team): team is Team => team !== undefined && team.organizationId === organizationId,
+          ),
       ),
-    upsertOrgRole: (r: OrgRole) =>
-      Effect.sync(() => (MutableHashMap.set(orgRoles, `${r.organizationId} ${r.role}`, r), r)),
+    upsertOrgRole: (orgRole: OrgRole) =>
+      Effect.sync(
+        () => (
+          MutableHashMap.set(orgRoles, `${orgRole.organizationId} ${orgRole.role}`, orgRole),
+          orgRole
+        ),
+      ),
     getOrgRole: (organizationId: string, role: string) =>
       Effect.succeed(MutableHashMap.get(orgRoles, `${organizationId} ${role}`)),
     getOrgRoleById: (orgRoleId: string) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(orgRoles), (r) => r.id === orgRoleId)),
+      Effect.succeed(
+        Array.findFirst(MutableHashMap.values(orgRoles), (value) => value.id === orgRoleId),
+      ),
     listOrgRoles: (organizationId: string) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(orgRoles)).filter(
-          (r) => r.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(orgRoles)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     deleteOrgRole: (organizationId: string, role: string) =>
@@ -298,16 +316,18 @@ const makeFixture = (
   const adminUserStore = {
     listUsers: (query: { limit?: number; offset?: number; searchEmail?: string }) =>
       Effect.sync(() => {
-        let all = Arr.fromIterable(MutableHashMap.values(usersById));
+        let all = Array.fromIterable(MutableHashMap.values(usersById));
         if (query.searchEmail !== undefined) {
           // Emails live in the identifier store now; search resolves through it.
           const needle = query.searchEmail.toLowerCase();
           const matching = MutableHashSet.fromIterable(
-            Arr.fromIterable(MutableHashMap.values(identifierRecords))
-              .filter((i) => i.type === "email" && i.value.toLowerCase().includes(needle))
-              .map((i) => i.userId),
+            Array.fromIterable(MutableHashMap.values(identifierRecords))
+              .filter(
+                (value) => value.type === "email" && value.value.toLowerCase().includes(needle),
+              )
+              .map((item) => item.userId),
           );
-          all = all.filter((u) => MutableHashSet.has(matching, u.id));
+          all = all.filter((input) => MutableHashSet.has(matching, input.id));
         }
         const total = all.length;
         const offset = query.offset ?? 0;
@@ -476,7 +496,7 @@ const makeFixture = (
   /** The token the invitation's latest email carried. */
   const tokenFor = (invitationId: string): string =>
     Option.match(
-      Arr.findLast(sentInvitations, (sent) => sent.invitation.id === invitationId),
+      Array.findLast(sentInvitations, (sent) => sent.invitation.id === invitationId),
       { onNone: () => assert.fail(`no email for ${invitationId}`), onSome: (sent) => sent.token },
     );
 
@@ -821,8 +841,8 @@ describe("HTTP organization endpoints", () => {
       apiReq("DELETE", `/organization-members/${member.id}`, undefined, staffSid),
     );
     expect(left.status).toBe(204);
-    expect(fx.members.map((m) => m.userId)).toEqual(["owner"]);
-    const ownerMember = fx.members.find((m) => m.userId === "owner");
+    expect(fx.members.map((match) => match.userId)).toEqual(["owner"]);
+    const ownerMember = fx.members.find((match) => match.userId === "owner");
     assert(ownerMember !== undefined, "the owner is a member");
     const lastOwner = await fx.handler(
       apiReq("DELETE", `/organization-members/${ownerMember.id}`, undefined, ownerSid),
@@ -893,9 +913,9 @@ describe("HTTP organization endpoints", () => {
         ),
       }),
     );
-    expect(memberList.data.map((m) => [m.relationships.user.data.id, m.attributes.role])).toEqual([
-      ["u1", "owner"],
-    ]);
+    expect(
+      memberList.data.map((datum) => [datum.relationships.user.data.id, datum.attributes.role]),
+    ).toEqual([["u1", "owner"]]);
     // The member id is the stored one.
     expect(memberList.data[0]?.id).toBe(fx.members[0]?.id);
 
@@ -906,7 +926,9 @@ describe("HTTP organization endpoints", () => {
 
     // List shows the org.
     const list = await fx.handler(apiReq("GET", "/organizations", undefined, sid));
-    expect((await jsonBody(list, collectionBody({}))).data.map((o) => o.id)).toEqual([org.id]);
+    expect((await jsonBody(list, collectionBody({}))).data.map((datum) => datum.id)).toEqual([
+      org.id,
+    ]);
 
     // Invite a member.
     const invited = await fx.handler(
@@ -1055,7 +1077,7 @@ describe("HTTP organization endpoints", () => {
     const formerList = await read("/organizations", formerSid);
     expect((await jsonBody(formerList, collectionBody({}))).data).toEqual([]);
     const memberList = await read("/organizations", memberSid);
-    expect((await jsonBody(memberList, collectionBody({}))).data.map((o) => o.id)).toEqual([
+    expect((await jsonBody(memberList, collectionBody({}))).data.map((datum) => datum.id)).toEqual([
       org.id,
     ]);
   });
@@ -1173,7 +1195,7 @@ describe("HTTP organization endpoints", () => {
     ).toBe(403);
 
     // The last owner can be neither deactivated nor removed.
-    const ownerMember = fx.members.find((m) => m.userId === "owner");
+    const ownerMember = fx.members.find((match) => match.userId === "owner");
     assert(ownerMember !== undefined, "the owner is a member");
     expect(
       (await fx.handler(patchMember(ownerMember.id, { status: "inactive" }, ownerSid))).status,
@@ -1183,7 +1205,7 @@ describe("HTTP organization endpoints", () => {
       apiReq("DELETE", `/organization-members/${member.id}`, undefined, ownerSid),
     );
     expect(removed.status).toBe(204);
-    expect(fx.members.map((m) => m.userId)).toEqual(["owner"]);
+    expect(fx.members.map((match) => match.userId)).toEqual(["owner"]);
   });
 
   it("moves invitations through their statuses and re-delivers them", async () => {
@@ -1227,7 +1249,7 @@ describe("HTTP organization endpoints", () => {
     expect(
       (await fx.handler(transitionInvitation(first, "accepted", inviteeSid, "forged"))).status,
     ).toBe(400);
-    expect(fx.members.some((m) => m.userId === "invitee")).toBe(false);
+    expect(fx.members.some((member) => member.userId === "invitee")).toBe(false);
     const accepted = await fx.handler(transitionInvitation(first, "accepted", inviteeSid, token));
     expect(accepted.status).toBe(200);
     const acceptedBody = await jsonBody(
@@ -1245,7 +1267,7 @@ describe("HTTP organization endpoints", () => {
     );
     expect(acceptedBody.data.attributes.status).toBe("accepted");
     expect(acceptedBody.meta.membership.attributes.role).toBe("member");
-    expect(fx.members.find((m) => m.userId === "invitee")?.id).toBe(
+    expect(fx.members.find((member) => member.userId === "invitee")?.id).toBe(
       acceptedBody.meta.membership.id,
     );
 
@@ -1308,7 +1330,7 @@ describe("HTTP organization endpoints", () => {
 
     const permitted = await list(org.id, ownerSid);
     expect(permitted.status).toBe(200);
-    expect((await jsonBody(permitted, collectionBody({}))).data.map((i) => i.id)).toEqual([
+    expect((await jsonBody(permitted, collectionBody({}))).data.map((datum) => datum.id)).toEqual([
       invitationId,
     ]);
 
@@ -1353,7 +1375,7 @@ describe("HTTP organization endpoints", () => {
     const accepted = await fx.handler(transitionInvitation(accept, "accepted", verifiedSid));
     expect(accepted.status).toBe(200);
     expect(await invitationStatus(accepted)).toEqual({ status: "accepted" });
-    expect(fx.members.some((m) => m.userId === "verified")).toBe(true);
+    expect(fx.members.some((member) => member.userId === "verified")).toBe(true);
     const reject = await invite("verified@test.com");
     expect(
       await invitationStatus(
@@ -1370,7 +1392,7 @@ describe("HTTP organization endpoints", () => {
     expect(
       (await fx.handler(transitionInvitation(pending, "rejected", unverifiedSid))).status,
     ).toBe(400);
-    expect(fx.members.some((m) => m.userId === "unverified")).toBe(false);
+    expect(fx.members.some((member) => member.userId === "unverified")).toBe(false);
   });
 
   it("lists the caller's own pending invitations, never another user's or a digest", async () => {
@@ -1490,7 +1512,9 @@ describe("HTTP organization endpoints", () => {
     const listed = await fx.handler(
       apiReq("GET", `/organizations/${org.id}/teams`, undefined, memberSid),
     );
-    expect((await jsonBody(listed, collectionBody({}))).data.map((t) => t.id)).toEqual([team.id]);
+    expect((await jsonBody(listed, collectionBody({}))).data.map((datum) => datum.id)).toEqual([
+      team.id,
+    ]);
 
     // Add + list team members: each membership has its own id.
     const added = await fx.handler(
@@ -1516,15 +1540,15 @@ describe("HTTP organization endpoints", () => {
     const teamMembersRes = await fx.handler(
       apiReq("GET", `/teams/${team.id}/members`, undefined, memberSid),
     );
-    expect((await jsonBody(teamMembersRes, collectionBody({}))).data.map((m) => m.id)).toEqual([
-      teamMember.id,
-    ]);
+    expect(
+      (await jsonBody(teamMembersRes, collectionBody({}))).data.map((datum) => datum.id),
+    ).toEqual([teamMember.id]);
 
     // The member's teams, by the membership's id.
     const forMember = await fx.handler(
       apiReq("GET", `/organization-members/${membership.id}/teams`, undefined, memberSid),
     );
-    expect((await jsonBody(forMember, collectionBody({}))).data.map((t) => t.id)).toEqual([
+    expect((await jsonBody(forMember, collectionBody({}))).data.map((datum) => datum.id)).toEqual([
       team.id,
     ]);
     expect(
@@ -1598,9 +1622,9 @@ describe("HTTP organization endpoints", () => {
     );
     expect(listed.status).toBe(200);
     expect(
-      (await jsonBody(listed, collectionBody({ role: Schema.String }))).data.map((r) => [
-        r.id,
-        r.attributes.role,
+      (await jsonBody(listed, collectionBody({ role: Schema.String }))).data.map((datum) => [
+        datum.id,
+        datum.attributes.role,
       ]),
     ).toEqual([[role.id, "member"]]);
 
@@ -1810,7 +1834,7 @@ describe("HTTP organization endpoints", () => {
     expect(redeliver.body).toContain("no longer pending");
 
     // Nothing was changed, and a permitted member still succeeds.
-    expect(fx.members.find((m) => m.id === staffId)?.role).toBe("member");
+    expect(fx.members.find((member) => member.id === staffId)?.role).toBe("member");
     expect((await fx.handler(deliverInvitation(invitationId, ownerSid))).status).toBe(202);
     expect((await fx.handler(cancelInvitation(invitationId, ownerSid))).status).toBe(200);
     expect((await fx.handler(rolePatch(role.id, ownerSid))).status).toBe(200);
@@ -2521,7 +2545,7 @@ describe("HTTP api-key endpoints", () => {
       const fx = makeFixture(undefined, undefined, { apiKeyClientAttributes: ["permissions"] });
       fx.seedUser("u", "u@test.com");
       const sid = fx.makeSession("u");
-      const huge = { permissions: { billing: Arr.makeBy(2000, (i) => `action-${i}`) } };
+      const huge = { permissions: { billing: Array.makeBy(2000, (index) => `action-${index}`) } };
 
       const refused = await fx.handler(apiReq("POST", "/api-keys", keyWith(huge), sid));
       expect(refused.status).toBe(400);
@@ -2648,7 +2672,7 @@ describe("HTTP JWT endpoints", () => {
       Buffer.from(headerSeg, "base64url").toString("utf8"),
     );
     expect(header.alg).toBe("ES256");
-    const jwk = keys.find((k) => k["kid"] === header.kid);
+    const jwk = keys.find((key) => key["kid"] === header.kid);
     assert(jwk !== undefined, "the token's kid is published");
     const valid = testVerifyJws(
       "ES256",

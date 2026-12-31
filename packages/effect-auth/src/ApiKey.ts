@@ -17,8 +17,8 @@ import * as Option from "effect/Option";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { guardRecentSession } from "./Reauthentication.ts";
 import { verifiedAccountGate } from "./VerifiedAccount.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { Base64Url } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
@@ -464,13 +464,13 @@ const hasRequiredPermissions = (
   granted: Option.Option<Record<string, readonly string[]>>,
   required: Record<string, readonly string[]>,
 ): boolean =>
-  Arr.every(
-    R.toEntries(required),
+  Array.every(
+    Record.toEntries(required),
     ([resource, actions]) =>
-      Arr.isReadonlyArrayEmpty(actions) ||
+      Array.isReadonlyArrayEmpty(actions) ||
       Option.exists(
-        Option.flatMap(granted, (permissions) => R.get(permissions, resource)),
-        (grantedActions) => Arr.every(actions, (action) => grantedActions.includes(action)),
+        Option.flatMap(granted, (permissions) => Record.get(permissions, resource)),
+        (grantedActions) => Array.every(actions, (action) => grantedActions.includes(action)),
       ),
   );
 
@@ -619,6 +619,7 @@ export const make = (
             message: "API key not found",
           });
         }
+
         const apiKey = foundApiKey.value;
         return apiKey;
       });
@@ -766,6 +767,7 @@ export const make = (
       ) {
         const required = Option.fromUndefinedOr(requiredPermissions);
         const checked = yield* lookupAndCheck(plaintextKey, required);
+
         if (checked.refused !== undefined) return checked.refused;
         return { valid: true, apiKey: checked.key } satisfies ApiKeyVerifyResult;
       }),
@@ -791,7 +793,7 @@ export const make = (
             } satisfies RateLimitConfig)
             .pipe(
               Effect.as(Option.none<Errors.RateLimitError>()),
-              Effect.catchTag("RateLimitError", (e) => Effect.succeedSome(e)),
+              Effect.catchTag("RateLimitError", (error) => Effect.succeedSome(error)),
             );
           if (Option.isSome(limited)) {
             return {
@@ -811,6 +813,7 @@ export const make = (
             message: "API key not found",
           });
         }
+
         const apiKey = foundApiKey.value;
         return apiKey;
       }),
@@ -861,7 +864,7 @@ export const make = (
 
         const candidates = yield* store.listByUserId(userId);
 
-        const expired = Arr.filter(
+        const expired = Array.filter(
           candidates,
           (apiKey) =>
             apiKey.expiresAt !== undefined && DateTime.isGreaterThan(now, apiKey.expiresAt),
@@ -870,6 +873,7 @@ export const make = (
           concurrency: 1,
           discard: true,
         });
+
         return expired.length;
       }),
     };

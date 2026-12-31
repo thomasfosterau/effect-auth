@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import {
@@ -374,7 +374,7 @@ export const getPhoneNumber = (
   userId: string,
 ): Effect.Effect<Option.Option<string>, Errors.AuthError> =>
   Effect.map(identifierStore.listByUser(userId), (all) => {
-    const phones = Arr.sort(
+    const phones = Array.sort(
       all.filter((id) => id.type === "phone"),
       Order.mapInput(Order.Number, (id: (typeof all)[number]) =>
         DateTime.toEpochMillis(id.createdAt),
@@ -382,8 +382,8 @@ export const getPhoneNumber = (
     );
     return Option.map(
       Option.orElse(
-        Arr.findFirst(phones, (id) => id.verified),
-        () => Arr.head(phones),
+        Array.findFirst(phones, (id) => id.verified),
+        () => Array.head(phones),
       ),
       (id) => id.value,
     );
@@ -523,6 +523,7 @@ export const make = (
           deliver,
           hidesAccount: hidesAccount(purpose),
         });
+
         return { attemptId } satisfies PhoneOtpSent;
       }),
 
@@ -544,7 +545,7 @@ export const make = (
           definedKeys({
             method: "phone-otp",
             identifier: { type: "phone", value: phoneNumber },
-            userId: Option.getOrUndefined(Option.map(owned, (o) => o.user.id)),
+            userId: Option.getOrUndefined(Option.map(owned, (value) => value.user.id)),
           }),
         );
 
@@ -586,6 +587,7 @@ export const make = (
           "phone-otp",
           options?.sessionAttributes,
         );
+
         return { user, ...issued } satisfies PhoneOtpAuthResult;
       }, reportFailure),
 
@@ -636,6 +638,7 @@ export const make = (
         if (Option.isNone(foundUser)) {
           return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
         }
+
         const user = foundUser.value;
         return user;
       }, reportFailure),

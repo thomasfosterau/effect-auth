@@ -8,10 +8,10 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import { HttpApiBuilder } from "effect/http-api";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { AuthApi } from "../HttpApi.ts";
@@ -109,8 +109,9 @@ const RELATED_ORIGINS_CACHE_CONTROL = "public, max-age=3600";
 const jwksDocument = Effect.fn("HttpServer.jwksDocument")(function* () {
   const jwt = yield* resolveJwt;
   const jwks = yield* jwt.service.getJwks.pipe(
-    Effect.catchTags({ AuthError: (e) => internalServerError(e) }),
+    Effect.catchTags({ AuthError: (error) => internalServerError(error) }),
   );
+
   return { keys: [...jwks.keys] };
 });
 
@@ -128,13 +129,13 @@ const oauthError = (error: string, description?: string): Effect.Effect<never, S
 
 /** RFC 6749 §3.3's space-delimited `scope`, as a list. */
 const scopeList = (scope?: string): ReadonlyArray<string> =>
-  scope === undefined ? [] : Arr.filter(Str.split(scope, " "), Str.isNonEmpty);
+  scope === undefined ? [] : Array.filter(String.split(scope, " "), String.isNonEmpty);
 
 /** `target` with a second-factor challenge in its fragment, replacing any fragment it had. */
 const withSecondFactorFragment = (target: string, challenge: SecondFactorChallenge): string =>
   `${target.split("#")[0]}#${new URLSearchParams({
     second_factor: challenge.token,
-    expires_at: String(DateTime.toEpochMillis(challenge.expiresAt)),
+    expires_at: globalThis.String(DateTime.toEpochMillis(challenge.expiresAt)),
   }).toString()}`;
 
 /** A request URL's query string exactly as received, without the `?`. */
@@ -193,19 +194,20 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
         const token = sessionIdFromRequest(request, cfg);
         if (
           Option.isSome(token) &&
-          Arr.isReadonlyArrayNonEmpty(
-            Arr.intersection(yield* sessionIds(token.value), endedSessions),
+          Array.isReadonlyArrayNonEmpty(
+            Array.intersection(yield* sessionIds(token.value), endedSessions),
           )
         ) {
           yield* clearSiteDataOnSignOut(cfg);
           yield* clearSessionCookies(request, cfg, token.value);
         }
+
         return HttpServerResponse.redirect(redirectTo, { status: 303 });
       }).pipe(
         Effect.catchTags({
           SsoError: refused("access_denied"),
-          AuthError: (e) =>
-            Effect.logError("[effect-auth] internal error", e).pipe(
+          AuthError: (error) =>
+            Effect.logError("[effect-auth] internal error", error).pipe(
               Effect.as(ssoErrorRedirect("server_error")),
             ),
         }),
@@ -236,14 +238,15 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             const begun = yield* device.service
               .begin({
                 clientId: payload.client_id,
-                ...(Arr.isReadonlyArrayNonEmpty(scopes) && { scopes }),
+                ...(Array.isReadonlyArrayNonEmpty(scopes) && { scopes }),
               })
               .pipe(
                 Effect.catchTags({
-                  DeviceClientError: (e) => oauthError(e.error, e.message),
-                  AuthError: (e) => internalServerError(e),
+                  DeviceClientError: (error) => oauthError(error.error, error.message),
+                  AuthError: (error) => internalServerError(error),
                 }),
               );
+
             return {
               device_code: begun.deviceCode,
               user_code: begun.userCode,
@@ -275,28 +278,29 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             }
             const result = yield* device.service.poll(payload.device_code, payload.client_id).pipe(
               Effect.catchTags({
-                DevicePollError: (e) => oauthError(e.error, e.message),
-                SessionNotFoundError: (e) => internalServerError(e),
-                SessionExpiredError: (e) => internalServerError(e),
-                UserNotFoundError: (e) => internalServerError(e),
-                AuthError: (e) => internalServerError(e),
+                DevicePollError: (error) => oauthError(error.error, error.message),
+                SessionNotFoundError: (error) => internalServerError(error),
+                SessionExpiredError: (error) => internalServerError(error),
+                UserNotFoundError: (error) => internalServerError(error),
+                AuthError: (error) => internalServerError(error),
                 // A session hook refused the grant: the device stops polling.
                 // A rate limit asks it to poll more slowly instead.
-                RateLimitError: (e) => oauthError("slow_down", e.message),
-                ...hookRefusals((e) => oauthError("access_denied", e.message)),
+                RateLimitError: (error) => oauthError("slow_down", error.message),
+                ...hookRefusals((error) => oauthError("access_denied", error.message)),
               }),
             );
             const now = yield* Clock.currentTimeMillis;
+
             return {
               access_token: result.token,
-              token_type: P.hasProperty(result.session.attributes, Types.DPOP_JKT_ATTRIBUTE)
+              token_type: Predicate.hasProperty(result.session.attributes, Types.DPOP_JKT_ATTRIBUTE)
                 ? ("DPoP" as const)
                 : ("Bearer" as const),
               expires_in: Math.max(
                 0,
                 Math.floor((DateTime.toEpochMillis(result.session.expiresAt) - now) / 1000),
               ),
-              scope: Arr.join(result.grant.scopes, " "),
+              scope: Array.join(result.grant.scopes, " "),
             };
           }),
         )
@@ -317,8 +321,8 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
               Effect.catchTags({
                 SsoError: detailedBadRequestFor,
                 // The IdP failed, not the caller: logged, and answered generically.
-                SsoUpstreamError: (e) => internalServerError(e),
-                AuthError: (e) => internalServerError(e),
+                SsoUpstreamError: (error) => internalServerError(error),
+                AuthError: (error) => internalServerError(error),
                 ...hookFailures,
               }),
             );
@@ -360,8 +364,8 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                   SsoError: refused("access_denied"),
                   ...hookRefusals(refused("access_denied")),
                   RateLimitError: refused("temporarily_unavailable"),
-                  AuthError: (e) =>
-                    Effect.logError("[effect-auth] internal error", e).pipe(
+                  AuthError: (error) =>
+                    Effect.logError("[effect-auth] internal error", error).pipe(
                       Effect.as(ssoErrorRedirect("server_error")),
                     ),
                 }),
@@ -393,12 +397,12 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             yield* noStore;
             yield* sso.service.oidcBackchannelLogout(params.providerId, payload.logout_token).pipe(
               Effect.catchTags({
-                SsoError: (e) =>
-                  Effect.logWarning("[effect-auth] Logout Token refused", e).pipe(
+                SsoError: (error) =>
+                  Effect.logWarning("[effect-auth] Logout Token refused", error).pipe(
                     Effect.andThen(oauthError("invalid_request", "The logout token was refused")),
                   ),
-                AuthError: (e) =>
-                  Effect.logError("[effect-auth] internal error", e).pipe(
+                AuthError: (error) =>
+                  Effect.logError("[effect-auth] internal error", error).pipe(
                     Effect.andThen(oauthError("server_error")),
                   ),
               }),
@@ -417,7 +421,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             return yield* sso.service.samlMetadata(params.providerId).pipe(
               Effect.catchTags({
                 SsoError: detailedBadRequestFor,
-                AuthError: (e) => internalServerError(e),
+                AuthError: (error) => internalServerError(error),
               }),
             );
           }),
@@ -457,6 +461,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                 sessionId: session.resolved.session.id,
               })
               .pipe(actingAs(session.resolved.session), oidcCallerFailures);
+
             return authorizationAnswer(result);
           }),
         )
@@ -489,6 +494,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                 ...dpop,
               })
               .pipe(answerTokenErrors);
+
             return { request_uri: pushed.requestUri, expires_in: pushed.expiresIn };
           }),
         )
@@ -518,6 +524,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
               cfg,
               Option.filter(session, () => ends),
             );
+
             return afterProviderSession(uris, redirectTo, 302);
           }),
         )
@@ -535,6 +542,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
               .endSession({}, Option.none())
               .pipe(Effect.catchTag("AuthError", internalServerError));
             const uris = yield* endProviderSession(service, request, cfg, session);
+
             return afterProviderSession(uris, redirectTo, 303);
           }),
         )
@@ -559,6 +567,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             const result = yield* oidc.service
               .consent(resolved.user.id, payload.consentCode, payload.accept, state.browserState)
               .pipe(actingAs(resolved.session), oidcCallerFailures);
+
             return { redirectTo: result.redirectTo, ...definedKeys({ formPost: result.formPost }) };
           }),
         )
@@ -592,6 +601,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                 ...dpop,
               })
               .pipe(answerTokenErrors);
+
             return {
               access_token: result.accessToken,
               token_type: result.tokenType,
@@ -641,6 +651,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                 ...(Option.isSome(resourceRequest) && { resourceRequest: resourceRequest.value }),
               })
               .pipe(answerTokenErrors);
+
             return Option.match(result, {
               onNone: () => ({ active: false }),
               onSome: (token) => introspectionView(oidc.service.issuer, token),
@@ -676,6 +687,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
                 }),
               })
               .pipe(asRegistration);
+
             const registrationEndpoint = registrationEndpointOf(oidc.service);
             return {
               ...encodeOidcRegistration(result.client, registrationEndpoint),
@@ -695,6 +707,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             const client = yield* oidc.service
               .readDynamicClient(params.clientId, token)
               .pipe(asRegistration);
+
             return encodeOidcRegistration(client, registrationEndpointOf(oidc.service));
           }),
         )
@@ -705,6 +718,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
             const client = yield* oidc.service
               .updateDynamicClient(params.clientId, token, registrationMetadata(payload))
               .pipe(asRegistration);
+
             return encodeOidcRegistration(client, registrationEndpointOf(oidc.service));
           }),
         )
@@ -719,6 +733,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
           Effect.gen(function* () {
             yield* publicCacheControl;
             const oidc = yield* resolveOidcProvider;
+
             return oidc.service.getMetadata();
           }),
         )
@@ -726,6 +741,7 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
           Effect.gen(function* () {
             yield* publicCacheControl;
             const oidc = yield* resolveOidcProvider;
+
             return oidc.service.getAuthorizationServerMetadata();
           }),
         )
@@ -737,10 +753,11 @@ export const authGroupLayer = HttpApiBuilder.group(AuthApi, "auth", (handlers) =
           Effect.gen(function* () {
             const { service } = yield* resolveWebAuthn;
             const { relatedOrigins } = service.relyingParty;
-            if (Arr.isReadonlyArrayEmpty(relatedOrigins)) {
+            if (Array.isReadonlyArrayEmpty(relatedOrigins)) {
               return yield* new S.NotFound({ message: "No related origins are configured" });
             }
             yield* setResponseHeader("cache-control", RELATED_ORIGINS_CACHE_CONTROL);
+
             return { origins: relatedOrigins };
           }),
         )

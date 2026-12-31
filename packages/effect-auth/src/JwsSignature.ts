@@ -121,5 +121,6 @@ export const signWithPkcs8 = (
 ): Effect.Effect<string, JoseError.JoseError, Signature.Signature> =>
   Effect.gen(function* () {
     const key = yield* Jwk.importPkcs8(privateKeyPem, algorithm);
+
     return Redacted.value(yield* Jws.sign(payload, key, header));
   });

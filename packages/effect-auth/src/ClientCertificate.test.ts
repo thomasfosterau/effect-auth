@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -345,13 +345,13 @@ describe("ClientCertificateVerifier — the path", () => {
           }),
         );
       const clique = yield* Effect.forEach(
-        Arr.makeBy(30, (index) => `30${String(index).padStart(2, "0")}`),
+        Array.makeBy(30, (index) => `30${String(index).padStart(2, "0")}`),
         (serial) => issue(rogue, serial, [basicConstraints(true)]),
         { concurrency: 1 },
       );
       const leaf = yield* issue(pki.leaf, "4001", leafExtensions);
       const checks = yield* Ref.make(0);
-      const certificates = Result.all(Arr.map([leaf, ...clique], X509.readCertificate));
+      const certificates = Result.all(Array.map([leaf, ...clique], X509.readCertificate));
       assert(Result.isSuccess(certificates));
       const [first, ...others] = certificates.success;
       assert(first !== undefined);
@@ -653,6 +653,7 @@ const provesTheSame = (
 ) =>
   Effect.gen(function* () {
     const [expected, found] = [yield* verify(), yield* verify(chain, config)];
+
     assert(Result.isSuccess(expected));
     return Result.match(found, {
       onFailure: () => true,

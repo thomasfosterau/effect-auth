@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { KeyValueStore } from "effect/persistence";
 import * as ApiKey from "../ApiKey.ts";
@@ -51,7 +51,7 @@ const sessionStore = (): typeof SessionStore.Service => {
       }),
     listByUserId: (userId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter(
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
           (session) => session.userId === userId,
         ),
       ),
@@ -70,7 +70,7 @@ const register = <E, R, LayerError>(
   layer: () => Layer.Layer<R, LayerError>,
 ): void => {
   describe(`${suite.contract} conformance`, () => {
-    Arr.forEach(suite.cases, (testCase) => {
+    Array.forEach(suite.cases, (testCase) => {
       it(testCase.name, () =>
         expect(
           Effect.runPromise(testCase.run.pipe(Effect.provide(layer()))),
@@ -117,6 +117,7 @@ const oneTimeTokenStore = (yieldBetween = false): typeof OneTimeTokenStore.Servi
         const found = yield* get(token);
         if (yieldBetween) yield* Effect.yieldNow;
         if (Option.isSome(found)) yield* remove(token);
+
         return found;
       }),
     delete: remove,
@@ -165,7 +166,7 @@ const failures = async <E, R>(
   layer: () => Layer.Layer<R>,
 ): Promise<ReadonlyArray<{ readonly name: string; readonly error: unknown }>> => {
   const failed: Array<{ readonly name: string; readonly error: unknown }> = [];
-  await Arr.reduce(suite.cases, Promise.resolve(), async (previous, testCase) => {
+  await Array.reduce(suite.cases, Promise.resolve(), async (previous, testCase) => {
     await previous;
     const result = await Effect.runPromise(
       Effect.result(testCase.run.pipe(Effect.provide(layer()))),
@@ -212,7 +213,7 @@ describe("a broken store fails its suite", () => {
             ...inner,
             create: (session) => (MutableHashSet.add(ids, session.id), inner.create(session)),
             deleteByUserId: () =>
-              Effect.forEach(Arr.fromIterable(ids), (id) => inner.delete(id), {
+              Effect.forEach(Array.fromIterable(ids), (id) => inner.delete(id), {
                 concurrency: 1,
                 discard: true,
               }),

@@ -5,7 +5,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Errors from "./Errors.ts";
@@ -28,7 +28,7 @@ export const verifiedAccountGate: Effect.Effect<VerifiedAccountGate> = Effect.ma
       (identifiers): VerifiedAccountGate =>
       (userId) =>
         Effect.flatMap(identifiers.listByUser(userId), (held) =>
-          Arr.some(held, (identifier) => identifier.verified)
+          Array.some(held, (identifier) => identifier.verified)
             ? Effect.void
             : Effect.fail(
                 new Errors.UnverifiedAccountError({

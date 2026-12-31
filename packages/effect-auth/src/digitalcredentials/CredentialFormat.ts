@@ -4,7 +4,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -79,7 +79,7 @@ export const claimAt = (
   path: ClaimPath,
 ): Option.Option<Types.Json> =>
   Option.map(
-    Arr.findFirst(credential.claims, (claim) => samePath(claim.path, path)),
+    Array.findFirst(credential.claims, (claim) => samePath(claim.path, path)),
     (claim) => claim.value,
   );
 
@@ -175,8 +175,8 @@ const readAnchors = (id: string, inputs: ReadonlyArray<CertificateInput>) =>
   Effect.fromResult(
     Result.mapError(
       Result.flatMap(
-        Result.all(Arr.map(inputs, (input) => derItems(input, "CERTIFICATE"))),
-        (items) => Result.all(Arr.map(Arr.flatten(items), readCertificate)),
+        Result.all(Array.map(inputs, (input) => derItems(input, "CERTIFICATE"))),
+        (items) => Result.all(Array.map(Array.flatten(items), readCertificate)),
       ),
       (reason) => fail("config", `Issuer ${id}: a certificate ${reason}`),
     ),
@@ -190,14 +190,14 @@ export const readTrustList = (
   }>,
 ): Effect.Effect<ReadonlyArray<TrustEntry>, DigitalCredentialError> =>
   Effect.gen(function* () {
-    if (Arr.isReadonlyArrayEmpty(issuers)) {
+    if (Array.isReadonlyArrayEmpty(issuers)) {
       return yield* fail("config", "The trust list is empty, so no credential would verify");
     }
     if (issuers.some((issuer) => issuer.id === "")) {
       return yield* fail("config", "A trusted issuer has no id");
     }
-    const ids = Arr.map(issuers, (issuer) => issuer.id);
-    if (Arr.dedupe(ids).length !== ids.length) {
+    const ids = Array.map(issuers, (issuer) => issuer.id);
+    if (Array.dedupe(ids).length !== ids.length) {
       return yield* fail("config", "Two trusted issuers share an id");
     }
     const entries = yield* Effect.forEach(
@@ -209,10 +209,14 @@ export const readTrustList = (
         })),
       { concurrency: 1 },
     );
-    const anchors = Arr.flatMap(entries, (entry) => entry.anchors);
-    if (Arr.dedupeWith(anchors, (a, b) => sameBytes(a.der, b.der)).length !== anchors.length) {
+    const anchors = Array.flatMap(entries, (entry) => entry.anchors);
+    if (
+      Array.dedupeWith(anchors, (left, right) => sameBytes(left.der, right.der)).length !==
+      anchors.length
+    ) {
       return yield* fail("config", "Two trusted issuers share a certificate");
     }
+
     return entries;
   });
 
@@ -292,7 +296,7 @@ export const chainVerifier = (
       revocation === "none"
         ? Effect.void
         : Effect.forEach(
-            Arr.zip(path, Arr.drop(path, 1)),
+            Array.zip(path, Array.drop(path, 1)),
             ([certificate, issuer]) =>
               Effect.flatMap(
                 revocation.certificate({
@@ -307,7 +311,7 @@ export const chainVerifier = (
           );
 
     return Effect.fnUntraced(function* (chain: ReadonlyArray<Uint8Array>, now: number) {
-      const read = Result.all(Arr.map(chain, readCertificate));
+      const read = Result.all(Array.map(chain, readCertificate));
       if (Result.isFailure(read)) {
         return yield* fail("malformed", "The credential's certificate chain does not parse");
       }
@@ -316,13 +320,13 @@ export const chainVerifier = (
         return yield* fail("untrusted", "The credential carries no usable certificate chain");
       }
       const path = yield* buildPath(leaf, {
-        anchors: Arr.flatMap(entries, (entry) => entry.anchors),
-        intermediates: Arr.filter(intermediates, isCa),
+        anchors: Array.flatMap(entries, (entry) => entry.anchors),
+        intermediates: Array.filter(intermediates, isCa),
         maxLength: MAX_PATH_LENGTH,
         signedBy,
       });
-      const entry = Option.flatMap(Option.flatMap(path, Arr.last), (anchor) =>
-        Arr.findFirst(entries, (candidate) =>
+      const entry = Option.flatMap(Option.flatMap(path, Array.last), (anchor) =>
+        Array.findFirst(entries, (candidate) =>
           candidate.anchors.some((held) => sameBytes(held.der, anchor.der)),
         ),
       );
@@ -332,6 +336,7 @@ export const chainVerifier = (
       const problem = pathProblem(path.value, leaf, now);
       if (Option.isSome(problem)) return yield* problem.value;
       yield* checkRevocation(path.value, entry.value.id);
+
       return { issuerId: entry.value.id, leaf };
     });
   });
@@ -365,7 +370,7 @@ export const requestedClaims = (
 ): Effect.Effect<ReadonlyArray<VerifiedClaim>, DigitalCredentialError> =>
   Effect.fromOption(
     Option.all(
-      Arr.map(claims, (claim) =>
+      Array.map(claims, (claim) =>
         Option.map(
           Option.filter(lookup(claim.path), (value) => acceptsValue(claim, value)),
           (value) => ({ path: claim.path, value }),

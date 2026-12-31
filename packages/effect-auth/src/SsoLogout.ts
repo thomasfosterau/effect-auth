@@ -5,12 +5,12 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
@@ -83,7 +83,7 @@ const decodeJsonObject = Schema.decodeUnknownOption(Schema.fromJsonString(Types.
 
 /** One JSON segment of a compact JWS, unverified; `None` when it is not one. */
 const jwsSegment = (jws: string, index: 0 | 1): Option.Option<Types.JsonObject> =>
-  Arr.get(jws.split("."), index).pipe(
+  Array.get(jws.split("."), index).pipe(
     Option.flatMap((segment) => Result.getSuccess(Base64Url.decodeString(segment))),
     Option.flatMap(decodeJsonObject),
   );
@@ -92,7 +92,7 @@ const jwsSegment = (jws: string, index: 0 | 1): Option.Option<Types.JsonObject> 
 export const idTokenSessionId = (idToken: string): Option.Option<string> =>
   jwsSegment(idToken, 1).pipe(
     Option.map((claims) => claims["sid"]),
-    Option.filter(P.isString),
+    Option.filter(Predicate.isString),
     Option.filter((sid) => sid !== ""),
   );
 
@@ -124,7 +124,7 @@ const verifyLogoutToken = Effect.fn("SsoService.verifyLogoutToken")(function* (
   if (
     Option.exists(
       type,
-      (typ) => !P.isString(typ) || !Arr.contains(LOGOUT_TOKEN_TYPES, typ.toLowerCase()),
+      (typ) => !Predicate.isString(typ) || !Array.contains(LOGOUT_TOKEN_TYPES, typ.toLowerCase()),
     )
   ) {
     return yield* invalidLogout("The Logout Token has another token type");
@@ -138,7 +138,7 @@ const verifyLogoutToken = Effect.fn("SsoService.verifyLogoutToken")(function* (
     OutboundHttp.provide(outbound),
     Effect.mapError((cause) => invalidLogout("The Logout Token could not be verified", cause)),
   );
-  if (P.hasProperty(payload, "nonce")) {
+  if (Predicate.hasProperty(payload, "nonce")) {
     return yield* invalidLogout("The Logout Token carries a nonce");
   }
   const claims = yield* decodeLogoutTokenClaims(payload).pipe(
@@ -147,6 +147,7 @@ const verifyLogoutToken = Effect.fn("SsoService.verifyLogoutToken")(function* (
   if (claims.sub === undefined && claims.sid === undefined) {
     return yield* invalidLogout("The Logout Token names neither a user nor a session");
   }
+
   const expiresAt = DateTime.make(claims.exp * 1000);
   return Option.isNone(expiresAt)
     ? yield* invalidLogout("The Logout Token's exp is out of range")
@@ -185,9 +186,9 @@ const samlQueries = (request: {
   readonly nameId: string;
   readonly sessionIndexes: ReadonlyArray<string>;
 }): ReadonlyArray<SsoSessionQuery> =>
-  Arr.isReadonlyArrayEmpty(request.sessionIndexes)
+  Array.isReadonlyArrayEmpty(request.sessionIndexes)
     ? [{ subject: request.nameId }]
-    : Arr.map(Arr.dedupe(request.sessionIndexes), (sid) => ({ subject: request.nameId, sid }));
+    : Array.map(Array.dedupe(request.sessionIndexes), (sid) => ({ subject: request.nameId, sid }));
 
 /** Everything `Sso.ts` hands over, resolved where its layer is built. */
 export interface SsoLogoutDependencies {
@@ -237,13 +238,13 @@ export const ssoLogout = Effect.fn("SsoLogout.make")(function* (deps: SsoLogoutD
     const present = yield* hooks;
     if (Option.isNone(present)) return;
     yield* Effect.forEach(
-      R.toEntries(Arr.groupBy(ended, (entry) => entry.userId)),
+      Record.toEntries(Array.groupBy(ended, (entry) => entry.userId)),
       ([userId, entries]) =>
         notifyAfter(present.value.afterSsoLogout, {
           providerId: provider.id,
           protocol: provider.protocol,
           userId,
-          sessionIds: Arr.getSomes(Arr.map(entries, (entry) => entry.sessionId)),
+          sessionIds: Array.getSomes(Array.map(entries, (entry) => entry.sessionId)),
           initiator,
         }),
       { concurrency: 1, discard: true },
@@ -258,11 +259,11 @@ export const ssoLogout = Effect.fn("SsoLogout.make")(function* (deps: SsoLogoutD
   ) {
     const find = Effect.map(
       Effect.forEach(queries, (query) => store.find(provider.id, query), { concurrency: 1 }),
-      Arr.flatten,
+      Array.flatten,
     );
     // Sign-ins awaiting their second factor first, and the sessions read
     // after, so one redeemed meanwhile is found as a session.
-    const pending = Arr.filter(
+    const pending = Array.filter(
       yield* find,
       (link) => awaitsSecondFactor(link) && link.endedAt === undefined,
     );
@@ -271,7 +272,7 @@ export const ssoLogout = Effect.fn("SsoLogout.make")(function* (deps: SsoLogoutD
       concurrency: 1,
       discard: true,
     });
-    const named = Arr.filter(yield* find, (link) => !awaitsSecondFactor(link));
+    const named = Array.filter(yield* find, (link) => !awaitsSecondFactor(link));
     const revoked = yield* Effect.forEach(
       named,
       (link) =>
@@ -281,24 +282,25 @@ export const ssoLogout = Effect.fn("SsoLogout.make")(function* (deps: SsoLogoutD
         ),
       { concurrency: 1 },
     );
-    const ended = Arr.filter(revoked, (entry) => entry.held);
+    const ended = Array.filter(revoked, (entry) => entry.held);
     yield* notify(
       provider,
       [
-        ...Arr.map(ended, ({ sessionId, userId }) => ({
+        ...Array.map(ended, ({ sessionId, userId }) => ({
           userId,
           sessionId: Option.some(sessionId),
         })),
-        ...Arr.map(pending, ({ userId }) => ({ userId, sessionId: Option.none<string>() })),
+        ...Array.map(pending, ({ userId }) => ({ userId, sessionId: Option.none<string>() })),
       ],
       "identity-provider",
     );
-    if (Arr.isReadonlyArrayEmpty(ended) && Arr.isReadonlyArrayEmpty(pending)) {
+    if (Array.isReadonlyArrayEmpty(ended) && Array.isReadonlyArrayEmpty(pending)) {
       yield* Effect.logInfo("SSO logout named no live session").pipe(
         Effect.annotateLogs({ ssoProviderId: provider.id }),
       );
     }
-    return Arr.map(ended, (entry) => entry.sessionId);
+
+    return Array.map(ended, (entry) => entry.sessionId);
   });
 
   /** Where this SP's `LogoutRequest` for the linked session goes. */
@@ -393,6 +395,7 @@ export const ssoLogout = Effect.fn("SsoLogout.make")(function* (deps: SsoLogoutD
           signing,
         })
         .pipe(Effect.mapError(misconfigured));
+
       return { redirectTo, endedSessions } satisfies SamlLogoutResult;
     }),
 

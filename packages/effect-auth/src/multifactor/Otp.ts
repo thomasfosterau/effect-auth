@@ -1,11 +1,11 @@
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import { SecureRandom } from "effect/crypto";
 import * as Cipher from "../Cipher.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -82,12 +82,13 @@ export class OtpUriError extends Schema.TaggedError<
 
 const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/** `f` of `0` to `n - 1`; `Arr.makeBy` makes at least one. */
-const times = <A>(n: number, f: (i: number) => A): Array<A> => (n > 0 ? Arr.makeBy(n, f) : []);
+/** `f` of `0` to `n - 1`; `Array.makeBy` makes at least one. */
+const times = <A>(count: number, transform: (i: number) => A): Array<A> =>
+  count > 0 ? Array.makeBy(count, transform) : [];
 
-/** Consecutive groups of `size` (the last may be shorter), in linear time, unlike `Arr.chunksOf`. */
+/** Consecutive groups of `size` (the last may be shorter), in linear time, unlike `Array.chunksOf`. */
 const groupsOf = <A>(items: ReadonlyArray<A>, size: number): Array<ReadonlyArray<A>> =>
-  times(Math.ceil(items.length / size), (i) => items.slice(i * size, (i + 1) * size));
+  times(Math.ceil(items.length / size), (index) => items.slice(index * size, (index + 1) * size));
 
 /**
  * Generate cryptographically secure random bytes for OTP secret
@@ -105,6 +106,7 @@ export const generateSecret = (
       });
     }
     const bytes = yield* crypto.randomBytes(length);
+
     return bytes;
   });
 
@@ -119,10 +121,11 @@ export const encodeBase32 = (buffer: Uint8Array): string =>
   // Each 5 bytes are 40 bits, 8 characters: arithmetic on one number per
   // group, so the work stays linear with no per-bit strings. A final partial
   // group is right-padded with zero bits.
-  Arr.flatMap(groupsOf(Arr.fromIterable(buffer), 5), (group) => {
-    const value = Arr.reduce(group, 0, (acc, byte) => acc * 256 + byte) * 256 ** (5 - group.length);
-    return times(Math.ceil((group.length * 8) / 5), (i) =>
-      base32Alphabet.charAt(Math.floor(value / 2 ** (35 - 5 * i)) % 32),
+  Array.flatMap(groupsOf(Array.fromIterable(buffer), 5), (group) => {
+    const value =
+      Array.reduce(group, 0, (acc, byte) => acc * 256 + byte) * 256 ** (5 - group.length);
+    return times(Math.ceil((group.length * 8) / 5), (index) =>
+      base32Alphabet.charAt(Math.floor(value / 2 ** (35 - 5 * index)) % 32),
     );
   }).join("");
 
@@ -134,7 +137,7 @@ export const decodeBase32 = (base32: string): Effect.Effect<Uint8Array, Errors.H
     // UTF-16 code units, so an invalid character is reported as it was indexed.
     const chars = base32.toUpperCase().replace(/[=\s]/g, "").split("");
     return Option.match(
-      Arr.findFirst(chars, (char) => base32Alphabet.indexOf(char) === -1),
+      Array.findFirst(chars, (char) => base32Alphabet.indexOf(char) === -1),
       {
         onSome: (char) =>
           Effect.fail(
@@ -150,13 +153,13 @@ export const decodeBase32 = (base32: string): Effect.Effect<Uint8Array, Errors.H
           // trailing bits short of a byte are dropped.
           Effect.succeed(
             Uint8Array.from(
-              Arr.flatMap(groupsOf(chars, 8), (group) => {
+              Array.flatMap(groupsOf(chars, 8), (group) => {
                 const value =
-                  Arr.reduce(group, 0, (acc, char) => acc * 32 + base32Alphabet.indexOf(char)) *
+                  Array.reduce(group, 0, (acc, char) => acc * 32 + base32Alphabet.indexOf(char)) *
                   32 ** (8 - group.length);
                 return times(
                   Math.floor((group.length * 5) / 8),
-                  (i) => Math.floor(value / 2 ** (32 - 8 * i)) % 256,
+                  (index) => Math.floor(value / 2 ** (32 - 8 * index)) % 256,
                 );
               }),
             ),
@@ -198,9 +201,9 @@ export const generateHotp = (
     const algorithm = config?.algorithm ?? "sha1";
 
     // Validate and decode secret if it's a string
-    if (P.isString(secret)) {
+    if (Predicate.isString(secret)) {
       const trimmed = secret.trim();
-      if (Str.isEmpty(trimmed)) {
+      if (String.isEmpty(trimmed)) {
         return yield* new Errors.HashingError({
           message: "Secret must be a non-empty string",
         });
@@ -208,7 +211,7 @@ export const generateHotp = (
     }
 
     // Decode secret if it's a string
-    const secretBuffer = P.isString(secret) ? yield* decodeBase32(secret) : secret;
+    const secretBuffer = Predicate.isString(secret) ? yield* decodeBase32(secret) : secret;
 
     // Validate buffer is not empty
     if (secretBuffer.byteLength === 0) {
@@ -236,6 +239,7 @@ export const generateHotp = (
         const second = yield* byteAt(offset + 1);
         const third = yield* byteAt(offset + 2);
         const fourth = yield* byteAt(offset + 3);
+
         return ((first & 0x7f) << 24) | (second << 16) | (third << 8) | fourth;
       }),
       () => new Errors.HashingError({ message: "HMAC output is too short for HOTP" }),
@@ -263,7 +267,7 @@ export const verifyHotp = (
 ): Effect.Effect<boolean, Errors.HashingError> =>
   Effect.gen(function* () {
     // Validate token: must be a non-empty string of digits
-    if (!token || Str.isEmpty(token) || !/^\d+$/u.test(token)) {
+    if (!token || String.isEmpty(token) || !/^\d+$/u.test(token)) {
       return false;
     }
 
@@ -345,7 +349,7 @@ export const verifyTotp = (
     // Check current time step and adjacent steps within window, in order,
     // stopping at the first match
     const matched = yield* Effect.findFirst(
-      Arr.range(currentCounter - window, currentCounter + window),
+      Array.range(currentCounter - window, currentCounter + window),
       (counter) =>
         generateHotp(secret, counter, hotpConfig).pipe(
           // Timing-safe comparison
@@ -373,9 +377,9 @@ export const generateOtpUri = (params: OtpUriParams): Result.Result<string, OtpU
   const invalid = (message: string) => Result.fail(new OtpUriError({ message }));
 
   // Validate secret is a valid base32 string
-  if (!P.isString(secret)) return invalid("Secret must be a string");
+  if (!Predicate.isString(secret)) return invalid("Secret must be a string");
   const trimmed = secret.trim();
-  if (Str.isEmpty(trimmed)) return invalid("Secret cannot be empty");
+  if (String.isEmpty(trimmed)) return invalid("Secret cannot be empty");
   // Allow only Base32 characters A-Z and 2-7 (case-insensitive), with optional padding
   if (!/^[A-Z2-7]+=*$/i.test(trimmed)) {
     return invalid("Invalid Base32 secret provided to generateOtpUri");
@@ -425,5 +429,6 @@ export const generateBase32Secret = (
 ): Effect.Effect<string, Errors.HashingError> =>
   Effect.gen(function* () {
     const bytes = yield* generateSecret(crypto, length);
+
     return encodeBase32(bytes);
   });

@@ -44,7 +44,7 @@
  * @since 0.13.0
  * @module ClientCertificate
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -53,8 +53,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -354,29 +354,34 @@ const urlDecoded = (raw: string): Read<string> =>
 
 /** An XFCC element's `key=value` pairs, a quoted value unquoted. */
 const xfccFields = (element: string): ReadonlyArray<readonly [string, string]> =>
-  Arr.getSomes(
-    Arr.map(Arr.fromIterable(element.matchAll(/([A-Za-z]+)=("(?:[^"\\]|\\.)*"|[^;]*)/g)), (match) =>
-      Option.map(Option.all({ name: Arr.get(match, 1), value: Arr.get(match, 2) }), (field) => {
-        const { name, value } = field;
-        return [
-          name.toLowerCase(),
-          value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value,
-        ] as const;
-      }),
+  Array.getSomes(
+    Array.map(
+      Array.fromIterable(element.matchAll(/([A-Za-z]+)=("(?:[^"\\]|\\.)*"|[^;]*)/g)),
+      (match) =>
+        Option.map(
+          Option.all({ name: Array.get(match, 1), value: Array.get(match, 2) }),
+          (field) => {
+            const { name, value } = field;
+            return [
+              name.toLowerCase(),
+              value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value,
+            ] as const;
+          },
+        ),
     ),
   );
 
 /** The certificate PEM of an XFCC header's last element: `Chain`, else `Cert`. */
 const xfccPem = (header: string): Read<string> => {
-  const elements = Arr.fromIterable(header.matchAll(/(?:"(?:[^"\\]|\\.)*"|[^,"])+/g));
+  const elements = Array.fromIterable(header.matchAll(/(?:"(?:[^"\\]|\\.)*"|[^,"])+/g));
   const last = Option.getOrElse(
-    Option.map(Arr.last(elements), (match) => match[0]),
+    Option.map(Array.last(elements), (match) => match[0]),
     () => "",
   );
   const fields = xfccFields(last);
   const value = (key: string) =>
     Option.map(
-      Arr.findFirst(fields, ([name]) => name === key),
+      Array.findFirst(fields, ([name]) => name === key),
       ([, found]) => found,
     );
   return Result.flatMap(
@@ -398,7 +403,10 @@ const forwardedChain = (header: string, format: "pem" | "xfcc"): Read<ReadonlyAr
           ? yield* urlDecoded(header)
           : header;
     const items = yield* derItems(pem.trim(), "CERTIFICATE");
-    return Arr.isReadonlyArrayNonEmpty(items) ? items : yield* Result.fail("holds no certificate");
+
+    return Array.isReadonlyArrayNonEmpty(items)
+      ? items
+      : yield* Result.fail("holds no certificate");
   });
 
 // ---------------------------------------------------------------------------
@@ -414,8 +422,8 @@ const readConfigured = <A>(
 ): Effect.Effect<ReadonlyArray<A>, ClientCertificateError> =>
   Effect.fromResult(
     Result.mapError(
-      Result.flatMap(Result.all(Arr.map(inputs, (input) => derItems(input, label))), (items) =>
-        Result.all(Arr.map(Arr.flatten(items), read)),
+      Result.flatMap(Result.all(Array.map(inputs, (input) => derItems(input, label))), (items) =>
+        Result.all(Array.map(Array.flatten(items), read)),
       ),
       (reason) => fail("config", `${what} ${reason}`),
     ),
@@ -489,7 +497,7 @@ export const make = (
       readCertificate,
       "A trust anchor",
     );
-    if (Arr.isReadonlyArrayEmpty(anchors) && Arr.isReadonlyArrayNonEmpty(config.trustAnchors)) {
+    if (Array.isReadonlyArrayEmpty(anchors) && Array.isReadonlyArrayNonEmpty(config.trustAnchors)) {
       return yield* fail("config", "The trust anchors hold no certificate");
     }
     const configuredIntermediates = yield* readConfigured(
@@ -572,7 +580,7 @@ export const make = (
                 fail("untrusted", "A certificate in the path may not issue certificates"),
               ),
         () =>
-          !Arr.isReadonlyArrayNonEmpty(acceptedPolicies) ||
+          !Array.isReadonlyArrayNonEmpty(acceptedPolicies) ||
           (Option.exists(leaf.extensions.policies, (policies) =>
             policies.some((policy) => acceptedPolicies.includes(policy)),
           ) &&
@@ -588,7 +596,7 @@ export const make = (
             ? Option.none()
             : Option.some(fail("policy", "The certificate does not assert an accepted policy")),
       ];
-      return Arr.findFirst(checks, (check) => check());
+      return Array.findFirst(checks, (check) => check());
     };
 
     /** Whether `crl`, from `issuer`, covers `certificate` now. */
@@ -601,7 +609,7 @@ export const make = (
     ): Effect.Effect<boolean> => {
       const scopeFits =
         sameBytes(crl.issuer, certificate.issuer) &&
-        !Arr.isReadonlyArrayNonEmpty(crl.unhandledCritical) &&
+        !Array.isReadonlyArrayNonEmpty(crl.unhandledCritical) &&
         !crl.scope.unsupported &&
         !(crl.scope.onlyUserCerts && isCa(certificate)) &&
         !(crl.scope.onlyCaCerts && !isCa(certificate)) &&
@@ -619,14 +627,14 @@ export const make = (
     const loadCrls: Effect.Effect<ReadonlyArray<Crl>, Errors.AuthError> = Option.match(staticCrls, {
       onSome: Effect.succeed,
       onNone: () =>
-        P.isObject(revocation) && "crls" in revocation && Effect.isEffect(revocation.crls)
+        Predicate.isObject(revocation) && "crls" in revocation && Effect.isEffect(revocation.crls)
           ? Effect.map(revocation.crls, (inputs) =>
-              Arr.flatMap(inputs, (input) =>
+              Array.flatMap(inputs, (input) =>
                 Result.match(derItems(input, "X509 CRL"), {
                   // A CRL that does not parse covers nothing.
                   onFailure: () => [],
                   onSuccess: (items) =>
-                    Arr.getSomes(Arr.map(items, (der) => Result.getSuccess(readCrl(der)))),
+                    Array.getSomes(Array.map(items, (der) => Result.getSuccess(readCrl(der)))),
                 }),
               ),
             )
@@ -651,7 +659,7 @@ export const make = (
       return Effect.map(
         Effect.filter(crls, (crl) => covers(crl, certificate, issuer, now, crlGraceMs)),
         (covering): RevocationStatus =>
-          !Arr.isReadonlyArrayNonEmpty(covering)
+          !Array.isReadonlyArrayNonEmpty(covering)
             ? "unknown"
             : covering.some((crl) => crl.revoked.includes(certificate.serialNumber))
               ? "revoked"
@@ -663,7 +671,7 @@ export const make = (
       Effect.gen(function* () {
         const crls = revocation === "none" || "check" in revocation ? [] : yield* loadCrls;
         const statuses = yield* Effect.forEach(
-          Arr.zip(path.slice(0, -1), path.slice(1)),
+          Array.zip(path.slice(0, -1), path.slice(1)),
           ([certificate, issuer]) => statusOf(certificate, issuer, crls, now),
           { concurrency: 1 },
         );
@@ -685,6 +693,7 @@ export const make = (
         if (leaf === undefined || issuer === undefined) {
           return yield* fail("untrusted", "Empty certificate path");
         }
+
         const names = leaf.extensions.alternativeNames;
         return {
           fingerprint: yield* sha256Hex(leaf.der),
@@ -693,8 +702,8 @@ export const make = (
           commonName: leaf.commonName,
           emails: names.emails,
           userPrincipalNames: names.userPrincipalNames,
-          fascN: names.fascNs.length === 1 ? Arr.head(names.fascNs) : Option.none(),
-          uuids: Arr.filterMap(names.uris, (uri) =>
+          fascN: names.fascNs.length === 1 ? Array.head(names.fascNs) : Option.none(),
+          uuids: Array.filterMap(names.uris, (uri) =>
             /^urn:uuid:/i.test(uri) ? Result.succeed(uri.slice(9).toLowerCase()) : Result.failVoid,
           ),
           policies: Option.getOrElse(leaf.extensions.policies, () => []),
@@ -705,7 +714,7 @@ export const make = (
     const verify = Effect.fn("ClientCertificateVerifier.verify")(function* (
       chain: ReadonlyArray<Uint8Array>,
     ) {
-      const read = Result.all(Arr.map(chain, readCertificate));
+      const read = Result.all(Array.map(chain, readCertificate));
       if (Result.isFailure(read)) {
         return yield* fail("malformed", `The forwarded certificate ${read.failure}`);
       }
@@ -736,7 +745,10 @@ export const make = (
     const proxyTrusted = (source: CredentialSource): Effect.Effect<boolean> => {
       const proof = forwarded.proxySecret;
       if (proof === undefined) return Effect.succeed(true);
-      const proofHeader = Option.filter(source.header(proof.header.toLowerCase()), Str.isNonEmpty);
+      const proofHeader = Option.filter(
+        source.header(proof.header.toLowerCase()),
+        String.isNonEmpty,
+      );
       if (Option.isNone(proofHeader)) return Effect.succeed(false);
       const presented = proofHeader.value;
       return Effect.map(
@@ -772,6 +784,7 @@ export const make = (
         if (Result.isFailure(chain)) {
           return yield* fail("malformed", `The forwarded certificate header ${chain.failure}`);
         }
+
         return Option.some(yield* verify(chain.success));
       }),
     };
@@ -807,7 +820,7 @@ export const bindingValues = (
     Match.when("fasc-n", () => Option.toArray(identity.fascN)),
     Match.when("uuid", () => identity.uuids),
     Match.when("upn", () =>
-      Arr.map(identity.userPrincipalNames, (upn) => upn.trim().toLowerCase()),
+      Array.map(identity.userPrincipalNames, (upn) => upn.trim().toLowerCase()),
     ),
     Match.exhaustive,
   );
@@ -1001,6 +1014,7 @@ const makeSignIn = (config: ClientCertificateSignInConfig) =>
           "client-certificate",
           attributes,
         );
+
         return { user: user.value, ...outcome };
       }, reportFailure),
       enroll: Effect.fn("ClientCertificateSignInService.enroll")(function* (
@@ -1061,7 +1075,7 @@ const makeSignIn = (config: ClientCertificateSignInConfig) =>
 export const bindableKinds = (
   identity: ClientCertificateIdentity,
 ): ReadonlyArray<ClientCertificateBindingKind> =>
-  Arr.filter(
+  Array.filter(
     ["fingerprint", "fasc-n", "uuid", "upn"] as const,
     (kind) => bindingValues(identity, kind).length === 1,
   );

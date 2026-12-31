@@ -5,7 +5,7 @@
  */
 
 import { and, asc, eq, gt, inArray, lt, notInArray, or, sql } from "drizzle-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
@@ -74,7 +74,7 @@ export const make = (
             .execute(),
         );
         const ids = page.map((row) => row.id);
-        const signIns = Arr.isReadonlyArrayNonEmpty(ids)
+        const signIns = Array.isReadonlyArrayNonEmpty(ids)
           ? yield* query("accountActivity.listIdle.signIns", (db) =>
               db
                 .select({ userId: activity.userId, lastSignInAt: activity.lastSignInAt })
@@ -83,6 +83,7 @@ export const make = (
                 .execute(),
             )
           : [];
+
         const byUser = HashMap.fromIterable(
           signIns.map((row) => [row.userId, fromColumn(row.lastSignInAt)] as const),
         );
@@ -105,7 +106,7 @@ export const make = (
             .where(eq(activity.userId, userId))
             .limit(1)
             .execute(),
-        ).pipe(Effect.map((rows) => Arr.head(rows.map((row) => fromColumn(row.lastSignInAt))))),
+        ).pipe(Effect.map((rows) => Array.head(rows.map((row) => fromColumn(row.lastSignInAt))))),
 
       listIdle,
 

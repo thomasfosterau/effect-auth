@@ -74,6 +74,7 @@ describe("the cnsa2 key suite", () => {
           const strict = yield* cnsa2(sealerFor("totp-secret"));
           const classicSealed = yield* classic.seal("JBSWY3DPEHPK3PXP", "user-1");
           const cnsa2Sealed = yield* strict.seal("JBSWY3DPEHPK3PXP", "user-1");
+
           return {
             classicSealed,
             cnsa2Sealed,
@@ -113,6 +114,7 @@ describe("the cnsa2 key suite", () => {
           Effect.gen(function* () {
             const written = yield* (yield* cnsa2(pepperHasher))("123456");
             const legacy = yield* (yield* pepperHasher)("123456");
+
             return {
               written,
               legacy,
@@ -142,6 +144,7 @@ describe("the cnsa2 key suite", () => {
             const strict = yield* cnsa2(pepperedHasher(inner));
             const v1 = (yield* classic.hash("correct horse battery")).hash;
             const v2 = (yield* strict.hash("correct horse battery")).hash;
+
             return {
               v1,
               v2,

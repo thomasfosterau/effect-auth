@@ -3,7 +3,7 @@
  * read beside the users table for the idle sweep.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -74,7 +74,7 @@ export const make = (
         ).pipe(
           Effect.map((rows) =>
             Option.map(
-              Arr.head(rowsAs<{ readonly lastSignInAt: DateTime.Utc }>()(rows)),
+              Array.head(rowsAs<{ readonly lastSignInAt: DateTime.Utc }>()(rows)),
               (row) => row.lastSignInAt,
             ),
           ),
@@ -104,7 +104,7 @@ export const make = (
                 ).asEffect(),
               ),
             );
-            const last = Arr.last(batch);
+            const last = Array.last(batch);
             if (Option.isNone(last)) return found;
             const seen = rowsAs<ActivityRow>()(
               yield* query("accountActivity.listIdle", (db) =>
@@ -121,10 +121,11 @@ export const make = (
                 ).asEffect(),
               ),
             );
+
             const lastSignIn = HashMap.fromIterable(
               seen.map((row) => [row.userId, row.lastSignInAt] as const),
             );
-            const idle = Arr.filterMap(batch, (user) => {
+            const idle = Array.filterMap(batch, (user) => {
               const lastSignInAt = HashMap.get(lastSignIn, user.id);
               return DateTime.isLessThan(
                 Option.getOrElse(lastSignInAt, () => user.createdAt),
@@ -133,9 +134,9 @@ export const make = (
                 ? Result.succeed({ userId: user.id, lastSignInAt })
                 : Result.failVoid;
             });
-            const all = Arr.appendAll(found, idle);
+            const all = Array.appendAll(found, idle);
             return all.length >= limit || batch.length < limit
-              ? Arr.take(all, limit)
+              ? Array.take(all, limit)
               : yield* page(last.value.id, all);
           });
         return page(after ?? "", []);

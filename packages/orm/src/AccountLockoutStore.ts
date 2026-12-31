@@ -1,6 +1,6 @@
 /** `AccountLockoutStore` over effect-orm: one row per lockout key, moved by one upsert. */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,7 +21,7 @@ interface LockoutRow {
 }
 
 const first = (rows: ReadonlyArray<unknown>) =>
-  Option.map(Arr.head(rowsAs<LockoutRow>()(rows)), (row) => presentKeys(row));
+  Option.map(Array.head(rowsAs<LockoutRow>()(rows)), (row) => presentKeys(row));
 
 /** `AccountLockoutStore` over `tables`. */
 export const make = (

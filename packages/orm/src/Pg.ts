@@ -4,7 +4,7 @@
  * migrator creates them.
  */
 
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as OrmDatabase from "@thomasfosterau/effect-orm/Database";
@@ -150,7 +150,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
         [deviceAuthorizations.userCode],
         { unique: true },
       ),
-      ...R.values(core.tables),
+      ...Record.values(core.tables),
       ...core.indexes,
     ),
   };

@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "../HttpClient.ts";
@@ -357,11 +357,11 @@ describe("session management endpoints", () => {
       expect(res.headers.get("content-type")).toContain("application/vnd.api+json");
       const body = yield* Effect.promise(() => collectionBody(res, IdListBody));
       expect(
-        Arr.sort(
-          body.map((s) => s.id),
+        Array.sort(
+          body.map((state) => state.id),
           Order.String,
         ),
-      ).toEqual(Arr.sort([sha256Hex(sid1), sha256Hex(sid2)], Order.String));
+      ).toEqual(Array.sort([sha256Hex(sid1), sha256Hex(sid2)], Order.String));
     }),
   );
 
@@ -833,7 +833,7 @@ describe("passwordless verify where send hides the account", () => {
       vi.setSystemTime(DateTime.toEpochMillis(DateTime.nowUnsafe()) + expiresIn + 1);
     }
     const tries = sequence === "wrong codes" ? 4 : 2;
-    await Arr.reduce(Arr.range(1, tries), Promise.resolve(), async (previous) => {
+    await Array.reduce(Array.range(1, tries), Promise.resolve(), async (previous) => {
       await previous;
       steps.push(
         await observe(
@@ -940,8 +940,8 @@ describe("HTTP anonymous sign-in", () => {
 });
 
 const setCookieValue = (res: Response, name: string): Option.Option<string> =>
-  Arr.findFirst(res.headers.getSetCookie(), (c) =>
-    Option.fromNullishOr(new RegExp(`^${name}=([^;]*)`).exec(c)?.[1]),
+  Array.findFirst(res.headers.getSetCookie(), (character) =>
+    Option.fromNullishOr(new RegExp(`^${name}=([^;]*)`).exec(character)?.[1]),
   );
 
 const requireSetCookie = (res: Response, name: string): string => {
@@ -956,15 +956,15 @@ describe("HTTP multi-session", () => {
       const handler = handlerFor(makeFixture(), { multiSession: { maximumSessions: 5 } });
 
       // Sign in account A.
-      const a = yield* Effect.promise(() =>
+      const firstResponse = yield* Effect.promise(() =>
         handler(authRequest("sign-up", { email: "a@example.com", password: PW })),
       );
-      const sidA = requireSetCookie(a, "conduit_session");
-      const multiA = requireSetCookie(a, "conduit_session_multi");
+      const sidA = requireSetCookie(firstResponse, "conduit_session");
+      const multiA = requireSetCookie(firstResponse, "conduit_session_multi");
       expect(multiA).toBe(sidA);
 
       // Sign in account B, carrying account A's device list.
-      const b = yield* Effect.promise(() =>
+      const secondResponse = yield* Effect.promise(() =>
         handler(
           authRequest(
             "sign-up",
@@ -973,10 +973,10 @@ describe("HTTP multi-session", () => {
           ),
         ),
       );
-      const sidB = requireSetCookie(b, "conduit_session");
-      const multiB = requireSetCookie(b, "conduit_session_multi");
-      expect(Arr.sort(multiB.split("."), Order.String)).toEqual(
-        Arr.sort([sidA, sidB], Order.String),
+      const sidB = requireSetCookie(secondResponse, "conduit_session");
+      const multiB = requireSetCookie(secondResponse, "conduit_session_multi");
+      expect(Array.sort(multiB.split("."), Order.String)).toEqual(
+        Array.sort([sidA, sidB], Order.String),
       );
 
       const deviceCookie = `conduit_session=${sidB}; conduit_session_multi=${multiB}`;
@@ -1005,15 +1005,15 @@ describe("HTTP multi-session", () => {
         ),
       );
       expect(
-        Arr.sort(
-          listed.data.map((s) => s.id),
+        Array.sort(
+          listed.data.map((datum) => datum.id),
           Order.String,
         ),
-      ).toEqual(Arr.sort([sha256Hex(sidA), sha256Hex(sidB)], Order.String));
-      expect(listed.data.find((s) => s.attributes.active)?.id).toBe(sha256Hex(sidB));
+      ).toEqual(Array.sort([sha256Hex(sidA), sha256Hex(sidB)], Order.String));
+      expect(listed.data.find((datum) => datum.attributes.active)?.id).toBe(sha256Hex(sidB));
       expect(
-        Arr.sort(
-          listed.included.map((u) => u.attributes.email),
+        Array.sort(
+          listed.included.map((input) => input.attributes.email),
           Order.String,
         ),
       ).toEqual(["a@example.com", "b@example.com"]);
@@ -1078,7 +1078,7 @@ describe("HTTP multi-session", () => {
     const handler = handlerFor(makeFixture(), { multiSession: { maximumSessions: 2 } });
     let multi = "";
     let last = "";
-    await Arr.reduce(
+    await Array.reduce(
       ["1@e.com", "2@e.com", "3@e.com"],
       Promise.resolve(),
       async (previous, email) => {
@@ -1116,7 +1116,7 @@ describe("HTTP multi-session", () => {
       );
       // A's id first, then a thousand junk ids, then B's: only the newest two
       // (a junk id and B's) are read, so A is never validated.
-      const forged = [sidA, ...Arr.makeBy(1000, (i) => `junk${i}`), sidB].join(".");
+      const forged = [sidA, ...Array.makeBy(1000, (index) => `junk${index}`), sidB].join(".");
       const list = yield* Effect.promise(() =>
         handler(
           getRequest("/device-sessions", {
@@ -1128,7 +1128,7 @@ describe("HTTP multi-session", () => {
       const listed = yield* Effect.promise(() =>
         jsonBody(list, Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) })),
       );
-      expect(listed.data.map((s) => s.id)).toEqual([sha256Hex(sidB)]);
+      expect(listed.data.map((datum) => datum.id)).toEqual([sha256Hex(sidB)]);
     }),
   );
 

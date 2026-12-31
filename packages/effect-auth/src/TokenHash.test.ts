@@ -57,11 +57,12 @@ describe("constantTimeHashEqual", () => {
   it.effect.prop(
     "agrees with hashToken: two digests are equal exactly when their tokens are",
     [Schema.String, Schema.String],
-    ([a, b]) =>
+    ([left, right]) =>
       Effect.gen(function* () {
-        const same = constantTimeHashEqual(yield* digest(a), yield* digest(a));
-        const other = constantTimeHashEqual(yield* digest(a), yield* digest(b));
-        return same && other === (utf8(a) === utf8(b));
+        const same = constantTimeHashEqual(yield* digest(left), yield* digest(left));
+        const other = constantTimeHashEqual(yield* digest(left), yield* digest(right));
+
+        return same && other === (utf8(left) === utf8(right));
       }),
   );
 });

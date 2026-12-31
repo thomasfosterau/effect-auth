@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as crypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { PasswordHasher } from "./Password.ts";
 import * as Scrypt from "./Scrypt.ts";
 import { scryptHasher } from "./Scrypt.ts";
@@ -113,8 +113,8 @@ describe("scrypt defaults", () => {
   it.each([
     ["p = 1000000", "1024", "8", "1000000"],
     ["N * r above the memory cap", String(2 ** 20), "32", "1"],
-  ])("refuses a stored hash with %s before running the KDF", async (_label, N, r, p) => {
-    const stored = `scrypt$${N}$${r}$${p}$${"00".repeat(16)}$${"00".repeat(64)}`;
+  ])("refuses a stored hash with %s before running the KDF", async (_label, text, raw, path) => {
+    const stored = `scrypt$${text}$${raw}$${path}$${"00".repeat(16)}$${"00".repeat(64)}`;
     const result = await Effect.runPromise(Effect.result(scryptHasher().verify("pw", stored)));
     expect(result._tag).toBe("Failure");
     assert(Result.isFailure(result));
@@ -132,7 +132,7 @@ describe("scrypt defaults", () => {
     // Caps are max(floor, configured value); a NaN or Infinity option must
     // not turn them into NaN/Infinity (every `>` comparison false).
     const hasher = scryptHasher(options);
-    await Arr.reduce(
+    await Array.reduce(
       [
         `scrypt$${2 ** 20}$32$1$${"00".repeat(16)}$${"00".repeat(64)}`,
         `scrypt$1024$8$1000000$${"00".repeat(16)}$${"00".repeat(64)}`,

@@ -10,9 +10,9 @@
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Ladder from "../Ladder.ts";
 import type * as SessionContext from "../SessionContext.ts";
@@ -76,7 +76,9 @@ const outcomeOf = <A, E>(exit: Exit.Exit<A, E>): string => {
   const error = Exit.findErrorOption(exit);
   if (Option.isNone(error)) return "defect";
   const value: unknown = error.value;
-  return P.isObjectOrArray(value) && P.hasProperty(value, "_tag") && P.isString(value._tag)
+  return Predicate.isObjectOrArray(value) &&
+    Predicate.hasProperty(value, "_tag") &&
+    Predicate.isString(value._tag)
     ? value._tag
     : "failure";
 };
@@ -114,13 +116,16 @@ const check = <Id, User extends ViewerFixture, A, E, R>(
     { concurrency: 1 },
   ).pipe(
     Effect.flatMap((results) => {
-      const mismatches = Arr.getSomes(results);
-      return Arr.isReadonlyArrayEmpty(mismatches)
+      const mismatches = Array.getSomes(results);
+      return Array.isReadonlyArrayEmpty(mismatches)
         ? Effect.void
         : Effect.fail(
             new GuardExpectationError({
               message: `guard expectations failed: ${mismatches
-                .map((m) => `${m.case}: expected ${m.expected}, got ${m.actual}`)
+                .map(
+                  (mismatch) =>
+                    `${mismatch.case}: expected ${mismatch.expected}, got ${mismatch.actual}`,
+                )
                 .join("; ")}`,
               mismatches,
             }),
@@ -166,7 +171,7 @@ export interface RungOptions<User, Rung extends string> extends RefusalOptions {
 const below = <Rung extends string>(
   ladder: Ladder.Ladder<Rung>,
   min: Rung | Ladder.Axis<Rung>,
-): Option.Option<Rung> => Arr.get(ladder.rungs, ladder.rank(Ladder.minOf(min)) - 1);
+): Option.Option<Rung> => Array.get(ladder.rungs, ladder.rank(Ladder.minOf(min)) - 1);
 
 /**
  * Assert that `operation` refuses a viewer one rung below `min` (`Forbidden`
@@ -194,7 +199,7 @@ const rungCases = <User, Rung extends string>(
   const min = Ladder.minOf(options.min);
   const lower = below(options.ladder, options.min);
   return [
-    ...Arr.fromOption(
+    ...Array.fromOption(
       Option.map(lower, (rung) => ({
         name: `below ${rung}`,
         user: Option.some(options.viewerAt(rung)),

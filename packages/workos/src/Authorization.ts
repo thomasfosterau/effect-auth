@@ -9,10 +9,10 @@
  */
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { SessionAttribute } from "./Session.ts";
 
@@ -25,9 +25,11 @@ import { SessionAttribute } from "./Session.ts";
 export const sessionRoles = (session: Auth.Types.Session): ReadonlyArray<string> => {
   const role = session.attributes[SessionAttribute.role];
   const roles = session.attributes[SessionAttribute.roles];
-  return Arr.dedupe([
-    ...(P.isString(role) && role !== "" ? [role] : []),
-    ...(Array.isArray(roles) ? roles.filter((r): r is string => P.isString(r) && r !== "") : []),
+  return Array.dedupe([
+    ...(Predicate.isString(role) && role !== "" ? [role] : []),
+    ...(globalThis.Array.isArray(roles)
+      ? roles.filter((result): result is string => Predicate.isString(result) && result !== "")
+      : []),
   ]);
 };
 
@@ -58,19 +60,21 @@ export const entityResolverLayer = (
 ): Layer.Layer<Auth.Authorizer.EntityResolver> => {
   const principalType = options.principalType ?? Auth.Rbac.DefaultPrincipalType;
   const hierarchy = options.roleHierarchy ?? {};
-  const roleEntities = Arr.dedupe([...R.keys(hierarchy), ...R.values(hierarchy).flat()]).map(
-    (role) =>
-      Auth.Entity.entity(Auth.Rbac.roleRef(role), {
-        parents: (hierarchy[role] ?? []).map(Auth.Rbac.roleRef),
-      }),
+  const roleEntities = Array.dedupe([
+    ...Record.keys(hierarchy),
+    ...Record.values(hierarchy).flat(),
+  ]).map((role) =>
+    Auth.Entity.entity(Auth.Rbac.roleRef(role), {
+      parents: (hierarchy[role] ?? []).map(Auth.Rbac.roleRef),
+    }),
   );
   return Layer.succeed(Auth.Authorizer.EntityResolver)({
     resolve: (refs) =>
       Effect.gen(function* () {
         const session = yield* Effect.serviceOption(Auth.SessionContext.CurrentSession);
-        const caller = Option.map(session, (s) =>
-          Auth.Entity.entity(Auth.Entity.ref(principalType, s.userId), {
-            parents: sessionRoles(s).map(Auth.Rbac.roleRef),
+        const caller = Option.map(session, (state) =>
+          Auth.Entity.entity(Auth.Entity.ref(principalType, state.userId), {
+            parents: sessionRoles(state).map(Auth.Rbac.roleRef),
           }),
         );
         const known = [...Option.toArray(caller), ...roleEntities];
@@ -78,7 +82,10 @@ export const entityResolverLayer = (
           onNone: () => [],
           onSome: (entity) =>
             entity.parents
-              .filter((parent) => !roleEntities.some((r) => Auth.Entity.refEquals(r.ref, parent)))
+              .filter(
+                (parent) =>
+                  !roleEntities.some((roleEntity) => Auth.Entity.refEquals(roleEntity.ref, parent)),
+              )
               .map((parent) => Auth.Entity.entity(parent)),
         });
         return yield* Auth.Authorizer.memoryEntityResolver([...known, ...extraRoles]).resolve(refs);

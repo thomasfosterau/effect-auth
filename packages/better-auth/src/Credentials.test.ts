@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -28,20 +28,22 @@ describe("BetterAuthCredentials", () => {
     const password = "correct horse battery";
     const up = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signUpEmail({ headers: headers(), email, password, name: "Ada" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signUpEmail({ headers: headers(), email, password, name: "Ada" }),
       ),
     );
     expect(up.status).toBe("signed-in");
     const signedIn = await run(
       auth,
-      Effect.flatMap(credentials, (c) => c.signInEmail({ headers: headers(), email, password })),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: headers(), email, password }),
+      ),
     );
     assert(signedIn.status !== "second-factor", "no second factor is enrolled");
     const lookup = await run(
       auth,
-      Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-        s.lookup(requestWith({ cookie: cookieHeader(signedIn.setCookie) })),
+      Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+        state.lookup(requestWith({ cookie: cookieHeader(signedIn.setCookie) })),
       ),
     );
     assert(Option.isSome(lookup.session));
@@ -56,8 +58,8 @@ describe("BetterAuthCredentials", () => {
     const password = "correct horse battery";
     const up = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signUpEmail({ headers: headers(), email, password, name: "Ada" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signUpEmail({ headers: headers(), email, password, name: "Ada" }),
       ),
     );
     expect(up.status).toBe("pending-verification");
@@ -67,8 +69,8 @@ describe("BetterAuthCredentials", () => {
     // verification, so the address is not revealed.
     const again = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signUpEmail({ headers: headers(), email, password, name: "A" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signUpEmail({ headers: headers(), email, password, name: "A" }),
       ),
     );
     expect(again.status).toBe("pending-verification");
@@ -76,23 +78,25 @@ describe("BetterAuthCredentials", () => {
     await signUp(open, email);
     const taken = await runExit(
       open,
-      Effect.flatMap(credentials, (c) =>
-        c.signUpEmail({ headers: headers(), email, password, name: "A" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signUpEmail({ headers: headers(), email, password, name: "A" }),
       ),
     );
     expect(failure(taken)).toBeInstanceOf(Auth.Errors.EmailInUseError);
 
     const wrong = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signInEmail({ headers: headers(), email, password: "not the password" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: headers(), email, password: "not the password" }),
       ),
     );
     expect(failure(wrong)).toBeInstanceOf(Auth.Errors.InvalidCredentialsError);
 
     const unverified = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) => c.signInEmail({ headers: headers(), email, password })),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: headers(), email, password }),
+      ),
     );
     expect(failure(unverified)).toBeInstanceOf(Auth.Errors.EmailNotVerifiedError);
   });
@@ -104,15 +108,15 @@ describe("BetterAuthCredentials", () => {
     await context.internalAdapter.updateUser(user.id, { username: "ada" });
     const signedIn = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signInUsername({ headers: headers(), username: "ada", password }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInUsername({ headers: headers(), username: "ada", password }),
       ),
     );
     expect(signedIn.status).toBe("signed-in");
     const wrong = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signInUsername({ headers: headers(), username: "ada", password: "nope nope nope" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInUsername({ headers: headers(), username: "ada", password: "nope nope nope" }),
       ),
     );
     expect(failure(wrong)).toBeInstanceOf(Auth.Errors.InvalidCredentialsError);
@@ -120,8 +124,8 @@ describe("BetterAuthCredentials", () => {
     const { auth: plain } = makeAuth({ plugins: [] });
     const missing = await runExit(
       plain,
-      Effect.flatMap(credentials, (c) =>
-        c.signInUsername({ headers: headers(), username: "ada", password }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInUsername({ headers: headers(), username: "ada", password }),
       ),
     );
     expect(failure(missing)).toBeInstanceOf(Auth.Errors.AuthError);
@@ -131,11 +135,13 @@ describe("BetterAuthCredentials", () => {
     const { auth, db } = makeAuth({ plugins: [username(), twoFactor()] });
     db["twoFactor"] = [];
     const { user, email, password } = await signUp(auth);
-    const row = rowOf(db, "user", (u) => u["id"] === user.id);
+    const row = rowOf(db, "user", (input) => input["id"] === user.id);
     row["twoFactorEnabled"] = true;
     const held = await run(
       auth,
-      Effect.flatMap(credentials, (c) => c.signInEmail({ headers: headers(), email, password })),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: headers(), email, password }),
+      ),
     );
     expect(held.status).toBe("second-factor");
     expect(held).not.toHaveProperty("user");
@@ -151,7 +157,9 @@ describe("BetterAuthCredentials", () => {
     const { cookie } = await signUp(auth);
     const cleared = await run(
       auth,
-      Effect.flatMap(credentials, (c) => c.signOut({ headers: new Headers({ cookie }) })),
+      Effect.flatMap(credentials, (current) =>
+        current.signOut({ headers: new Headers({ cookie }) }),
+      ),
     );
     expect(cleared.some((line) => line.startsWith("better-auth.session_token=;"))).toBe(true);
     expect(db["session"]).toHaveLength(0);
@@ -166,26 +174,30 @@ describe("BetterAuthCredentials through BetterAuth's router", () => {
     const { email } = await signUp(auth);
     const attempts = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
+      Effect.flatMap(credentials, (current) =>
         Effect.forEach(
-          Arr.range(1, 6),
+          Array.range(1, 6),
           () =>
-            Effect.exit(c.signInEmail({ headers: from("203.0.113.7"), email, password: "wrong" })),
+            Effect.exit(
+              current.signInEmail({ headers: from("203.0.113.7"), email, password: "wrong" }),
+            ),
           { concurrency: 1 },
         ),
       ),
     );
     const errors = attempts.map(failure);
-    expect(errors.slice(0, 3).every((e) => e instanceof Auth.Errors.InvalidCredentialsError)).toBe(
-      true,
-    );
     expect(
-      errors.slice(3).map((e) => (e instanceof Auth.Errors.AuthError ? e.message : e)),
-    ).toEqual(Arr.replicate("BetterAuth rate limit exceeded", 3));
+      errors.slice(0, 3).every((error) => error instanceof Auth.Errors.InvalidCredentialsError),
+    ).toBe(true);
+    expect(
+      errors
+        .slice(3)
+        .map((error) => (error instanceof Auth.Errors.AuthError ? error.message : error)),
+    ).toEqual(Array.replicate("BetterAuth rate limit exceeded", 3));
     const other = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signInEmail({ headers: from("198.51.100.9"), email, password: "wrong" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: from("198.51.100.9"), email, password: "wrong" }),
       ),
     );
     expect(failure(other)).toBeInstanceOf(Auth.Errors.InvalidCredentialsError);
@@ -200,20 +212,22 @@ describe("BetterAuthCredentials through BetterAuth's router", () => {
     const forged = new Headers({ cookie, origin: "https://evil.example" });
     const signOut = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) => c.signOut({ headers: forged })),
+      Effect.flatMap(credentials, (current) => current.signOut({ headers: forged })),
     );
     expect(failure(signOut)).toBeInstanceOf(Auth.Errors.AuthError);
     expect(db["session"]).toHaveLength(1);
     const signIn = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) => c.signInEmail({ headers: forged, email, password })),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: forged, email, password }),
+      ),
     );
     expect(failure(signIn)).toBeInstanceOf(Auth.Errors.AuthError);
 
     const trusted = await run(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signOut({ headers: new Headers({ cookie, origin: "https://app.example" }) }),
+      Effect.flatMap(credentials, (current) =>
+        current.signOut({ headers: new Headers({ cookie, origin: "https://app.example" }) }),
       ),
     );
     expect(trusted.length).toBeGreaterThan(0);
@@ -224,8 +238,8 @@ describe("BetterAuthCredentials through BetterAuth's router", () => {
     const { auth } = makeAuth({ baseURL: "" });
     const exit = await runExit(
       auth,
-      Effect.flatMap(credentials, (c) =>
-        c.signInEmail({ headers: headers(), email: "a@example.test", password: "x" }),
+      Effect.flatMap(credentials, (current) =>
+        current.signInEmail({ headers: headers(), email: "a@example.test", password: "x" }),
       ),
     );
     expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError);

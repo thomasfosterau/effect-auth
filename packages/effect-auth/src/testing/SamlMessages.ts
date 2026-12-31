@@ -52,8 +52,8 @@ export interface LogoutRequestOptions {
 }
 
 /** An unsigned `LogoutRequest`. */
-export const logoutRequestXml = (o: LogoutRequestOptions): string =>
-  `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${o.id ?? "_logout1"}" Version="2.0" IssueInstant="${o.issueInstant ?? samlInstant()}" Destination="${o.destination}"${o.notOnOrAfter === undefined ? "" : ` NotOnOrAfter="${o.notOnOrAfter}"`}><saml:Issuer>${o.issuer}</saml:Issuer><saml:NameID>${o.nameId}</saml:NameID>${(o.sessionIndexes ?? []).map((index) => `<samlp:SessionIndex>${index}</samlp:SessionIndex>`).join("")}</samlp:LogoutRequest>`;
+export const logoutRequestXml = (logoutRequestOptions: LogoutRequestOptions): string =>
+  `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${logoutRequestOptions.id ?? "_logout1"}" Version="2.0" IssueInstant="${logoutRequestOptions.issueInstant ?? samlInstant()}" Destination="${logoutRequestOptions.destination}"${logoutRequestOptions.notOnOrAfter === undefined ? "" : ` NotOnOrAfter="${logoutRequestOptions.notOnOrAfter}"`}><saml:Issuer>${logoutRequestOptions.issuer}</saml:Issuer><saml:NameID>${logoutRequestOptions.nameId}</saml:NameID>${(logoutRequestOptions.sessionIndexes ?? []).map((index) => `<samlp:SessionIndex>${index}</samlp:SessionIndex>`).join("")}</samlp:LogoutRequest>`;
 
 export const encodeSamlPost = (xml: string): string => Buffer.from(xml, "utf8").toString("base64");
 

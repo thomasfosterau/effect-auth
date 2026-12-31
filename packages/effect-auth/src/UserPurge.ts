@@ -8,10 +8,10 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { definedKeys } from "./DefinedKeys.ts";
 import { type EmailOtpPurpose, EmailOtpStore } from "./email/EmailOtp.ts";
 import * as Errors from "./Errors.ts";
@@ -45,12 +45,12 @@ export interface AddressProofStores {
 }
 
 /** Every stored purpose of a code, so the purge leaves none behind. */
-const emailOtpPurposes = R.keys({
+const emailOtpPurposes = Record.keys({
   "sign-in": true,
   "email-verification": true,
   "forget-password": true,
 } satisfies Record<EmailOtpPurpose, true>);
-const phoneOtpPurposes = R.keys({
+const phoneOtpPurposes = Record.keys({
   "sign-in": true,
   "phone-verification": true,
 } satisfies Record<PhoneOtpPurpose, true>);
@@ -137,13 +137,13 @@ export const ensureUserRemovable = (
       owned,
       (membership) =>
         Effect.gen(function* () {
-          const others = Arr.filter(
+          const others = Array.filter(
             yield* members.listMembersByOrganization(membership.organizationId),
             (member) => member.userId !== userId,
           );
           if (
-            Arr.isReadonlyArrayEmpty(others) ||
-            Arr.isReadonlyArrayNonEmpty(activeOwners(others, ownerRole))
+            Array.isReadonlyArrayEmpty(others) ||
+            Array.isReadonlyArrayNonEmpty(activeOwners(others, ownerRole))
           ) {
             return yield* Effect.void;
           }

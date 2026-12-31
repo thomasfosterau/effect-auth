@@ -10,9 +10,9 @@
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -88,8 +88,10 @@ export const make = (model: Model): Model => model;
  * action policies (action groups) work without hand-maintaining them.
  */
 export const actionEntities = (model: Model): ReadonlyArray<Entity.Entity> => {
-  const groups = Arr.dedupe(Arr.flatMap(R.values(model.actions), (decl) => decl.memberOf ?? []));
-  const declared = R.toEntries(model.actions).map(([id, decl]) =>
+  const groups = Array.dedupe(
+    Array.flatMap(Record.values(model.actions), (decl) => decl.memberOf ?? []),
+  );
+  const declared = Record.toEntries(model.actions).map(([id, decl]) =>
     Entity.entity(Entity.ref("Action", id), {
       parents: (decl.memberOf ?? []).map((group) => Entity.ref("Action", group)),
     }),
@@ -116,7 +118,7 @@ const knownEntityType = (model: Model, type: string): boolean =>
 const knownActionId = (model: Model, id: string): boolean => {
   if (Object.hasOwn(model.actions, id)) return true;
   // Action groups referenced via memberOf are legal `in` targets.
-  return Arr.some(R.values(model.actions), (decl) => (decl.memberOf ?? []).includes(id));
+  return Array.some(Record.values(model.actions), (decl) => (decl.memberOf ?? []).includes(id));
 };
 
 const validateScope = (
@@ -172,8 +174,8 @@ const validateScope = (
 /** The operands a condition compares, in evaluation order (`Has` has none). */
 const conditionOperands = (condition: Condition.Condition): ReadonlyArray<Condition.Operand> =>
   Match.valueTags(condition, {
-    And: ({ conditions }) => Arr.flatMap(conditions, conditionOperands),
-    Or: ({ conditions }) => Arr.flatMap(conditions, conditionOperands),
+    And: ({ conditions }) => Array.flatMap(conditions, conditionOperands),
+    Or: ({ conditions }) => Array.flatMap(conditions, conditionOperands),
     Not: (not) => conditionOperands(not.condition),
     Eq: ({ left, right }): ReadonlyArray<Condition.Operand> => [left, right],
     Compare: ({ left, right }): ReadonlyArray<Condition.Operand> => [left, right],
@@ -185,15 +187,15 @@ const conditionOperands = (condition: Condition.Condition): ReadonlyArray<Condit
   });
 
 const conditionRefs = (condition: Condition.Condition): ReadonlyArray<Entity.EntityRef> =>
-  Arr.filterMap(conditionOperands(condition), (operand) =>
-    P.isTagged(operand, "Lit") && Entity.isEntityValue(operand.value)
+  Array.filterMap(conditionOperands(condition), (operand) =>
+    Predicate.isTagged(operand, "Lit") && Entity.isEntityValue(operand.value)
       ? Result.succeed(operand.value.__entity)
       : Result.failVoid,
   );
 
 const attrOperands = (condition: Condition.Condition): ReadonlyArray<Condition.Attr> =>
-  Arr.filter(conditionOperands(condition), (operand): operand is Condition.Attr =>
-    P.isTagged(operand, "Attr"),
+  Array.filter(conditionOperands(condition), (operand): operand is Condition.Attr =>
+    Predicate.isTagged(operand, "Attr"),
   );
 
 const pinnedType = (scope: Scope): Option.Option<string> =>
@@ -218,7 +220,7 @@ const validateAttributes = (
   condition: Condition.Condition,
 ): ReadonlyArray<ValidationIssue> => {
   const attrs = attrOperands(condition);
-  return Arr.flatMap(["principal", "resource"] as const, (slot) => {
+  return Array.flatMap(["principal", "resource"] as const, (slot) => {
     const pinned = pinnedType(policy[slot]);
     if (Option.isNone(pinned)) return [];
     const type = pinned.value;
@@ -226,7 +228,7 @@ const validateAttributes = (
       ? model.entities[type]?.attributes?.fields
       : undefined;
     if (fields === undefined) return [];
-    return Arr.filterMap(attrs, (attr) => {
+    return Array.filterMap(attrs, (attr) => {
       if (attr.of !== slot) return Result.failVoid;
       const [head] = attr.path;
       return head !== undefined && !Object.hasOwn(fields, head)
@@ -287,7 +289,7 @@ export const validatePolicies = (
   model: Model,
   policies: ReadonlyArray<DeclarativePolicy>,
 ): ReadonlyArray<ValidationIssue> =>
-  Arr.flatMap(policies, (policy) => [
+  Array.flatMap(policies, (policy) => [
     ...validateScope(model, policy, "principal", policy.principal),
     ...validateScope(model, policy, "action", policy.action),
     ...validateScope(model, policy, "resource", policy.resource),
@@ -296,7 +298,7 @@ export const validatePolicies = (
       ? []
       : [
           ...validateAttributes(model, policy, policy.when),
-          ...Arr.filterMap(conditionRefs(policy.when), (ref) =>
+          ...Array.filterMap(conditionRefs(policy.when), (ref) =>
             knownEntityType(model, ref.type)
               ? Result.failVoid
               : Result.succeed({

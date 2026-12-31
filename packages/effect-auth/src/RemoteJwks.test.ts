@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,17 +12,18 @@ import type * as Types from "./Types.ts";
 const byKid =
   (kid: string): RemoteJwks.Pick =>
   (keys) =>
-    Arr.findFirst(keys, (key) => key["kid"] === kid);
+    Array.findFirst(keys, (key) => key["kid"] === kid);
 
 /** A fetch that answers each call from `answers` in turn, counting calls. */
 const scriptedFetch = Effect.fn("scriptedFetch")(function* (
   answers: ReadonlyArray<ReadonlyArray<Types.JsonObject> | "fail">,
 ) {
   const calls = yield* Ref.make(0);
-  const answer = (n: number) => answers[Math.min(n, answers.length - 1)];
-  const fetch = Ref.getAndUpdate(calls, (c) => c + 1).pipe(
-    Effect.flatMap((n) => {
-      const next = answer(n);
+
+  const answer = (count: number) => answers[Math.min(count, answers.length - 1)];
+  const fetch = Ref.getAndUpdate(calls, (code) => code + 1).pipe(
+    Effect.flatMap((count) => {
+      const next = answer(count);
       return next === "fail" || next === undefined
         ? Effect.fail("unavailable" as const)
         : Effect.succeed(next);
@@ -34,7 +35,7 @@ const scriptedFetch = Effect.fn("scriptedFetch")(function* (
 const run = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
 
-const pickA: RemoteJwks.Pick = (keys) => Arr.findFirst(keys, (k) => k["kid"] === "a");
+const pickA: RemoteJwks.Pick = (keys) => Array.findFirst(keys, (key) => key["kid"] === "a");
 
 describe("RemoteJwks", () => {
   it("serves cached keys until they go stale, then refetches", () =>
@@ -101,20 +102,20 @@ describe("RemoteJwks", () => {
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
         const calls = yield* Ref.make(0);
-        const fetch = Ref.update(calls, (c) => c + 1).pipe(
+        const fetch = Ref.update(calls, (code) => code + 1).pipe(
           Effect.andThen(Deferred.await(gate)),
           Effect.as<ReadonlyArray<Types.JsonObject>>([{ kid: "a" }]),
         );
         const set = yield* RemoteJwks.make(fetch);
         const fibers = yield* Effect.forEach(
-          Array.from({ length: 5 }),
+          globalThis.Array.from({ length: 5 }),
           () => Effect.forkChild(set.key(byKid("a"))),
           { concurrency: 1 },
         );
         yield* Effect.yieldNow;
         yield* Deferred.succeed(gate, undefined);
         const keys = yield* Fiber.joinAll(fibers);
-        expect(keys).toEqual(Array.from({ length: 5 }, () => Option.some({ kid: "a" })));
+        expect(keys).toEqual(globalThis.Array.from({ length: 5 }, () => Option.some({ kid: "a" })));
         expect(yield* Ref.get(calls)).toBe(1);
       }),
     ));

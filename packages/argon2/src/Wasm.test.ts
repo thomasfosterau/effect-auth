@@ -6,7 +6,7 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { hashPassword, verifyPassword } from "@thomasfosterau/argon2";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import { hashWasmFixtures } from "./HashWasm.fixtures.ts";
 import * as Argon2 from "./index.ts";
@@ -18,8 +18,8 @@ const cheap = { memoryCost: 256, timeCost: 1, parallelism: 1 } as const;
 
 /** The `m`/`t`/`p` a PHC header carries. */
 const costsOf = (hash: string): Argon2.Common.Argon2Profile => {
-  const [, m, t, p] = /\$m=(\d+),t=(\d+),p=(\d+)\$/.exec(hash) ?? [];
-  return { memoryCost: Number(m), timeCost: Number(t), parallelism: Number(p) };
+  const [, message, text, path] = /\$m=(\d+),t=(\d+),p=(\d+)\$/.exec(hash) ?? [];
+  return { memoryCost: Number(message), timeCost: Number(text), parallelism: Number(path) };
 };
 
 describe("hashes written by hash-wasm (0.1.x)", () => {
@@ -125,28 +125,28 @@ describe("concurrency", () => {
   // `dealloc` without yielding, so concurrent fibers can only interleave
   // between calls, never inside one.
   const hasher = Argon2.Argon2.argon2Hasher(cheap);
-  const passwords = Arr.makeBy(24, (index) => `password-${index} ✓`);
+  const passwords = Array.makeBy(24, (index) => `password-${index} ✓`);
 
   it.effect("concurrent hashes and verifies all come out right", () =>
     Effect.gen(function* () {
       const hashed = yield* run(
         Effect.all(
-          Arr.map(passwords, (password) => hasher.hash(password)),
+          Array.map(passwords, (password) => hasher.hash(password)),
           { concurrency: "unbounded" },
         ),
       );
-      expect(Arr.dedupe(Arr.map(hashed, ({ hash }) => hash))).toHaveLength(passwords.length);
+      expect(Array.dedupe(Array.map(hashed, ({ hash }) => hash))).toHaveLength(passwords.length);
 
       const verdicts = yield* run(
         Effect.all(
-          Arr.flatMap(Arr.zip(passwords, hashed), ([password, { hash }]) => [
+          Array.flatMap(Array.zip(passwords, hashed), ([password, { hash }]) => [
             hasher.verify(password, hash),
             hasher.verify(`${password}!`, hash),
           ]),
           { concurrency: "unbounded" },
         ),
       );
-      expect(verdicts).toEqual(Arr.flatMap(passwords, () => [true, false]));
+      expect(verdicts).toEqual(Array.flatMap(passwords, () => [true, false]));
     }),
   );
 
@@ -155,7 +155,7 @@ describe("concurrency", () => {
       const verifier = Argon2.Argon2.argon2Hasher();
       const results = yield* run(
         Effect.all(
-          Arr.flatMap(hashWasmFixtures, ({ password, hash }, index) => [
+          Array.flatMap(hashWasmFixtures, ({ password, hash }, index) => [
             verifier.verify(password, hash),
             Effect.flatMap(hasher.hash(`${password}-${index}`), (hashed) =>
               hasher.verify(`${password}-${index}`, hashed.hash),
@@ -165,8 +165,8 @@ describe("concurrency", () => {
         ),
       );
       expect(results).toEqual(
-        Arr.map(
-          Arr.flatMap(hashWasmFixtures, () => [0, 1]),
+        Array.map(
+          Array.flatMap(hashWasmFixtures, () => [0, 1]),
           () => true,
         ),
       );

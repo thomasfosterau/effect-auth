@@ -6,9 +6,9 @@
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { AuthError, RateLimitError } from "../Errors.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ClientIP, DEFAULT_IPV6_RATE_LIMIT_PREFIX, rateLimitAddressKey } from "../ClientIP.ts";
@@ -318,7 +318,9 @@ const matchesEndpointRule = (
   method: string,
 ): boolean => {
   if (rule.methods !== undefined && !rule.methods.includes(method)) return false;
-  return P.isString(rule.path) ? openApiTemplate(rule.path) === template : rule.path.test(template);
+  return Predicate.isString(rule.path)
+    ? openApiTemplate(rule.path) === template
+    : rule.path.test(template);
 };
 
 /**
@@ -327,14 +329,14 @@ const matchesEndpointRule = (
  * never earns a caller a fresh bucket.
  */
 const ruleKey = (rule: EndpointRateLimitRule): string =>
-  P.isString(rule.path) ? openApiTemplate(rule.path) : `pattern:${rule.path.source}`;
+  Predicate.isString(rule.path) ? openApiTemplate(rule.path) : `pattern:${rule.path.source}`;
 
 const findEndpointRule = (
   rules: ReadonlyArray<EndpointRateLimitRule>,
   template: string,
   method: string,
 ): Option.Option<EndpointRateLimitRule> =>
-  Arr.findFirst(rules, (rule) => matchesEndpointRule(rule, template, method));
+  Array.findFirst(rules, (rule) => matchesEndpointRule(rule, template, method));
 
 /** The 429 a request to a limited endpoint gets when no `RateLimiter` is in scope. */
 const noRateLimiterResponse = (): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
@@ -351,10 +353,10 @@ const refusalOf =
     call.pipe(
       Effect.as(Option.none()),
       Effect.catchTags({
-        RateLimitError: (e) => Effect.succeedSome(tooManyRequests(e.retryAfter)),
-        AuthError: (e) =>
+        RateLimitError: (error) => Effect.succeedSome(tooManyRequests(error.retryAfter)),
+        AuthError: (error) =>
           Effect.as(
-            limiterStoreFault(e, failOpen),
+            limiterStoreFault(error, failOpen),
             failOpen ? Option.none() : Option.some(limiterStoreFaultResponse()),
           ),
       }),
@@ -401,6 +403,7 @@ const serveLimited = <E, R>(
     const answer = yield* endpoint;
     // The endpoint's own `401` stands, whatever the count comes to.
     if (refusalsOnly && answer.status === 401) yield* refusalOf(failOpen)(count);
+
     return answer;
   });
 

@@ -1,6 +1,6 @@
 import * as cedar from "@cedar-policy/cedar-wasm/nodejs";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect } from "vite-plus/test";
@@ -13,17 +13,20 @@ const erroringForbid = (outcome: Policy.PolicyOutcome): boolean =>
 
 /** The kernel's decision under Cedar's one rule that differs: an erroring forbid is skipped. */
 const skippingErrors = (decision: Policy.Decision): boolean =>
-  Arr.some(
+  Array.some(
     decision.outcomes,
     ({ effect, result }) => effect === "permit" && result === "matched",
   ) &&
-  !Arr.some(decision.outcomes, ({ effect, result }) => effect === "forbid" && result === "matched");
+  !Array.some(
+    decision.outcomes,
+    ({ effect, result }) => effect === "forbid" && result === "matched",
+  );
 
 const ids = (outcomes: ReadonlyArray<Policy.PolicyOutcome>) =>
-  Arr.map(outcomes, ({ policyId }) => policyId).toSorted();
+  Array.map(outcomes, ({ policyId }) => policyId).toSorted();
 
 const errors = (decision: Policy.Decision) =>
-  ids(Arr.filter(decision.outcomes, ({ result }) => result === "error"));
+  ids(Array.filter(decision.outcomes, ({ result }) => result === "error"));
 
 const decideBoth = (
   policies: ReadonlyArray<Policy.DeclarativePolicy>,
@@ -60,7 +63,7 @@ describe("the kernel and cedar-wasm", () => {
 
       expect(engine.allowed).toBe(skippingErrors(kernel));
       expect(why(engine)).toEqual(
-        Arr.some(kernel.outcomes, erroringForbid) ? why(engine) : why(kernel),
+        Array.some(kernel.outcomes, erroringForbid) ? why(engine) : why(kernel),
       );
     },
     { timeout: 60_000, arbitrary: { seed: 1179, runs: 2000 } },
@@ -68,13 +71,17 @@ describe("the kernel and cedar-wasm", () => {
 
   const allow = Policy.permit({ id: "allow" });
   const forbidWhen = (when: Condition.Condition) => [allow, Policy.forbid({ id: "f", when })];
-  const x = Condition.attr("resource", "x");
+  const attr = Condition.attr("resource", "x");
 
   it.each([
-    ["reads an absent attribute", Condition.eq(x, Condition.lit(1)), {}],
-    ["orders a string", Condition.lt(x, Condition.lit(1)), { x: "one" }],
-    ["looks inside a value that is no set", Condition.contains(x, Condition.lit(1)), { x: 1 }],
-    ["asks whether a string is in an entity", Condition.isIn(x, Condition.principal), { x: "a" }],
+    ["reads an absent attribute", Condition.eq(attr, Condition.lit(1)), {}],
+    ["orders a string", Condition.lt(attr, Condition.lit(1)), { x: "one" }],
+    ["looks inside a value that is no set", Condition.contains(attr, Condition.lit(1)), { x: 1 }],
+    [
+      "asks whether a string is in an entity",
+      Condition.isIn(attr, Condition.principal),
+      { x: "a" },
+    ],
   ])("a forbid that %s denies in the kernel and is skipped by Cedar", (_, when, attributes) => {
     expect(decideBoth(forbidWhen(when), attributes)).toEqual({ kernel: false, cedar: true });
   });
@@ -83,13 +90,13 @@ describe("the kernel and cedar-wasm", () => {
     // Attribute values, unlike literals, are only known when the request is decided.
     [
       "arrays in another order are equal sets",
-      [Policy.permit({ id: "p", when: Condition.eq(x, Condition.attr("resource", "y")) })],
+      [Policy.permit({ id: "p", when: Condition.eq(attr, Condition.attr("resource", "y")) })],
       { x: [1, 2], y: [2, 1] },
       [],
     ],
     [
       "`in` takes a set of entities",
-      [Policy.permit({ id: "p", when: Condition.isIn(Condition.principal, x) })],
+      [Policy.permit({ id: "p", when: Condition.isIn(Condition.principal, attr) })],
       { x: [Entity.entityValue(alice)] },
       [],
     ],
@@ -164,7 +171,7 @@ describe("decide, where Cedar cannot be asked", () => {
       Entity.entity(bob, { parents: [alice] }),
     ];
     expect(decide([allow], cycle).allowed).toBe(false);
-    const wide = Condition.and(...Arr.makeBy(500, () => Condition.has("context", "a")));
+    const wide = Condition.and(...Array.makeBy(500, () => Condition.has("context", "a")));
     expect(decide([allow, Policy.forbid({ id: "wide", when: wide })])).toMatchObject({
       allowed: false,
       reason: "forbid",
@@ -176,7 +183,10 @@ describe("decide, where Cedar cannot be asked", () => {
       Policy.permit({ id: "same", principal: Policy.eq(bob) }),
       Policy.permit({ id: "same" }),
     ]);
-    expect(Arr.map(decision.outcomes, ({ result }) => result)).toEqual(["not-matched", "matched"]);
+    expect(Array.map(decision.outcomes, ({ result }) => result)).toEqual([
+      "not-matched",
+      "matched",
+    ]);
   });
 });
 
@@ -196,6 +206,7 @@ describe("layer", () => {
       ) =>
         Effect.gen(function* () {
           const authorizer = yield* Authorizer.Authorizer;
+
           return (yield* authorizer.decideRequest(request)).allowed;
         }).pipe(Effect.provide(layer));
       const authorizer = Authorizer.Authorizer.layer({ policies });

@@ -10,10 +10,10 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -46,8 +46,8 @@ export type PresentKeys<A> = {
  * @internal
  */
 export function presentKeys<const A extends object>(fields: A): PresentKeys<A>;
-export function presentKeys(fields: R.ReadonlyRecord<string, unknown>): object {
-  return R.filter(fields, P.isNotNullish);
+export function presentKeys(fields: Record.ReadonlyRecord<string, unknown>): object {
+  return Record.filter(fields, Predicate.isNotNullish);
 }
 
 /**
@@ -78,7 +78,7 @@ export const run = <A>(
   const execute = (result: DrizzleResult<A> | A): Effect.Effect<A, Auth.Errors.AuthError> =>
     Effect.isEffect(result)
       ? Effect.mapError(result, toAuthError)
-      : P.isPromiseLike(result)
+      : Predicate.isPromiseLike(result)
         ? Effect.tryPromise({ try: () => result, catch: toAuthError })
         : Effect.succeed(result);
 
@@ -233,7 +233,7 @@ export const selectOne = <TFields extends DrizzleSelectFields>(
   where: SQL,
 ): Effect.Effect<Option.Option<DrizzleSelected<TFields>>, Auth.Errors.AuthError> =>
   query(label, (db) => db.select(fields).from(table).where(where).limit(1).execute()).pipe(
-    Effect.map(Arr.head),
+    Effect.map(Array.head),
   );
 
 /**
@@ -259,9 +259,9 @@ export const completeById = <Row extends { readonly id: string }, A, E>(
   fetchRows: (ids: Array<string>) => Effect.Effect<ReadonlyArray<Row>, E>,
   toValue: (row: Row) => A,
 ): Effect.Effect<void, E> =>
-  Effect.map(fetchRows(Arr.dedupe(entries.map((entry) => entry.request.id))), (rows) => {
+  Effect.map(fetchRows(Array.dedupe(entries.map((entry) => entry.request.id))), (rows) => {
     const byId = HashMap.fromIterable(rows.map((row) => [row.id, toValue(row)] as const));
-    Arr.forEach(entries, (entry) =>
+    Array.forEach(entries, (entry) =>
       entry.completeUnsafe(Exit.succeed(HashMap.get(byId, entry.request.id))),
     );
   });
@@ -298,7 +298,7 @@ const AffectedRows = Schema.Union([
 ]).pipe(
   Schema.decodeTo(Schema.Finite, {
     decode: SchemaGetter.transform((result) => {
-      const header = Array.isArray(result) ? result[0] : result;
+      const header = globalThis.Array.isArray(result) ? result[0] : result;
       return "affectedRows" in header
         ? header.affectedRows
         : "rowCount" in header

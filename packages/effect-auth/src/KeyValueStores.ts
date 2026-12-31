@@ -17,9 +17,9 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Base64 } from "effect/encoding";
 import { KeyValueStore } from "effect/persistence";
@@ -61,7 +61,9 @@ const toAuthError =
   (cause: unknown): Errors.AuthError =>
     new Errors.AuthError({
       message: `KeyValueStore ${label} failed${
-        P.hasProperty(cause, "message") && P.isString(cause.message) ? `: ${cause.message}` : ""
+        Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+          ? `: ${cause.message}`
+          : ""
       }`,
       cause,
     });
@@ -327,7 +329,7 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
       readIndex(key, label).pipe(
         Effect.flatMap((entries) => {
           const next = entries.filter((existing) => existing !== entry);
-          return Arr.match(next, {
+          return Array.match(next, {
             onEmpty: () => remove(key, label),
             onNonEmpty: (remaining) => write(key, remaining, label),
           });
@@ -660,6 +662,7 @@ export const rateLimitStoreKV: Effect.Effect<
             rateLimitExpiry(updated, updated.resetAt),
             "rateLimit.increment",
           );
+
           return updated.count;
         }),
       ),
@@ -679,6 +682,7 @@ export const rateLimitStoreKV: Effect.Effect<
             bucketFullAt(take.state, config),
             "rateLimit.takeToken",
           );
+
           return take;
         }),
       ),
@@ -730,6 +734,7 @@ export const emailVerificationStoreKV: Effect.Effect<
           verification.token,
           "emailVerification.create",
         );
+
         return verification;
       }),
     get: (token) =>
@@ -777,10 +782,11 @@ export const emailVerificationStoreKV: Effect.Effect<
             ),
           { concurrency: 1 },
         );
+
         // A stale index entry reads as a miss and is skipped.
-        const live = Arr.getSomes(records);
-        return Arr.isReadonlyArrayNonEmpty(live)
-          ? Option.some(Arr.max(live, verificationByCreatedAt))
+        const live = Array.getSomes(records);
+        return Array.isReadonlyArrayNonEmpty(live)
+          ? Option.some(Array.max(live, verificationByCreatedAt))
           : Option.none();
       }),
   } satisfies Omit<typeof EmailVerificationStore.Service, "consume">;
@@ -843,6 +849,7 @@ export const passwordResetStoreKV: Effect.Effect<
           "passwordReset.create",
         );
         yield* kv.indexAdd(passwordResetUserKey(reset.userId), reset.token, "passwordReset.create");
+
         return reset;
       }),
     get: (token) => kv.read(PasswordResetRecord, passwordResetTokenKey(token), "passwordReset.get"),
@@ -925,13 +932,14 @@ export const magicLinkStoreKV: Effect.Effect<
           "magicLink.create",
         );
         yield* kv.indexAdd(magicLinkEmailKey(token.email), token.token, "magicLink.create");
+
         return token;
       }),
     get: (token) => kv.read(MagicLinkRecord, magicLinkTokenKey(token), "magicLink.get"),
     getByEmail: (email) =>
       Effect.gen(function* () {
         const tokens = yield* kv.readIndex(magicLinkEmailKey(email), "magicLink.getByEmail");
-        const latest = Arr.last(tokens);
+        const latest = Array.last(tokens);
         if (Option.isNone(latest)) return Option.none();
         return yield* kv.read(
           MagicLinkRecord,
@@ -1051,6 +1059,7 @@ export const emailOtpStoreKV: Effect.Effect<
             DateTime.toEpochMillis(updated.expiresAt),
             "emailOtp.incrementAttempts",
           );
+
           return Option.some(updated.attempts);
         }),
       ),
@@ -1062,10 +1071,15 @@ export const emailOtpStoreKV: Effect.Effect<
           const key = emailOtpFailuresKey(email, purpose);
           const stored = yield* kv.read(OtpFailuresRecord, key, "emailOtp.recordFailure");
           const failures: OtpFailures = {
-            count: Option.match(stored, { onNone: () => 0, onSome: (s) => s.count }) + 1,
+            count:
+              Option.match(stored, {
+                onNone: () => 0,
+                onSome: (otpFailures) => otpFailures.count,
+              }) + 1,
             lastFailureAt: at,
           };
           yield* kv.write(key, encodeOtpFailuresRecord(failures), "emailOtp.recordFailure");
+
           return failures;
         }),
       ),
@@ -1151,13 +1165,13 @@ export const layerMemoryKeyValueStore: Layer.Layer<
           remove: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
           clear: Effect.sync(() => void MutableHashMap.clear(entries)),
           size: Effect.sync(() => MutableHashMap.size(entries)),
-          keys: Effect.sync(() => Arr.fromIterable(MutableHashMap.keys(entries))),
+          keys: Effect.sync(() => Array.fromIterable(MutableHashMap.keys(entries))),
         }),
       ),
       Layer.succeed(KeyValueStoreKeys, {
         list: (prefix) =>
           Effect.sync(() =>
-            Arr.filter(Arr.fromIterable(MutableHashMap.keys(entries)), (key) =>
+            Array.filter(Array.fromIterable(MutableHashMap.keys(entries)), (key) =>
               key.startsWith(prefix),
             ),
           ),
@@ -1216,7 +1230,7 @@ export interface PurgeExpiredKVOptions {
 const storeKeys = (store: KeyValueStore.KeyValueStore): typeof KeyValueStoreKeys.Service => ({
   list: (prefix) =>
     store.keys.pipe(
-      Effect.map(Arr.filter((key) => key.startsWith(prefix))),
+      Effect.map(Array.filter((key) => key.startsWith(prefix))),
       Effect.mapError(
         (cause) => new Errors.AuthError({ message: "KeyValueStore keys failed", cause }),
       ),
@@ -1271,6 +1285,7 @@ const purgeExpiredRecords = <A>(options: {
             if (Option.isNone(entry) || !options.isPurgeable(entry.value)) return removed;
             yield* options.kv.remove(key, options.label);
             if (options.onRemoved !== undefined) yield* options.onRemoved(entry.value.value);
+
             return removed + 1;
           }),
       ),
@@ -1381,6 +1396,7 @@ export const purgeExpiredKVWith = (
       const listing = yield* Effect.serviceOption(KeyValueStoreKeys);
       const keys = Option.getOrElse(listing, () => storeKeys(store));
       const now = yield* Clock.currentTimeMillis;
+
       const kv = jsonKv(store);
       const expired = hasExpired(now);
       const purge = <A>(
@@ -1534,6 +1550,7 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
           pending.token,
           "pendingMultiFactor.create",
         );
+
         return pending;
       }),
     get: (token) =>
@@ -1555,6 +1572,7 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
             DateTime.toEpochMillis(stored.expiresAt),
             "pendingMultiFactor.recordFailedAttempt",
           );
+
           return failedAttempts;
         }),
       ),
@@ -1702,6 +1720,7 @@ export const identifierStoreKV: Effect.Effect<
       const id = yield* kv.read(Schema.String, identifierTypeValueKey(type, value), label);
       if (Option.isNone(id)) return Option.none<Identifier>();
       const stored = yield* kv.read(StoredIdentifierRecord, identifierKey(id.value), label);
+
       return Option.map(stored, decodeIdentifier);
     });
 
@@ -1715,6 +1734,7 @@ export const identifierStoreKV: Effect.Effect<
         label,
       );
       yield* kv.indexAdd(identifierUserKey(identifier.userId), identifier.id, label);
+
       return identifier;
     });
 
@@ -1739,7 +1759,11 @@ export const identifierStoreKV: Effect.Effect<
           (id) => kv.read(StoredIdentifierRecord, identifierKey(id), "identifier.listByUser"),
           { concurrency: "unbounded" },
         );
-        return Arr.sort(Arr.map(Arr.getSomes(records), decodeIdentifier), identifierByCreatedAt);
+
+        return Array.sort(
+          Array.map(Array.getSomes(records), decodeIdentifier),
+          identifierByCreatedAt,
+        );
       }),
 
     // `(type, value)` is unique: a claimed pair is refused with `AuthError`, as
@@ -1788,6 +1812,7 @@ export const identifierStoreKV: Effect.Effect<
           }
           yield* create(to, "identifier.replace");
           yield* remove(from.id, "identifier.replace");
+
           return Option.some(to);
         }),
       ),
@@ -1806,6 +1831,7 @@ export const identifierStoreKV: Effect.Effect<
           verifiedAt: DateTime.toEpochMillis(verifiedAt),
         };
         yield* kv.write(identifierKey(id), updated, "identifier.setVerified");
+
         return Option.some(decodeIdentifier(updated));
       }),
 

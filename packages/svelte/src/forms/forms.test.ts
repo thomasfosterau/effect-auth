@@ -182,7 +182,7 @@ describe("SignInForm", () => {
     const { container } = render(SignInForm, {
       props: {
         client: stub({ signIn: () => Promise.reject(failure) }),
-        onError: (e: Error) => seen.push(e),
+        onError: (error: Error) => seen.push(error),
       },
     });
 

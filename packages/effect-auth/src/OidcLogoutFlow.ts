@@ -2,12 +2,12 @@
  * RP-Initiated, Back-Channel and Front-Channel Logout over the pieces `OidcProvider.ts`
  * hands it. Internal to that module.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { HttpClientRequest } from "effect/http";
 import { definedKeys } from "./DefinedKeys.ts";
 import { runDetached } from "./DeliveryScheduler.ts";
@@ -85,7 +85,7 @@ export const refusedFrontchannelUri = (
   const origin = webOrigin(uri);
   if (Option.isNone(origin)) return Option.some("it must be an https URL");
   if (uri.includes("#")) return Option.some("it must have no fragment");
-  return Arr.some(redirectUris, (redirect) => Option.contains(webOrigin(redirect), origin.value))
+  return Array.some(redirectUris, (redirect) => Option.contains(webOrigin(redirect), origin.value))
     ? Option.none()
     : Option.some("its scheme, host and port must be a redirect URI's");
 };
@@ -129,8 +129,9 @@ export const make = <Client extends LogoutClient>(options: {
   const frontchannelUri = (record: OidcSessionClient) =>
     Effect.map(getClient(record.clientId), (found) =>
       Option.gen(function* () {
-        const client = yield* Option.filter(found, (c) => !c.disabled);
+        const client = yield* Option.filter(found, (current) => !current.disabled);
         const uri = yield* Option.fromUndefinedOr(client.frontchannelLogoutUri);
+
         return client.frontchannelLogoutSessionRequired === true
           ? buildRedirect(uri, { iss: issuer, sid: record.sid })
           : uri;
@@ -151,11 +152,12 @@ export const make = <Client extends LogoutClient>(options: {
         Effect.asSome,
         Effect.catchTag("JwtError", () => Effect.succeedNone),
       );
+
       if (Option.isNone(verified)) return Option.none();
       const claims = verified.value;
       const clientId = claims["aud"];
       if (
-        !P.isString(clientId) ||
+        !Predicate.isString(clientId) ||
         (request.clientId !== undefined && request.clientId !== clientId)
       ) {
         return Option.none();
@@ -174,6 +176,7 @@ export const make = <Client extends LogoutClient>(options: {
     Effect.gen(function* () {
       const sids = yield* options.digests(sidInput(client.clientId, current.sessionId));
       const subject = yield* subjectFor(client, current.userId);
+
       return claims["sub"] === subject && sids.some((sid) => sid === claims["sid"]);
     });
 
@@ -198,7 +201,10 @@ export const make = <Client extends LogoutClient>(options: {
     send: (typeof OidcLogoutSender.Service)["send"],
   ): Effect.Effect<void> =>
     Effect.gen(function* () {
-      const client = Option.filter(yield* getClient(record.clientId), (c) => !c.disabled);
+      const client = Option.filter(
+        yield* getClient(record.clientId),
+        (current) => !current.disabled,
+      );
       if (Option.isNone(client) || client.value.backchannelLogoutUri === undefined) return;
       const { token } = yield* jwt.signLogoutToken({
         iss: issuer,
@@ -246,7 +252,7 @@ export const make = <Client extends LogoutClient>(options: {
         onSome: (store) =>
           store.listBySessionId(sessionId).pipe(
             Effect.flatMap(Effect.forEach(frontchannelUri, { concurrency: DELIVERY_CONCURRENCY })),
-            Effect.map(Arr.getSomes),
+            Effect.map(Array.getSomes),
             Effect.catch((failure) =>
               Effect.as(
                 Effect.logWarning("[effect-auth] clients were not told of a logout", failure),
@@ -305,6 +311,7 @@ export const make = <Client extends LogoutClient>(options: {
         const redirectTo = destination(hint.value.client, request);
         if (Option.isNone(redirectTo)) return ask;
         if (Option.isSome(current) && !(yield* namesSession(hint.value, current.value))) return ask;
+
         return { endSession: Option.isSome(current), redirectTo: redirectTo.value };
       }),
 
@@ -317,12 +324,12 @@ export const make = <Client extends LogoutClient>(options: {
             const taken =
               event.scope === "user"
                 ? yield* store.takeByUserId(event.userId)
-                : Arr.flatten(
+                : Array.flatten(
                     yield* Effect.forEach(event.sessionIds, store.takeBySessionId, {
                       concurrency: 1,
                     }),
                   );
-            if (Arr.isReadonlyArrayEmpty(taken) || Option.isNone(sender)) return;
+            if (Array.isReadonlyArrayEmpty(taken) || Option.isNone(sender)) return;
             const { send } = sender.value;
             yield* runDetached(
               Effect.forEach(taken, (record) => tell(record, send), {

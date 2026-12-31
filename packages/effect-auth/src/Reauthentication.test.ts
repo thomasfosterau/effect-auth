@@ -71,8 +71,8 @@ const run = (session: Option.Option<Session>) =>
   Effect.runSyncExit(
     Option.match(session, {
       onNone: () => Reauthentication.guardRecentSession(),
-      onSome: (s) =>
-        Reauthentication.guardRecentSession().pipe(Effect.provideService(CurrentSession, s)),
+      onSome: (state) =>
+        Reauthentication.guardRecentSession().pipe(Effect.provideService(CurrentSession, state)),
     }),
   );
 

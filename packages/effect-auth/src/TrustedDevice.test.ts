@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { Hex } from "effect/encoding";
 import { AuthError } from "./Errors.ts";
 import type { SecondFactorGate } from "./email/EmailPassword.ts";
@@ -106,6 +106,7 @@ describe("TrustedDeviceService", () => {
         const service = yield* TrustedDevice.make(testConfig);
         const { cookieValue, expiresAt } = yield* service.issue(testUser.id);
         const verifiedId = yield* service.verify(cookieValue);
+
         return { cookieValue, expiresAt, verifiedId };
       }).pipe(Effect.provide(storeCtx));
 
@@ -125,6 +126,7 @@ describe("TrustedDeviceService", () => {
       const program = Effect.gen(function* () {
         const service = yield* TrustedDevice.make(testConfig);
         const { cookieValue } = yield* service.issue(testUser.id);
+
         return cookieValue;
       }).pipe(Effect.provide(storeCtx));
 
@@ -132,7 +134,7 @@ describe("TrustedDeviceService", () => {
       const rawToken = cookieValue.split(".").slice(0, -1).join(".");
 
       // The raw token must never appear in the stored record
-      Arr.forEach(MutableHashMap.values(deviceRecords), (record) => {
+      Array.forEach(MutableHashMap.values(deviceRecords), (record) => {
         expect(record.tokenHash).not.toBe(rawToken);
       });
       expect(MutableHashMap.size(deviceRecords)).toBe(1);
@@ -173,6 +175,7 @@ describe("TrustedDeviceService", () => {
           const legacyHmac = Hex.encode(
             yield* Cipher.hmac("sha256", Redacted.value(testConfig.secret), rawToken),
           );
+
           return {
             scheme,
             legacy: yield* service.verify(`${rawToken}.${legacyHmac}`),
@@ -232,6 +235,7 @@ describe("TrustedDeviceService", () => {
         // Different user's token should survive
         const { cookieValue: c3 } = yield* service.issue("other-user");
         yield* service.revokeAll(testUser.id);
+
         return {
           v1: yield* service.verify(c1),
           v2: yield* service.verify(c2),
@@ -250,6 +254,7 @@ describe("TrustedDeviceService", () => {
     Effect.gen(function* () {
       const program = Effect.gen(function* () {
         const service = yield* TrustedDevice.make(testConfig);
+
         return {
           empty: yield* service.verify(""),
           noSeparator: yield* service.verify("noseparatorhere"),
@@ -391,6 +396,7 @@ describe("TrustedDeviceService under the cnsa2 profile", () => {
         // cookie it reads is signed here over a token it issued.
         const [, classicToken = ""] = v1.split(".");
         const v2OverClassic = `v2.${classicToken}.${yield* forge("sha384", `v2.${classicToken}`)}`;
+
         return {
           v1,
           v2,

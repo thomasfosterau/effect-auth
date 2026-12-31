@@ -26,9 +26,9 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { AuthError, UserNotFoundError } from "./Errors.ts";
 import { Hooks } from "./Hooks.ts";
@@ -150,8 +150,8 @@ const withFetch = <A>(
 ): Promise<A> => {
   const original = globalThis.fetch;
   globalThis.fetch = (input) => {
-    const url = P.isString(input) ? input : input instanceof URL ? input.href : input.url;
-    const key = Struct.keys(routes).find((k) => url.startsWith(k));
+    const url = Predicate.isString(input) ? input : input instanceof URL ? input.href : input.url;
+    const key = Struct.keys(routes).find((text) => url.startsWith(text));
     const body = key ? routes[key] : { error: "no route" };
     return Promise.resolve(
       new Response(encodeJson(body), { headers: { "content-type": "application/json" } }),
@@ -189,15 +189,18 @@ const makeStores = (
   const createdWith: Array<OAuthCreateUserInput["identifier"]> = [];
 
   const ssoStore: typeof SsoProviderStore.Service = {
-    create: (p) => Effect.sync(() => (MutableHashMap.set(providers, p.id, p), p)),
+    create: (ssoProvider) =>
+      Effect.sync(() => (MutableHashMap.set(providers, ssoProvider.id, ssoProvider), ssoProvider)),
     getById: (id) => Effect.succeed(MutableHashMap.get(providers, id)),
     getByDomain: (domain) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
-    list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
-    update: (p) =>
+      Effect.succeed(
+        Array.findFirst(MutableHashMap.values(providers), (value) => value.domain === domain),
+      ),
+    list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(providers))),
+    update: (ssoProvider) =>
       Effect.sync(() =>
-        MutableHashMap.has(providers, p.id)
-          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+        MutableHashMap.has(providers, ssoProvider.id)
+          ? (MutableHashMap.set(providers, ssoProvider.id, ssoProvider), Option.some(ssoProvider))
           : Option.none(),
       ),
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
@@ -205,8 +208,10 @@ const makeStores = (
 
   const userStore = {
     getUser: (userId: string) => {
-      const u = Option.getOrUndefined(MutableHashMap.get(users, userId));
-      return u ? Effect.succeed(u) : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
+      const orUndefined = Option.getOrUndefined(MutableHashMap.get(users, userId));
+      return orUndefined
+        ? Effect.succeed(orUndefined)
+        : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
     },
     createUser: (input: OAuthCreateUserInput) =>
       Effect.sync(() => {
@@ -256,18 +261,21 @@ const makeStores = (
   };
 
   const orgStore: OrganizationStoresImplementation = {
-    createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
+    createMember: (member: Member) => Effect.sync(() => (members.push(member), member)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
     getMemberById: (memberId: string) =>
-      Effect.succeed(Arr.findFirst(members, (m) => m.id === memberId)),
+      Effect.succeed(Array.findFirst(members, (member) => member.id === memberId)),
     // Read for the organization's `defaultRole`, and by JIT provisioning:
     getOrganizationById: (organizationId: string) =>
       Effect.succeed(MutableHashMap.get(organizations, organizationId)),
     countMembersByOrganization: (organizationId: string) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId).length),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId).length),
     // Unused by SSO:
     createOrganization: () => Effect.die("unused"),
     getOrganizationBySlug: () => Effect.die("unused"),
@@ -451,6 +459,7 @@ describe("SsoService", () => {
         const provider = yield* sso.registerProvider("admin", ACME);
         const resolved = yield* sso.resolveProviderForEmail("worker@ACME.test");
         const start = yield* sso.signIn({ email: "worker@acme.test" });
+
         return { provider, resolved, start };
       }).pipe(Effect.provide(layer));
 
@@ -701,7 +710,7 @@ describe("SsoService", () => {
         }) =>
           sso.registerProvider("admin", { ...ACME, ...overrides }).pipe(
             Effect.flip,
-            Effect.map((e) => e.message),
+            Effect.map((error) => error.message),
             Effect.provide(layer),
           );
 
@@ -736,7 +745,9 @@ describe("SsoService", () => {
       const requested: Array<string> = [];
       const original = globalThis.fetch;
       globalThis.fetch = (input) => {
-        requested.push(P.isString(input) ? input : input instanceof URL ? input.href : input.url);
+        requested.push(
+          Predicate.isString(input) ? input : input instanceof URL ? input.href : input.url,
+        );
         return Promise.resolve(
           Response.json({
             issuer: "https://idp.acme.test",
@@ -977,6 +988,7 @@ describe("SsoService — SAML", () => {
       const { provider, start } = yield* Effect.gen(function* () {
         const registered = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const started = yield* sso.signIn({ email: "worker@ACME.test" });
+
         return { provider: registered, start: started };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1062,6 +1074,7 @@ describe("SsoService — SAML", () => {
         const secondId = fx.requests[1]?.requestId ?? "";
         const replayed = samlResponse({ id: "_replayed", inResponseTo: secondId });
         const err = yield* Effect.flip(sso.handleSamlCallback(provider.id, replayed, second.state));
+
         return { ok, err };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1098,6 +1111,7 @@ describe("SsoService — SAML", () => {
         const first = yield* answer(0);
         // The captured response, replayed against a fresh request inside the skew.
         const replayed = yield* Effect.flip(answer(1));
+
         return { first, replayed };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1143,6 +1157,7 @@ describe("SsoService — SAML", () => {
           ),
         );
         const replayed = yield* Effect.flip(sso.handleSamlCallback(victim.id, captured));
+
         return { probe, replayed };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1183,6 +1198,7 @@ describe("SsoService — SAML", () => {
           samlResponse({ inResponseTo: requestId }),
           start.state,
         );
+
         return { crossed, answered };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1353,6 +1369,7 @@ describe("SsoService — SAML", () => {
         const oidc = yield* sso.registerProvider("admin", { ...ACME, domain: "oidc.test" });
         const wrongProtocol = yield* Effect.flip(sso.handleSamlCallback(oidc.id, samlResponse({})));
         const unknown = yield* Effect.flip(sso.handleSamlCallback("nope", samlResponse({})));
+
         return { wrongProtocol, unknown };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1398,6 +1415,7 @@ describe("SsoService — SAML", () => {
         const badUrl = yield* Effect.flip(
           sso.registerSamlProvider("admin", { ...ACME_SAML, acsUrl: "/relative" }),
         );
+
         return { noCerts, badUrl };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1431,6 +1449,7 @@ describe("SsoService — SAML", () => {
         const ca = yield* Effect.flip(
           sso.updateProvider(provider.id, { idpCertificates: [GOOD_CERTIFICATE, CA_CERTIFICATE] }),
         );
+
         return { weak, garbage, ca };
       }).pipe(Effect.provide(fx.layer));
 
@@ -1441,10 +1460,10 @@ describe("SsoService — SAML", () => {
       assert.instanceOf(errors.ca, SsoError);
       expect(errors.ca.message).toMatch(/idpCertificates\[1\] is a CA certificate/);
       // Only the good registration was stored, and the rotation left it alone.
-      const stored = Arr.fromIterable(MutableHashMap.values(fx.providers));
-      expect(stored.map((p) => p.protocol === "saml" && p.idpCertificates)).toStrictEqual([
-        [GOOD_CERTIFICATE],
-      ]);
+      const stored = Array.fromIterable(MutableHashMap.values(fx.providers));
+      expect(
+        stored.map((ssoProvider) => ssoProvider.protocol === "saml" && ssoProvider.idpCertificates),
+      ).toStrictEqual([[GOOD_CERTIFICATE]]);
     }),
   );
 
@@ -1570,9 +1589,11 @@ const makeHttpFixture = (
     delete: () => Effect.void,
   };
   const sessionStore: typeof SessionStore.Service = {
-    create: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    create: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     get: (id: string) => Effect.sync(() => MutableHashMap.get(sessions, id)),
-    update: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    update: (state: Types.Session) =>
+      Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
       memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
@@ -1580,19 +1601,23 @@ const makeHttpFixture = (
     delete: (id: string) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),
     deleteByUserId: (userId: string) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(sessions, (s, id) => {
-          if (s.userId === userId) MutableHashMap.remove(sessions, id);
+        MutableHashMap.forEach(sessions, (session, id) => {
+          if (session.userId === userId) MutableHashMap.remove(sessions, id);
         });
       }),
     listByUserId: (userId: string) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
+          (value) => value.userId === userId,
+        ),
       ),
   };
   const oauthUserStore = {
     getUser: (userId: string) => {
-      const u = Option.getOrUndefined(MutableHashMap.get(usersById, userId));
-      return u ? Effect.succeed(u) : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
+      const orUndefined = Option.getOrUndefined(MutableHashMap.get(usersById, userId));
+      return orUndefined
+        ? Effect.succeed(orUndefined)
+        : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
     },
     createUser: (input: { name?: string; image?: string }) =>
       Effect.sync(() => {
@@ -1611,15 +1636,18 @@ const makeHttpFixture = (
       }),
   };
   const ssoStore: typeof SsoProviderStore.Service = {
-    create: (p) => Effect.sync(() => (MutableHashMap.set(providers, p.id, p), p)),
+    create: (ssoProvider) =>
+      Effect.sync(() => (MutableHashMap.set(providers, ssoProvider.id, ssoProvider), ssoProvider)),
     getById: (id) => Effect.succeed(MutableHashMap.get(providers, id)),
     getByDomain: (domain) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
-    list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
-    update: (p) =>
+      Effect.succeed(
+        Array.findFirst(MutableHashMap.values(providers), (value) => value.domain === domain),
+      ),
+    list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(providers))),
+    update: (ssoProvider) =>
       Effect.sync(() =>
-        MutableHashMap.has(providers, p.id)
-          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+        MutableHashMap.has(providers, ssoProvider.id)
+          ? (MutableHashMap.set(providers, ssoProvider.id, ssoProvider), Option.some(ssoProvider))
           : Option.none(),
       ),
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
@@ -1628,13 +1656,16 @@ const makeHttpFixture = (
   // SSO only ever calls getMember/createMember plus the organization read that
   // resolves the default role.
   const memberStore = {
-    createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
+    createMember: (member: Member) => Effect.sync(() => (members.push(member), member)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
     getMemberById: (memberId: string) =>
-      Effect.succeed(Arr.findFirst(members, (m) => m.id === memberId)),
+      Effect.succeed(Array.findFirst(members, (member) => member.id === memberId)),
     getOrganizationById: () => Effect.succeedNone,
   };
 
@@ -1717,7 +1748,7 @@ const makeHttpFixture = (
 
 /** Run `step` over `items` one after another. */
 const inSequence = <A>(items: ReadonlyArray<A>, step: (item: A) => Promise<void>): Promise<void> =>
-  Arr.reduce(items, Promise.resolve(), async (previous, item) => {
+  Array.reduce(items, Promise.resolve(), async (previous, item) => {
     await previous;
     await step(item);
   });
@@ -1919,7 +1950,9 @@ describe("HTTP SSO endpoints", () => {
         id: "org-1",
       });
       expect(
-        Arr.fromIterable(MutableHashMap.values(fx.providers)).map((p) => p.organizationId),
+        Array.fromIterable(MutableHashMap.values(fx.providers)).map(
+          (value) => value.organizationId,
+        ),
       ).toEqual(["org-1"]);
 
       // `data: null` and an absent relationship both mean no organization.
@@ -2336,8 +2369,8 @@ describe("SSO callback state is single-use", () => {
         }),
       ),
     );
-    const refusals = Arr.filter(results, Result.isFailure).map((r) => r.failure);
-    expect(Arr.filter(results, Result.isSuccess)).toHaveLength(1);
+    const refusals = Array.filter(results, Result.isFailure).map((result) => result.failure);
+    expect(Array.filter(results, Result.isSuccess)).toHaveLength(1);
     expect(refusals).toHaveLength(1);
     expect(refusals[0]?.message).toMatch(/already used/);
   });
@@ -3033,7 +3066,7 @@ describe("OIDC SSO checks a returned id_token and identifies by subject", () => 
       const first = yield* Effect.promise(() => fx.signIn(WORKER));
       assert(Result.isSuccess(first));
       expect(
-        Arr.fromIterable(MutableHashMap.values(fx.links)).map(
+        Array.fromIterable(MutableHashMap.values(fx.links)).map(
           ({ provider, providerId, userId }) => ({
             provider,
             providerId,
@@ -3078,9 +3111,9 @@ describe("OIDC SSO checks a returned id_token and identifies by subject", () => 
       const result = yield* Effect.promise(() => fx.signIn(WORKER));
       assert(Result.isSuccess(result));
       expect(result.success.user.id).toBe("earlier");
-      expect(Arr.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId)).toEqual([
-        "earlier",
-      ]);
+      expect(
+        Array.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId),
+      ).toEqual(["earlier"]);
     }),
   );
 });

@@ -6,7 +6,7 @@
  * ordered by the request row's lock on PostgreSQL.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -149,6 +149,7 @@ export const make = (
               .asEffect(),
           ),
         );
+
         return {
           id: row.id,
           action: Auth.Entity.ref(row.actionType, row.actionId),
@@ -171,7 +172,7 @@ export const make = (
       });
 
     const first = (run: Query, label: string) => (rows: ReadonlyArray<unknown>) =>
-      Option.match(Arr.head(rowsAs<RequestRow>()(rows)), {
+      Option.match(Array.head(rowsAs<RequestRow>()(rows)), {
         onNone: () => Effect.succeedNone,
         onSome: (row) => Effect.asSome(toRequest(run, row, label)),
       });
@@ -199,7 +200,7 @@ export const make = (
                 reason: writeOptional(request.reason),
               }),
             );
-            if (Arr.isReadonlyArrayNonEmpty(request.approvals)) {
+            if (Array.isReadonlyArrayNonEmpty(request.approvals)) {
               yield* run("dualAuthorization.create", (db) =>
                 db
                   .insert(approvals)
@@ -208,6 +209,7 @@ export const make = (
                   ),
               );
             }
+
             return request;
           }),
         ),

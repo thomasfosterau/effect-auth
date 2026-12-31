@@ -5,7 +5,7 @@
  */
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -69,7 +69,7 @@ const domain = (staged = false) =>
 
 const events = MemoryBackend.pipe(
   Effect.flatMap(({ outbox }) => Ref.get(outbox)),
-  Effect.map(Arr.flatMap((entry) => entry.events)),
+  Effect.map(Array.flatMap((entry) => entry.events)),
 );
 
 /** An API key repository whose first `conflicts` saves lose the race after writing. */
@@ -79,10 +79,13 @@ const racing = (conflicts: number) =>
     Effect.gen(function* () {
       const inner = yield* Domain.ApiKey.aggregate.Repository;
       const left = yield* Ref.make(conflicts);
+
       const lose = Effect.flatMap(
-        Ref.getAndUpdate(left, (n) => n - 1),
-        (n) =>
-          n > 0 ? Effect.fail(new VersionConflict({ aggregate: "ApiKey", id: "k" })) : Effect.void,
+        Ref.getAndUpdate(left, (count) => count - 1),
+        (count) =>
+          count > 0
+            ? Effect.fail(new VersionConflict({ aggregate: "ApiKey", id: "k" }))
+            : Effect.void,
       );
       return Domain.ApiKey.aggregate.Repository.of({
         ...inner,
@@ -103,12 +106,12 @@ const link = (id: string, templateId: string) =>
 
 const register = <E, R>(suite: Testing.ConformanceSuite<E, R>, layer: Layer.Layer<R>) =>
   describe(`${suite.contract} conformance`, () => {
-    Arr.forEach(suite.cases, (testCase) => {
+    Array.forEach(suite.cases, (testCase) => {
       it.effect(testCase.name, () => testCase.run.pipe(Effect.provide(layer)));
     });
   });
 
-Arr.forEach(["interactive", "staged"], (mode) => {
+Array.forEach(["interactive", "staged"], (mode) => {
   const staged = mode === "staged";
   describe(`${mode} transactions`, () => {
     register(Testing.userStoreConformance({ seedUser: Domain.registerUser }), domain(staged));
@@ -243,7 +246,7 @@ describe("memberships", () => {
       yield* members.updateMember({ ...member("m"), role: "admin" });
       yield* members.updateMember({ ...member("m"), role: "admin", status: "inactive" });
       yield* members.updateMember({ ...member("m"), role: "admin", status: "active" });
-      expect(Arr.map(yield* events, (event) => event._tag)).toEqual([
+      expect(Array.map(yield* events, (event) => event._tag)).toEqual([
         "MemberJoined",
         "MemberRoleChanged",
         "MemberDeactivated",
@@ -305,8 +308,8 @@ describe("policies", () => {
   it.effect("refuses a condition nested past the bounds", () =>
     Effect.gen(function* () {
       const store = yield* PolicyStore.PolicyStore;
-      const tooDeep = Arr.reduce(
-        Arr.range(1, Condition.maxDepth + 1),
+      const tooDeep = Array.reduce(
+        Array.range(1, Condition.maxDepth + 1),
         Condition.has("context", "x"),
         (inner: Condition.Condition): Condition.Condition => Condition.not(inner),
       );

@@ -8,7 +8,7 @@
  */
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { SessionResolution, type SessionCookies } from "@thomasfosterau/effect-auth";
 import { type SessionWithUser } from "@thomasfosterau/effect-auth/Types";
@@ -216,7 +216,7 @@ export const handle =
     const auth: LocalsAuth = { session: Option.getOrNull(value.session), outcome };
     Object.assign(input.event.locals, { auth });
     const response = await input.resolve(input.event);
-    if (Arr.isReadonlyArrayNonEmpty(value.setCookie))
+    if (Array.isReadonlyArrayNonEmpty(value.setCookie))
       return withLookupCookies(response, value.setCookie);
     return auth.session === null ? response : withPrivateCache(response);
   };

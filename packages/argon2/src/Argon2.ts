@@ -154,6 +154,7 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
       if (verdict === "unverifiable") {
         return yield* invalidHash("its costs, salt or digest cannot be recomputed");
       }
+
       return verdict === "match";
     }),
   });

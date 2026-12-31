@@ -5,7 +5,7 @@
  * filtering is the defence against a name that resolves privately.
  */
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { cidrContains } from "./ClientIP.ts";
 import type { UrlPolicy } from "./OutboundHttp.ts";
 
@@ -65,12 +65,12 @@ export const internalHost = (hostname: string): Option.Option<string> => {
   const host = hostname.toLowerCase().replace(/\.+$/, "");
   if (host.startsWith("[") && host.endsWith("]")) {
     const address = host.slice(1, -1);
-    return reservedAddress(Arr.some(blockedIpv6, (range) => cidrContains(range, address)));
+    return reservedAddress(Array.some(blockedIpv6, (range) => cidrContains(range, address)));
   }
   if (ipv4Re.test(host)) {
-    return reservedAddress(Arr.some(blockedIpv4, (range) => cidrContains(range, host)));
+    return reservedAddress(Array.some(blockedIpv4, (range) => cidrContains(range, host)));
   }
-  if (host === "localhost" || Arr.some(internalSuffixes, (suffix) => host.endsWith(suffix))) {
+  if (host === "localhost" || Array.some(internalSuffixes, (suffix) => host.endsWith(suffix))) {
     return Option.some("an internal host name");
   }
   if (!host.includes(".")) return Option.some("a single-label host name");

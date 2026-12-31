@@ -7,7 +7,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,6 +35,7 @@ export const generateKey: Effect.Effect<EncryptionKey, never, KeyAgreement.KeyAg
   KeyAgreement.KeyAgreement.use((agreement) =>
     Effect.gen(function* () {
       const pair = yield* agreement.generateKeyPair(KeyAgreement.ecdhP256);
+
       return {
         privateKey: yield* KeyAgreement.toBytes(pair.privateKey),
         publicKey: yield* KeyAgreement.toBytes(pair.publicKey),
@@ -52,6 +53,7 @@ export const keyFromPrivate = (pkcs8: Uint8Array) =>
       pkcs8,
     );
     const publicKey = yield* KeyAgreement.toBytes(yield* agreement.publicKeyOf(privateKey));
+
     return { privateKey: pkcs8, publicKey } satisfies EncryptionKey;
   });
 
@@ -61,14 +63,19 @@ export const coordinates = (point: Uint8Array) => ({
   y: point.slice(33, 65),
 });
 
-/** `x` and `y` as an uncompressed point. */
-export const uncompressedPoint = (x: Uint8Array, y: Uint8Array): Uint8Array =>
-  concat([Uint8Array.of(4), x, y]);
+/** `left` and `right` as an uncompressed point. */
+export const uncompressedPoint = (left: Uint8Array, right: Uint8Array): Uint8Array =>
+  concat([Uint8Array.of(4), left, right]);
 
 /** The public JWK of an uncompressed P-256 point. */
 export const publicJwk = (point: Uint8Array): Types.JsonObject => {
-  const { x, y } = coordinates(point);
-  return { kty: "EC", crv: "P-256", x: Base64Url.encode(x), y: Base64Url.encode(y) };
+  const { x: firstBytes, y: secondBytes } = coordinates(point);
+  return {
+    kty: "EC",
+    crv: "P-256",
+    x: Base64Url.encode(firstBytes),
+    y: Base64Url.encode(secondBytes),
+  };
 };
 
 const refused = () =>
@@ -175,7 +182,7 @@ export const decryptJwe = (
       iv === undefined ||
       ciphertext === undefined ||
       tag === undefined ||
-      Arr.isReadonlyArrayNonEmpty(rest)
+      Array.isReadonlyArrayNonEmpty(rest)
     ) {
       return yield* refused();
     }
@@ -216,7 +223,9 @@ const HASH_LENGTH = 32;
 const NO_SALT = new Uint8Array(HASH_LENGTH);
 
 const hmac = (key: Uint8Array, data: Uint8Array) =>
-  Mac.Mac.use((mac) => Effect.flatMap(Mac.key(Mac.hmacSha256, key), (k) => mac.sign(k, data)));
+  Mac.Mac.use((mac) =>
+    Effect.flatMap(Mac.key(Mac.hmacSha256, key), (value) => mac.sign(value, data)),
+  );
 
 const labeledExtract = (suite: Uint8Array, salt: Uint8Array, label: string, ikm: Uint8Array) =>
   hmac(salt, concat([ascii("HPKE-v1"), suite, ascii(label), ikm]));

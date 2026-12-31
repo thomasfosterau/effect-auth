@@ -4,7 +4,7 @@
  * support are columns of their rows, so each write is one statement.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
@@ -30,13 +30,13 @@ export interface CredentialTables {
 
 /** Stored bytes back as bytes; text that is not base64url fails the read. */
 const bytes = (encoded: string, label: string): Effect.Effect<Uint8Array, Auth.Errors.AuthError> =>
-  Result.match(Base64Url.decode(encoded), {
-    onFailure: (cause) =>
-      Effect.fail(
+  Effect.fromResult(
+    Result.mapError(
+      Base64Url.decode(encoded),
+      (cause) =>
         new Auth.Errors.AuthError({ message: `${label}: stored bytes are not base64url`, cause }),
-      ),
-    onSuccess: Effect.succeed,
-  });
+    ),
+  );
 
 interface ChallengeRow {
   readonly challenge: string;
@@ -51,7 +51,7 @@ const decode =
   (
     rows: ReadonlyArray<unknown>,
   ): Effect.Effect<Option.Option<Auth.MultiFactor.WebAuthnChallenge>, Auth.Errors.AuthError> =>
-    Option.match(Arr.head(rowsAs<ChallengeRow>()(rows)), {
+    Option.match(Array.head(rowsAs<ChallengeRow>()(rows)), {
       onNone: () => Effect.succeedNone,
       onSome: (row) => {
         const { ceremony } = row;
@@ -155,20 +155,21 @@ const toCredential = (
         Option.all({ format: row.attestationFormat, trust: row.attestationTrust }),
         ({ format, trust: rawTrust }) =>
           Effect.map(
-            Result.match(decodeTrust(rawTrust), {
-              onFailure: (cause) =>
-                Effect.fail(
+            Effect.fromResult(
+              Result.mapError(
+                decodeTrust(rawTrust),
+                (cause) =>
                   new Auth.Errors.AuthError({
                     message: `${label}: unknown attestation trust`,
                     cause,
                   }),
-                ),
-              onSuccess: Effect.succeed,
-            }),
+              ),
+            ),
             (trust) => ({ format, trust }),
           ),
       ),
     );
+
     return {
       id: row.id,
       userId: row.userId,
@@ -194,7 +195,7 @@ const many = (label: string) => (rows: ReadonlyArray<unknown>) =>
   });
 
 const one = (label: string) => (rows: ReadonlyArray<unknown>) =>
-  Effect.map(many(label)(rows), Arr.head);
+  Effect.map(many(label)(rows), Array.head);
 
 const credentialValues = (credential: Auth.MultiFactor.WebAuthnCredential) => ({
   userId: credential.userId,

@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -46,8 +46,8 @@ const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
 
 /** `not(not(...has(context.x)))`, `depth` levels deep (the Has and its path are two). */
 const nested = (depth: number): Condition.Condition =>
-  Arr.reduce(
-    Arr.range(3, depth),
+  Array.reduce(
+    Array.range(3, depth),
     Condition.has("context", "x"),
     (inner: Condition.Condition): Condition.Condition => Condition.not(inner),
   );
@@ -155,7 +155,7 @@ describe("PolicyStore CRUD", () => {
 
       yield* run(store.deleteTemplate("share-doc"));
       expect(Option.isNone(yield* run(store.getTemplate("share-doc")))).toBe(true);
-      expect(Arr.fromIterable(MutableHashMap.keys(links))).toEqual(["l3"]);
+      expect(Array.fromIterable(MutableHashMap.keys(links))).toEqual(["l3"]);
       // No-op for an unknown template.
       yield* run(store.deleteTemplate("share-doc"));
     }),
@@ -168,7 +168,7 @@ describe("PolicyStore CRUD", () => {
       const store = PolicyStore.memoryPolicyStore({ policies });
       expect(yield* run(store.getPolicy("seeded"))).toEqual(Option.some(policy));
       yield* run(store.createPolicy(Policy.permit({ id: "added" })));
-      expect(Arr.fromIterable(MutableHashMap.keys(policies))).toEqual(["seeded", "added"]);
+      expect(Array.fromIterable(MutableHashMap.keys(policies))).toEqual(["seeded", "added"]);
     }),
   );
 });
@@ -397,7 +397,7 @@ describe("effectivePolicies batching", () => {
 
 // Wide rather than deep: each Has is two nodes (itself and its path).
 const wide = (count: number) =>
-  Condition.or(...Arr.makeBy(count, () => Condition.has("context", "x")));
+  Condition.or(...Array.makeBy(count, () => Condition.has("context", "x")));
 
 describe("condition bounds", () => {
   it("measures depth through objects and arrays, and counts nodes", () => {
@@ -457,7 +457,9 @@ describe("condition bounds", () => {
         yield* run(Effect.flip(store.createTemplate({ ...shareTemplate, id: "t2", when: deep }))),
         yield* run(Effect.flip(store.updateTemplate({ ...shareTemplate, when: deep }))),
       ];
-      expect(Arr.map(failures, (failure) => failure._tag)).toEqual(Arr.replicate("AuthError", 4));
+      expect(Array.map(failures, (failure) => failure._tag)).toEqual(
+        Array.replicate("AuthError", 4),
+      );
       expect(Option.isNone(yield* run(store.getPolicy("q")))).toBe(true);
       expect(Option.getOrUndefined(yield* run(store.getPolicy("p")))?.when).toBeUndefined();
       expect(

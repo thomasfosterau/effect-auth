@@ -1,6 +1,6 @@
 /** `MultiFactorStore` over effect-orm: one TOTP enrolment per user, moved by compare-and-sets. */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -61,10 +61,13 @@ export const make = (
           read(db.select(column).from(table).where(eq(table.userId, userId)).limit(1)).asEffect(),
         ).pipe(
           Effect.map((rows) =>
-            Option.map(Arr.head(rowsAs<MultiFactorRow>()(rows)), ({ lastUsedCounter, ...row }) => ({
-              ...row,
-              ...presentKeys({ lastUsedCounter }),
-            })),
+            Option.map(
+              Array.head(rowsAs<MultiFactorRow>()(rows)),
+              ({ lastUsedCounter, ...row }) => ({
+                ...row,
+                ...presentKeys({ lastUsedCounter }),
+              }),
+            ),
           ),
         ),
       upsert: (record) => {
@@ -110,7 +113,7 @@ export const make = (
               .asEffect(),
           ).pipe(
             Effect.flatMap((rows) => {
-              const current = Arr.head(
+              const current = Array.head(
                 rowsAs<{ readonly backupCodes: ReadonlyArray<string> }>()(rows),
               );
               if (Option.isNone(current) || !current.value.backupCodes.includes(codeHash)) {

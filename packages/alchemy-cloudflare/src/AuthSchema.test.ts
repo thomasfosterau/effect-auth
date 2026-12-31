@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
@@ -77,7 +77,7 @@ const platform = Layer.mergeAll(
 const STACK = "effect-auth-alchemy-cloudflare-test";
 
 /** Every auth table, sorted by name. */
-const sortedTableNames = Arr.sort(authTableNames, Order.String);
+const sortedTableNames = Array.sort(authTableNames, Order.String);
 
 /** What a deploy resolves to: the `AuthSchema` attributes, or nothing. */
 const DeployOutput = Schema.UndefinedOr(
@@ -124,6 +124,7 @@ const makeCloudflare = () => {
     Effect.fn("QueryDatabase")(function* (database: Database) {
       // As `QueryDatabaseLocal` does: a deferred accessor, resolved at apply.
       const databaseId = yield* database.databaseId;
+
       return clientOver(Effect.map(databaseId, (id) => rawFor(id)));
     }),
   );
@@ -253,6 +254,7 @@ const tablesIn = (cloudflare: ReturnType<typeof makeCloudflare>, id: string) =>
       const rows = yield* sql<{
         readonly name: string;
       }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'auth_%' ORDER BY name`;
+
       return rows.map((row) => row.name);
     }),
   );
@@ -264,6 +266,7 @@ const countUsers = (cloudflare: ReturnType<typeof makeCloudflare>, id: string) =
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const rows = yield* sql<{ readonly n: number }>`SELECT count(*) AS n FROM auth_users`;
+
       return rows[0]?.n ?? 0;
     }),
   );
@@ -329,6 +332,7 @@ describe("AuthSchema action", () => {
             const tenants = yield* Database("tenants");
             yield* AuthSchema("primary-auth", primary);
             yield* AuthSchema("tenant-auth", tenants);
+
             return undefined;
           }),
         ),

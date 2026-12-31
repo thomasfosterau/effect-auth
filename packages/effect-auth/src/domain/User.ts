@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "@thomasfosterau/effect-domain/Aggregate";
 import * as Decision from "@thomasfosterau/effect-domain/Decision";
@@ -71,7 +71,9 @@ const aggregate = Aggregate.make("User", {
   .handles(ChangeAttributes, (user, command) =>
     Effect.succeed(
       Decision.accept(applyAttributesUpdate(user, command), [
-        new AttributesChanged({ keys: [...R.keys(command.set ?? {}), ...(command.remove ?? [])] }),
+        new AttributesChanged({
+          keys: [...Record.keys(command.set ?? {}), ...(command.remove ?? [])],
+        }),
       ]),
     ),
   )

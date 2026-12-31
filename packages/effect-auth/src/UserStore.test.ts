@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { AuthError } from "./Errors.ts";
 import {
@@ -35,7 +35,7 @@ const rowWriter = (
   const create = (identifier: NewUserIdentifier) =>
     Effect.suspend(() => {
       inputs.push(identifier);
-      const taken = Arr.findFirst(
+      const taken = Array.findFirst(
         MutableHashMap.values(records),
         (held) => held.type === identifier.type && held.value === identifier.value,
       );
@@ -67,7 +67,7 @@ const findOrCreateWriter = (
 ) => {
   const create = (identifier: NewUserIdentifier) =>
     Effect.sync(() => {
-      const held = Arr.findFirst(
+      const held = Array.findFirst(
         MutableHashMap.values(records),
         (record) => record.type === identifier.type && record.value === identifier.value,
       );
@@ -113,7 +113,7 @@ describe("createUserWithIdentifier", () => {
           value: "ada@example.com",
           verified: false,
         });
-        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([result.identifier]);
+        expect(Array.fromIterable(MutableHashMap.values(records))).toEqual([result.identifier]);
       }),
   );
 
@@ -175,7 +175,7 @@ describe("createUserWithIdentifier", () => {
         );
 
         expect(error).toBeInstanceOf(IdentifierTakenError);
-        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([other]);
+        expect(Array.fromIterable(MutableHashMap.values(records))).toEqual([other]);
       }),
   );
 
@@ -209,7 +209,7 @@ describe("createUserWithIdentifier", () => {
         // The victim holds the address, unverified, from the insert on.
         const victim = rowWriter(records, "victim");
         yield* createUserWithIdentifier(memoryIdentifierStore(records), email, victim.create);
-        const before = structuredClone(Arr.fromIterable(MutableHashMap.values(records)));
+        const before = structuredClone(Array.fromIterable(MutableHashMap.values(records)));
         const writer = findOrCreateWriter(records, "u-1");
 
         const error = yield* Effect.flip(
@@ -222,7 +222,7 @@ describe("createUserWithIdentifier", () => {
 
         expect(error).toBeInstanceOf(IdentifierTakenError);
         // The victim's address is neither re-claimed nor marked verified.
-        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual(before);
+        expect(Array.fromIterable(MutableHashMap.values(records))).toEqual(before);
         expect(Option.getOrUndefined(MutableHashMap.get(records, "victim"))).toMatchObject({
           userId: "victim",
           verified: false,

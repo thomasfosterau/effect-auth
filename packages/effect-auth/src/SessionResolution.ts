@@ -10,10 +10,10 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as String from "effect/String";
 import { identity } from "effect/Function";
 import type { CredentialClass } from "./Authorizer.ts";
 import * as Observability from "./Observability.ts";
@@ -64,7 +64,7 @@ const parseCookieHeader = (raw: Option.Option<string>): HashMap.HashMap<string, 
   Option.match(raw, {
     onNone: () => HashMap.empty(),
     onSome: (header) =>
-      Arr.reduce(header.split(";"), HashMap.empty<string, string>(), (out, pair) => {
+      Array.reduce(header.split(";"), HashMap.empty<string, string>(), (out, pair) => {
         const eq = pair.indexOf("=");
         if (eq === -1) return out;
         const name = pair.slice(0, eq).trim();
@@ -79,7 +79,7 @@ type HeaderRecord = Record<string, string | ReadonlyArray<string> | undefined>;
 // A Web `Headers` (native or polyfilled) has a `get` method; a plain header
 // record has no `get` key (it is not an HTTP header name).
 const isWebHeaders = (headers: Headers | HeaderRecord): headers is Headers =>
-  P.hasProperty(headers, "get");
+  Predicate.hasProperty(headers, "get");
 
 const headerGetter = (
   headers: Headers | HeaderRecord,
@@ -87,7 +87,7 @@ const headerGetter = (
   if (isWebHeaders(headers)) return (name) => Option.fromNullishOr(headers.get(name));
   return (name) =>
     Option.flatMap(Option.fromUndefinedOr(headers[name.toLowerCase()]), (value) =>
-      P.isString(value) ? Option.some(value) : Arr.head(value),
+      Predicate.isString(value) ? Option.some(value) : Array.head(value),
     );
 };
 
@@ -213,7 +213,7 @@ export interface CredentialPresence {
 }
 
 const nonEmpty = (value: Option.Option<string>): Option.Option<string> =>
-  Option.filter(value, Str.isNonEmpty);
+  Option.filter(value, String.isNonEmpty);
 
 const bearerToken = (source: CredentialSource): Option.Option<string> =>
   Option.flatMap(nonEmpty(source.header("authorization")), (auth) => {
@@ -237,7 +237,7 @@ export const extractApiKey = (
   source: CredentialSource,
   config?: CredentialConfig,
 ): Option.Option<string> =>
-  Arr.findFirst(config?.apiKeyHeaders ?? DEFAULT_API_KEY_HEADERS, (header) =>
+  Array.findFirst(config?.apiKeyHeaders ?? DEFAULT_API_KEY_HEADERS, (header) =>
     nonEmpty(source.header(header)),
   );
 
@@ -306,7 +306,7 @@ export const detectCredential = (
   if (hasApiKey) kinds.push("api-key");
 
   return {
-    present: Arr.isReadonlyArrayNonEmpty(kinds),
+    present: Array.isReadonlyArrayNonEmpty(kinds),
     kinds,
     hasSessionCookie: hasCookie || hasCacheCookie,
     hasApiKey,
@@ -388,7 +388,7 @@ export interface ResolveOptions<E, R> {
 }
 
 const isPresent = (credential: CredentialPresence | boolean): boolean =>
-  P.isBoolean(credential) ? credential : credential.present;
+  Predicate.isBoolean(credential) ? credential : credential.present;
 
 const report = (outcome: AuthOutcome): Effect.Effect<void> =>
   Effect.andThen(
@@ -561,7 +561,7 @@ export interface ResolveWithOptions<A, E, R> {
 
 /** The outcome of a resolution that ran: `resolved` when the payload names a caller. */
 const outcomeOf = <A, E, R>(options: ResolveWithOptions<A, E, R>, value: A): AuthOutcome =>
-  (options.resolved ?? ((v: A) => Option.isSome(options.session(v))))(value)
+  (options.resolved ?? ((innerValue: A) => Option.isSome(options.session(innerValue))))(value)
     ? "resolved"
     : "anonymous";
 
@@ -600,6 +600,7 @@ export const resolveWith = <A, E, R>(
     const value = yield* options.resolve.pipe(Effect.tapCause(() => report("degraded")));
     const outcome = outcomeOf(options, value);
     yield* report(outcome);
+
     return { value, outcome };
   }).pipe(Effect.withSpan(Observability.spanNames.resolveSession));
 

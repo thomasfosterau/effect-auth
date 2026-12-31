@@ -8,9 +8,9 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import type { BetterAuthSession, BetterAuthUser, ColumnValue } from "./BetterAuth.ts";
 
@@ -48,11 +48,11 @@ const SESSION_FIELD_COLUMNS: ReadonlyArray<string> = [
  */
 const toJson = (value: ColumnValue): Auth.Types.Json | undefined => {
   if (value === undefined) return undefined;
-  if (value === null || P.isString(value) || P.isBoolean(value)) return value;
-  if (P.isNumber(value)) return Number.isFinite(value) ? value : undefined;
-  if (P.isDate(value)) return value.getTime();
-  if (Array.isArray(value)) return Arr.filterMap(value, (item) => toJsonResult(item));
-  if (P.isObject(value)) return toAttributes(value, []);
+  if (value === null || Predicate.isString(value) || Predicate.isBoolean(value)) return value;
+  if (Predicate.isNumber(value)) return Number.isFinite(value) ? value : undefined;
+  if (Predicate.isDate(value)) return value.getTime();
+  if (globalThis.Array.isArray(value)) return Array.filterMap(value, (item) => toJsonResult(item));
+  if (Predicate.isObject(value)) return toAttributes(value, []);
   return undefined;
 };
 
@@ -66,13 +66,13 @@ const toAttributes = (
   row: Readonly<Record<string, ColumnValue>>,
   skip: ReadonlyArray<string>,
 ): Auth.Types.Attributes =>
-  R.filterMap(row, (value, key) => {
+  Record.filterMap(row, (value, key) => {
     if (skip.includes(key)) return Result.failVoid;
     return toJsonResult(value);
   });
 
 const optionalString = (value: ColumnValue): string | undefined =>
-  P.isString(value) ? value : undefined;
+  Predicate.isString(value) ? value : undefined;
 
 /**
  * A BetterAuth user as a `Types.User`. `email`, `username` and `phoneNumber`
@@ -124,7 +124,7 @@ export const identifiersOf = (user: BetterAuthUser): ReadonlyArray<Auth.Identifi
     value: ColumnValue,
     verified: ColumnValue,
   ): ReadonlyArray<Auth.Identifier.Identifier> =>
-    P.isString(value) && value !== ""
+    Predicate.isString(value) && value !== ""
       ? [
           {
             id: identifierId(user.id, type),
@@ -179,9 +179,9 @@ export const parseIdentifierId = (
  */
 export const rolesOf = (user: Auth.Types.User): ReadonlyArray<string> => {
   const role = user.attributes["role"];
-  return P.isString(role)
-    ? Arr.filter(
-        Arr.map(role.split(","), (part) => part.trim()),
+  return Predicate.isString(role)
+    ? Array.filter(
+        Array.map(role.split(","), (part) => part.trim()),
         (part) => part !== "",
       )
     : [];
@@ -205,7 +205,7 @@ export const requireGoodStanding = (
     }
     if (user.attributes["banned"] !== true) return yield* Effect.void;
     const banExpires = user.attributes["banExpires"];
-    if (P.isNumber(banExpires) && banExpires <= (yield* Clock.currentTimeMillis)) {
+    if (Predicate.isNumber(banExpires) && banExpires <= (yield* Clock.currentTimeMillis)) {
       return yield* Effect.void;
     }
     return yield* new Auth.Errors.UserBannedError({ message: "Your account has been suspended" });
@@ -229,7 +229,7 @@ interface ApiErrorLike {
 }
 
 const isApiError = (error: unknown): error is ApiErrorLike =>
-  P.isObject(error) && P.isNumber(error["statusCode"]);
+  Predicate.isObject(error) && Predicate.isNumber(error["statusCode"]);
 
 /**
  * Map a rejection from `auth.api.*` by status and `body.code`. Anything else,
@@ -243,7 +243,7 @@ export const fromApiError = (error: unknown, email?: string): CredentialError =>
   if (!isApiError(error)) {
     return new Auth.Errors.AuthError({ message: "BetterAuth call failed", cause: error });
   }
-  const code = P.isString(error.body?.code) ? error.body.code : "";
+  const code = Predicate.isString(error.body?.code) ? error.body.code : "";
   if (error.statusCode === 401 && code === "INVALID_EMAIL_OR_PASSWORD") {
     return new Auth.Errors.InvalidCredentialsError({ message: "Invalid email or password" });
   }

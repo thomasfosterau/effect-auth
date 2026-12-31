@@ -3,7 +3,7 @@
  * SsfStreamStore}) and receiver ({@link SsfReplayStore}), with the in-memory
  * implementation of each. Imports no service, so `UserCredentials.ts` can.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -216,8 +216,8 @@ const removeWhere = <K, V>(
   map: MutableHashMap.MutableHashMap<K, V>,
   drop: (value: V) => boolean,
 ): number => {
-  const dropped = Arr.filter(Arr.fromIterable(map), ([, value]) => drop(value));
-  Arr.forEach(dropped, ([key]) => {
+  const dropped = Array.filter(Array.fromIterable(map), ([, value]) => drop(value));
+  Array.forEach(dropped, ([key]) => {
     MutableHashMap.remove(map, key);
   });
   return dropped.length;
@@ -233,9 +233,9 @@ export const memorySsfStreamStore = (): typeof SsfStreamStore.Service => {
   const verifiedAt = MutableHashMap.empty<string, DateTime.Utc>();
   const subjects = MutableHashMap.empty<readonly [string, string], SsfStreamSubject>();
   const pending = MutableHashMap.empty<string, SsfPendingSet>();
-  const all = () => Arr.sort(MutableHashMap.values(streams), byCreation);
+  const all = () => Array.sort(MutableHashMap.values(streams), byCreation);
   const heldBy = (receiverId: string) =>
-    Arr.filter(all(), (stream) => stream.receiverId === receiverId);
+    Array.filter(all(), (stream) => stream.receiverId === receiverId);
   return {
     create: (stream, maxPerReceiver) =>
       Effect.sync(() => {
@@ -245,7 +245,7 @@ export const memorySsfStreamStore = (): typeof SsfStreamStore.Service => {
       }),
     get: (id) => Effect.sync(() => MutableHashMap.get(streams, id)),
     listByReceiver: (receiverId) => Effect.sync(() => heldBy(receiverId)),
-    listActive: Effect.sync(() => Arr.filter(all(), (stream) => stream.status !== "disabled")),
+    listActive: Effect.sync(() => Array.filter(all(), (stream) => stream.status !== "disabled")),
     update: (stream) =>
       Effect.sync(() => {
         if (!MutableHashMap.has(streams, stream.id)) return Option.none();
@@ -287,8 +287,8 @@ export const memorySsfStreamStore = (): typeof SsfStreamStore.Service => {
       }),
     claimDue: ({ now, leaseUntil, limit }) =>
       Effect.sync(() => {
-        const due = Arr.filter(
-          Arr.sort(MutableHashMap.values(pending), byCreation),
+        const due = Array.filter(
+          Array.sort(MutableHashMap.values(pending), byCreation),
           (set) =>
             DateTime.isLessThanOrEqualTo(set.nextAttemptAt, now) &&
             Option.exists(
@@ -296,7 +296,7 @@ export const memorySsfStreamStore = (): typeof SsfStreamStore.Service => {
               (stream) => stream.status === "enabled",
             ),
         );
-        return Arr.map(Arr.take(due, limit), (set) => {
+        return Array.map(Array.take(due, limit), (set) => {
           const claimed = { ...set, nextAttemptAt: leaseUntil };
           MutableHashMap.set(pending, set.id, claimed);
           return claimed;

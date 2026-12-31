@@ -1,7 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import type * as Types from "../../Types.ts";
 import { sha256Hex } from "../../testing/Sha256.ts";
@@ -219,7 +219,7 @@ describe("sign-up for an address held unverified over HTTP", () => {
       const text = await res.text();
 
       // Nothing the holder's record stores reaches the caller.
-      Arr.forEach(
+      Array.forEach(
         [
           holder.id,
           holder.name,
@@ -240,7 +240,7 @@ describe("sign-up for an address held unverified over HTTP", () => {
       // its token verifies the holder's address.
       expect(fixture.sentVerificationTokens).toHaveLength(verification ? 1 : 0);
       // At most one token, checked above: verifying each verifies the one sent.
-      await Arr.reduce(
+      await Array.reduce(
         fixture.sentVerificationTokens,
         Promise.resolve(),
         async (previous, token) => {

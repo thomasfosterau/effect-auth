@@ -4,7 +4,7 @@
  * `@thomasfosterau/effect-auth-drizzle`, the DDL `CHECK`).
  */
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ladder from "./Ladder.ts";
@@ -16,13 +16,13 @@ describe("LadderSchema.rung", () => {
   const decode = Schema.decodeUnknownExit(LadderSchema.rung(Roles));
 
   it("accepts every rung", () => {
-    Arr.forEach(Roles.rungs, (role) => {
+    Array.forEach(Roles.rungs, (role) => {
       expect(decode(role)._tag).toBe("Success");
     });
   });
 
   it("refuses anything off the ladder", () => {
-    Arr.forEach(["", "ADMIN", "superadmin", null, 3, undefined], (notARung) => {
+    Array.forEach(["", "ADMIN", "superadmin", null, 3, undefined], (notARung) => {
       expect(decode(notARung)._tag, String(notARung)).toBe("Failure");
     });
   });

@@ -7,13 +7,13 @@
 import { it } from "@effect/vitest";
 import * as SqlOutbox from "@thomasfosterau/effect-domain/SqlOutbox";
 import { Transaction } from "@thomasfosterau/effect-domain/Transaction";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
@@ -71,8 +71,10 @@ const recorded = Effect.fn("recorded")(function* () {
     readonly version: unknown;
     readonly event_type: string;
   }>`SELECT * FROM effect_domain_outbox ORDER BY position`;
+
   return rows.map(
-    (row) => `${row.aggregate} ${row.aggregate_id} ${String(row.version)} ${row.event_type}`,
+    (row) =>
+      `${row.aggregate} ${row.aggregate_id} ${globalThis.String(row.version)} ${row.event_type}`,
   );
 });
 
@@ -83,6 +85,7 @@ const versionOf = (id: string) =>
       .select({ version: tables.apiKeys.version })
       .from(tables.apiKeys)
       .where(eq(tables.apiKeys.id, id));
+
     return rows.map((row) => row.version);
   });
 
@@ -177,7 +180,7 @@ portable.forEach(({ label, database }) => {
           `User ${ada.id} 1 ProfileEdited`,
           "Organization acme 0 OrganizationCreated",
         ]);
-        expect(Arr.sort(events.slice(7), Str.Order)).toEqual([
+        expect(Array.sort(events.slice(7), String.Order)).toEqual([
           "Organization acme 1 OrganizationDeleted",
           "Team t1 1 TeamDeleted",
           "Team t2 1 TeamDeleted",
@@ -206,12 +209,13 @@ portable.forEach(({ label, database }) => {
         yield* Auth.Domain.registerUser(user("ada"));
         const users = yield* Auth.User.UserServiceStore;
         yield* Effect.forEach(
-          Arr.range(1, 8),
-          (n) => users.updateAttributes("ada", { set: { [`k${n}`]: n }, updatedAt: at }),
+          Array.range(1, 8),
+          (count) =>
+            users.updateAttributes("ada", { set: { [`k${count}`]: count }, updatedAt: at }),
           { concurrency: "unbounded" },
         );
         const stored = yield* Effect.flatMap(users.get("ada"), Effect.fromOption);
-        expect(R.keys(stored.attributes)).toHaveLength(9);
+        expect(Record.keys(stored.attributes)).toHaveLength(9);
         expect((yield* recorded()).at(-1)).toBe("User ada 8 AttributesChanged");
       }).pipe(withStores),
     );

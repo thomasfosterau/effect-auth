@@ -7,8 +7,8 @@
  * @module HooksClientAddress
  * @internal
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import type { Hooks } from "./Hooks.ts";
 
 const ClientAddressKeyed: unique symbol = Symbol.for(
@@ -25,8 +25,8 @@ interface Recorded {
  * @internal
  */
 export const clientAddressKeyedPlugins = (hooks: typeof Hooks.Service): ReadonlyArray<string> =>
-  ClientAddressKeyed in hooks && Arr.isArray(hooks[ClientAddressKeyed])
-    ? Arr.filter(hooks[ClientAddressKeyed], P.isString)
+  ClientAddressKeyed in hooks && Array.isArray(hooks[ClientAddressKeyed])
+    ? Array.filter(hooks[ClientAddressKeyed], Predicate.isString)
     : [];
 
 /**

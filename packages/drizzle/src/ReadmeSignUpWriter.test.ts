@@ -14,7 +14,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { readFile } from "node:fs/promises";
 import { afterAll, assert, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -76,7 +76,7 @@ describe("README: sign-up writer examples", () => {
       new URL("../../../docs/guides/drizzle.md", import.meta.url),
       "utf8",
     );
-    await Arr.reduce(
+    await Array.reduce(
       ["./testing/readme/NotNullWriter.ts", "./testing/readme/NullableWriter.ts"],
       Promise.resolve(),
       async (previous, file) => {

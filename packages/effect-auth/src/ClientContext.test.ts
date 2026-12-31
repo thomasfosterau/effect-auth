@@ -57,14 +57,16 @@ describe("normalizeCountry", () => {
 describe("summarizer", () => {
   it.effect("records a keyed network, shared within a /24 and never the address", () =>
     Effect.gen(function* () {
-      const a = yield* summarizeWithSecret({ address: "203.0.113.7" });
-      const b = yield* summarizeWithSecret({ address: "203.0.113.200" });
-      const c = yield* summarizeWithSecret({ address: "203.0.114.7" });
+      const firstOption = yield* summarizeWithSecret({ address: "203.0.113.7" });
+      const secondOption = yield* summarizeWithSecret({ address: "203.0.113.200" });
+      const thirdOption = yield* summarizeWithSecret({ address: "203.0.114.7" });
 
-      expect(Option.isSome(network(a))).toBe(true);
-      expect(network(a)).toEqual(network(b));
-      expect(network(a)).not.toEqual(network(c));
-      expect(Option.exists(network(a), (digest) => digest.includes("203.0.113"))).toBe(false);
+      expect(Option.isSome(network(firstOption))).toBe(true);
+      expect(network(firstOption)).toEqual(network(secondOption));
+      expect(network(firstOption)).not.toEqual(network(thirdOption));
+      expect(Option.exists(network(firstOption), (digest) => digest.includes("203.0.113"))).toBe(
+        false,
+      );
     }),
   );
 

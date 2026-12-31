@@ -20,6 +20,7 @@ const setup = (options: Parameters<typeof Fixture.oidcProvider>[0] = {}) =>
     yield* TestClock.setTime(NOW);
     const service = Fixture.oidcProvider(options);
     const { client } = yield* Effect.promise(() => Fixture.registerClient(service));
+
     const { clientId } = client;
     const request = (extra: Partial<OidcAuthorizeRequest>): OidcAuthorizeRequest => ({
       responseType: "code",

@@ -363,6 +363,7 @@ describe("FedCM sign-in", () => {
         yield* Effect.promise(() => client.multiFactor.confirm({ code }));
         yield* Effect.promise(() => client.signOut());
         const outcome = yield* Effect.promise(() => client.fedCm.signIn());
+
         return { outcome, user: yield* userOf(rp) };
       });
 

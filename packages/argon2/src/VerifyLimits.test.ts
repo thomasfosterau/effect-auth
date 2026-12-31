@@ -9,7 +9,7 @@
 import { afterEach, assert, beforeEach, describe, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import { Password } from "@thomasfosterau/effect-auth";
 import { Argon2ConfigError } from "@thomasfosterau/effect-auth/Password";
@@ -34,8 +34,8 @@ beforeEach(() => {
 const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
 
 /** A well-formed stored hash with the given header; its salt and digest are a fixture's. */
-const stored = (m: number, t: number, p: number): string =>
-  `$argon2id$v=19$m=${m},t=${t},p=${p}$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0`;
+const stored = (size: number, target: number, position: number): string =>
+  `$argon2id$v=19$m=${size},t=${target},p=${position}$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0`;
 
 /** Hash `password` at `costs` and verify it with `verifier`. */
 const roundtrip = async (
@@ -222,10 +222,10 @@ describe("a configured verify ceiling", () => {
         ),
       ),
     );
-    expect(defaults).toEqual(Arr.map(cases, () => expect.stringMatching(/verify ceiling/)));
+    expect(defaults).toEqual(Array.map(cases, () => expect.stringMatching(/verify ceiling/)));
     expect(kernel).not.toHaveBeenCalled();
     // ...and verifies under the raised one.
-    const verdicts = await Arr.reduce(
+    const verdicts = await Array.reduce(
       cases,
       Promise.resolve<ReadonlyArray<boolean>>([]),
       async (previous, costs) => [
@@ -275,7 +275,7 @@ describe("a configured verify ceiling", () => {
   });
 
   it.each(
-    Arr.flatMap(
+    Array.flatMap(
       [
         "memoryCost",
         "timeCost",
@@ -285,7 +285,7 @@ describe("a configured verify ceiling", () => {
         "maxParallelism",
       ] as const,
       (limit) =>
-        Arr.map(
+        Array.map(
           [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY],
           (value) => [limit, value] as const,
         ),
@@ -342,12 +342,15 @@ describe("a stored hash the ceiling cannot read is refused before the kernel", (
         Effect.forEach(
           cases,
           (hash) =>
-            Effect.map(Effect.flip(hasher.verify(fixture.password, hash)), (e) => e.message),
+            Effect.map(
+              Effect.flip(hasher.verify(fixture.password, hash)),
+              (entry) => entry.message,
+            ),
           { concurrency: 1 },
         ),
       );
       expect(messages).toEqual(
-        Arr.map(cases, () => "Invalid Argon2 hash: longer than 512 characters"),
+        Array.map(cases, () => "Invalid Argon2 hash: longer than 512 characters"),
       );
       expect(kernel).not.toHaveBeenCalled();
 

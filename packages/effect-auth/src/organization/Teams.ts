@@ -46,6 +46,7 @@ const make = Effect.fnUntraced(function* () {
     Effect.gen(function* () {
       const foundTeam = yield* teams.getTeam(teamId);
       if (Option.isNone(foundTeam)) return yield* refusal;
+
       const team = foundTeam.value;
       return team;
     });
@@ -59,6 +60,7 @@ const make = Effect.fnUntraced(function* () {
     Effect.gen(function* () {
       const team = yield* getTeamOr(teamId, missingPermission(permission));
       yield* memberships.requirePermission(userId, team.organizationId, permission);
+
       return team;
     });
 
@@ -97,6 +99,7 @@ const make = Effect.fnUntraced(function* () {
       if (Option.isNone(foundUpdated)) {
         return yield* new OrganizationError({ message: "Team not found" });
       }
+
       const updated = foundUpdated.value;
       return updated;
     }),

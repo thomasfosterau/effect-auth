@@ -177,6 +177,7 @@ describe("MySQL / UserServiceStore", () => {
         const missing = yield* store.get("user-1");
         yield* store.update(user);
         yield* store.delete("user-1");
+
         return missing;
       }).pipe(
         Effect.provide(UserServiceStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db)))),
@@ -472,7 +473,7 @@ describe("MySQL / SessionStore.createWithinLimit", () => {
           SessionStore.layer(tables).pipe(Layer.provide(databaseLayer(inTransaction(proxy.db)))),
         ),
       );
-      expect(Option.map(outcome, (evicted) => evicted.map((s) => s.id))).toEqual(
+      expect(Option.map(outcome, (evicted) => evicted.map((state) => state.id))).toEqual(
         Option.some(["s-old"]),
       );
       expect(proxy.sent.map((statement) => statement.sql)).toEqual([

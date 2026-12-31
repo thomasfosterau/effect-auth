@@ -5,14 +5,14 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Digest, KeyFormat, Signature } from "effect/crypto";
@@ -72,7 +72,7 @@ export interface SdJwtVcIssuer {
  * @category models
  */
 export interface SdJwtVcConfig {
-  readonly issuers: Arr.NonEmptyReadonlyArray<SdJwtVcIssuer>;
+  readonly issuers: Array.NonEmptyReadonlyArray<SdJwtVcIssuer>;
   readonly revocation: CredentialRevocation;
   /** The oldest key-binding JWT accepted. Default 5 minutes. */
   readonly maxProofAge?: Duration.Input;
@@ -85,7 +85,7 @@ const MAX_DISCLOSURES = 512;
 /** The deepest a credential's claims may nest. */
 const MAX_DEPTH = 16;
 
-const HASHES: R.ReadonlyRecord<string, Digest.Algorithm> = {
+const HASHES: Record.ReadonlyRecord<string, Digest.Algorithm> = {
   "sha-256": Digest.sha256,
   "sha-384": Digest.sha384,
   "sha-512": Digest.sha512,
@@ -167,22 +167,22 @@ interface Unpacked<A> {
 type Unpack<A> = Result.Result<Unpacked<A>, string>;
 
 const joined = <A>(parts: ReadonlyArray<Unpacked<ReadonlyArray<A>>>) => ({
-  value: Arr.flatMap(parts, (part) => part.value),
-  digests: Arr.flatMap(parts, (part) => part.digests),
+  value: Array.flatMap(parts, (part) => part.value),
+  digests: Array.flatMap(parts, (part) => part.digests),
 });
 
 const isObject = (value: Types.Json): value is Types.JsonObject =>
-  P.isObject(value) && !Arr.isArray(value);
+  Predicate.isObject(value) && !Array.isArray(value);
 
-const isList = (value: Types.Json): value is ReadonlyArray<Types.Json> => Arr.isArray(value);
+const isList = (value: Types.Json): value is ReadonlyArray<Types.Json> => Array.isArray(value);
 
 const isStrings = (value: Types.Json): value is ReadonlyArray<string> =>
-  Arr.isArray(value) && value.every(P.isString);
+  Array.isArray(value) && value.every(Predicate.isString);
 
 /** The digest an array element `{"...": digest}` stands for. */
 const elementDigest = (element: Types.Json): Option.Option<string> =>
-  isObject(element) && R.size(element) === 1
-    ? Option.filter(R.get(element, "..."), P.isString)
+  isObject(element) && Record.size(element) === 1
+    ? Option.filter(Record.get(element, "..."), Predicate.isString)
     : Option.none();
 
 /**
@@ -190,7 +190,7 @@ const elementDigest = (element: Types.Json): Option.Option<string> =>
  * disclosure is dropped, and one that names an existing claim, or a
  * disclosure of the wrong kind, refuses the whole credential.
  */
-const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
+const unpackWith = (disclosures: Record.ReadonlyRecord<string, Disclosure>) => {
   const unpack = (value: Types.Json, depth: number): Unpack<Types.Json> =>
     depth > MAX_DEPTH
       ? Result.fail("nests too deep")
@@ -203,7 +203,7 @@ const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
   const unpackArray = (items: ReadonlyArray<Types.Json>, depth: number): Unpack<Types.Json> =>
     Result.map(
       Result.all(
-        Arr.map(items, (item): Unpack<ReadonlyArray<Types.Json>> =>
+        Array.map(items, (item): Unpack<ReadonlyArray<Types.Json>> =>
           Option.match(elementDigest(item), {
             onNone: () =>
               Result.map(unpack(item, depth + 1), ({ value, digests }) => ({
@@ -211,7 +211,7 @@ const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
                 digests,
               })),
             onSome: (digest) =>
-              Option.match(R.get(disclosures, digest), {
+              Option.match(Record.get(disclosures, digest), {
                 onNone: () => Result.succeed({ value: [], digests: [digest] }),
                 onSome: (disclosure) =>
                   Option.isSome(disclosure.name)
@@ -234,8 +234,8 @@ const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
   ): Unpack<ReadonlyArray<readonly [string, Types.Json]>> =>
     Result.map(
       Result.all(
-        Arr.map(digests, (digest): Unpack<ReadonlyArray<readonly [string, Types.Json]>> =>
-          Option.match(R.get(disclosures, digest), {
+        Array.map(digests, (digest): Unpack<ReadonlyArray<readonly [string, Types.Json]>> =>
+          Option.match(Record.get(disclosures, digest), {
             onNone: () => Result.succeed({ value: [], digests: [digest] }),
             onSome: ({ name, value: disclosed }) =>
               Option.match(name, {
@@ -257,22 +257,23 @@ const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
       const { _sd: digests = [], ...plain } = object;
       if (!isStrings(digests)) return yield* Result.fail("holds a malformed _sd");
       const kept = yield* Result.all(
-        Arr.map(R.toEntries(plain), ([key, value]) =>
+        Array.map(Record.toEntries(plain), ([key, value]) =>
           Result.map(unpack(value, depth + 1), (inner) => ({ key, ...inner })),
         ),
       );
       const disclosed = yield* disclosedProperties(digests, depth);
       const entries = [
-        ...Arr.map(kept, ({ key, value }) => [key, value] as const),
+        ...Array.map(kept, ({ key, value }) => [key, value] as const),
         ...disclosed.value,
       ];
-      const names = Arr.map(entries, ([key]) => key);
-      if (Arr.dedupe(names).length !== names.length) {
+      const names = Array.map(entries, ([key]) => key);
+      if (Array.dedupe(names).length !== names.length) {
         return yield* Result.fail("discloses a claim it already holds");
       }
+
       return {
-        value: R.fromEntries(entries),
-        digests: [...Arr.flatMap(kept, (item) => item.digests), ...disclosed.digests],
+        value: Record.fromEntries(entries),
+        digests: [...Array.flatMap(kept, (item) => item.digests), ...disclosed.digests],
       };
     });
 
@@ -281,18 +282,18 @@ const unpackWith = (disclosures: R.ReadonlyRecord<string, Disclosure>) => {
 
 /** The value `path` leads to in `claims`. */
 const valueAt = (claims: Types.Json, path: ClaimPath): Option.Option<Types.Json> =>
-  Option.match(Arr.head(path), {
+  Option.match(Array.head(path), {
     onNone: () => Option.some(claims),
     onSome: (step) =>
       Option.flatMap(
-        P.isString(step)
+        Predicate.isString(step)
           ? isObject(claims)
-            ? R.get(claims, step)
+            ? Record.get(claims, step)
             : Option.none()
           : isList(claims)
-            ? Arr.get(claims, step)
+            ? Array.get(claims, step)
             : Option.none(),
-        (value) => valueAt(value, Arr.drop(path, 1)),
+        (value) => valueAt(value, Array.drop(path, 1)),
       ),
   });
 
@@ -301,20 +302,23 @@ const timeClaim = (
   claims: Types.JsonObject,
   name: string,
 ): Result.Result<Option.Option<number>, string> =>
-  Option.match(R.get(claims, name), {
+  Option.match(Record.get(claims, name), {
     onNone: () => Result.succeed(Option.none()),
     onSome: (value) =>
-      P.isNumber(value) && Number.isFinite(value)
+      Predicate.isNumber(value) && Number.isFinite(value)
         ? Result.succeed(Option.some(value * 1000))
         : Result.fail("holds a time that is not a number"),
   });
 
-const isNonEmptyText = P.compose(P.isString, (value: string): value is string => value !== "");
+const isNonEmptyText = Predicate.compose(
+  Predicate.isString,
+  (value: string): value is string => value !== "",
+);
 
 /** The leaf-first DER chain of an `x5c` header. */
 const readX5c = (x5c: Types.Json) =>
-  isStrings(x5c) && Arr.isReadonlyArrayNonEmpty(x5c)
-    ? Effect.mapError(Effect.fromResult(Result.all(Arr.map(x5c, decodeBase64))), () =>
+  isStrings(x5c) && Array.isReadonlyArrayNonEmpty(x5c)
+    ? Effect.mapError(Effect.fromResult(Result.all(Array.map(x5c, decodeBase64))), () =>
         fail("malformed", "The credential's x5c does not parse"),
       )
     : Effect.fail(fail("malformed", "The credential's x5c does not parse"));
@@ -346,8 +350,19 @@ const certificateJwk = (certificate: Certificate, algorithm: IdTokenAlgorithm) =
       yield* Effect.fromOption(known),
       certificate.spki,
     );
-    const { kty, crv, x, y, n, e } = yield* KeyFormat.encode(KeyFormat.jwk, key);
-    return R.filter({ kty, crv, x, y, n, e }, P.isNotUndefined) satisfies Types.JsonObject;
+    const {
+      kty,
+      crv,
+      x: firstText,
+      y: secondText,
+      n: name,
+      e: entry,
+    } = yield* KeyFormat.encode(KeyFormat.jwk, key);
+
+    return Record.filter(
+      { kty, crv, x: firstText, y: secondText, n: name, e: entry },
+      Predicate.isNotUndefined,
+    ) satisfies Types.JsonObject;
   });
 
 /** The key and trust list entry that signed a credential. */
@@ -371,7 +386,7 @@ const verifiesWithAny = (
 ) =>
   Effect.map(
     Effect.forEach(
-      Arr.filter(keys, (key) => jwkSuitsAlgorithm(algorithm, key)),
+      Array.filter(keys, (key) => jwkSuitsAlgorithm(algorithm, key)),
       (key) => Effect.orElseSucceed(verifiesWithJwk(token, key, algorithm), () => false),
       { concurrency: 1 },
     ),
@@ -423,7 +438,7 @@ export const sdJwtVc = (
       revocation: config.revocation,
       leafProblem: () => Option.none(),
     });
-    const algorithms = Arr.filter(["ES256", "ES384", "EdDSA", "RS256", "PS256"] as const, (alg) =>
+    const algorithms = Array.filter(["ES256", "ES384", "EdDSA", "RS256", "PS256"] as const, (alg) =>
       CryptoProfile.allowsJwsAlgorithm(profile, alg),
     );
 
@@ -439,7 +454,7 @@ export const sdJwtVc = (
         const x5c = header["x5c"];
         if (x5c !== undefined) {
           const chain = yield* verifyChain(yield* readX5c(x5c), now);
-          const issuer = Arr.findFirst(config.issuers, (held) => held.id === chain.issuerId);
+          const issuer = Array.findFirst(config.issuers, (held) => held.id === chain.issuerId);
           if (Option.exists(issuer, (held) => held.issuer !== undefined && held.issuer !== iss)) {
             return yield* fail("untrusted", "The credential's iss is not its trusted issuer's");
           }
@@ -451,13 +466,13 @@ export const sdJwtVc = (
         const kid = header["kid"];
         return yield* Effect.fromOption(
           Option.map(
-            Arr.findFirst(
+            Array.findFirst(
               config.issuers,
               (held) => held.jwks !== undefined && held.issuer !== undefined && held.issuer === iss,
             ),
             (held) => ({
               issuerId: held.id,
-              keys: Arr.filter(
+              keys: Array.filter(
                 held.jwks ?? [],
                 (key) => kid === undefined || key["kid"] === undefined || key["kid"] === kid,
               ),
@@ -475,7 +490,7 @@ export const sdJwtVc = (
     ) =>
       Effect.gen(function* () {
         const read = yield* Effect.fromOption(
-          Option.all(Arr.map(disclosures, readDisclosure)),
+          Option.all(Array.map(disclosures, readDisclosure)),
           () => fail("malformed", "A disclosure does not parse"),
         );
         const digests = yield* Effect.forEach(
@@ -486,10 +501,10 @@ export const sdJwtVc = (
         );
         const { _sd_alg: _, ...payload } = claims;
         const unpacked = yield* Effect.mapError(
-          Effect.fromResult(unpackWith(R.fromEntries(Arr.zip(digests, read)))(payload)),
+          Effect.fromResult(unpackWith(Record.fromEntries(Array.zip(digests, read)))(payload)),
           (problem) => fail("malformed", `The credential ${problem}`),
         );
-        if (Arr.dedupe(unpacked.digests).length !== unpacked.digests.length) {
+        if (Array.dedupe(unpacked.digests).length !== unpacked.digests.length) {
           return yield* fail("malformed", "The credential repeats a digest");
         }
         if (!digests.every((held) => unpacked.digests.includes(held))) {
@@ -498,6 +513,7 @@ export const sdJwtVc = (
         if (NEVER_DISCLOSED.some((name) => name in unpacked.value && !(name in claims))) {
           return yield* fail("malformed", "The credential discloses a claim it must sign openly");
         }
+
         return unpacked.value;
       });
 
@@ -571,10 +587,10 @@ export const sdJwtVc = (
         }
         const hash = Option.flatMap(
           Option.filter(
-            Option.orElseSome(R.get(claims, "_sd_alg"), () => "sha-256"),
-            P.isString,
+            Option.orElseSome(Record.get(claims, "_sd_alg"), () => "sha-256"),
+            Predicate.isString,
           ),
-          (name) => R.get(HASHES, name),
+          (name) => Record.get(HASHES, name),
         );
         if (Option.isNone(hash)) {
           return yield* fail("algorithm", "The credential's digest algorithm is not accepted");
@@ -590,7 +606,8 @@ export const sdJwtVc = (
           nonce: binding.nonce,
           now,
         });
-        yield* checkStatus(config.revocation, issuerId, R.get(claims, "status"));
+        yield* checkStatus(config.revocation, issuerId, Record.get(claims, "status"));
+
         return {
           id: request.id,
           format: SD_JWT_VC,

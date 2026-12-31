@@ -5,7 +5,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type {
   AuthError,
@@ -62,30 +62,30 @@ import {
  * hash, the registration metadata or the registrar. JSON:API reserves `type`,
  * so the client's own type travels as `clientType`.
  */
-const oauthClientResource = (c: OidcClient): R.OAuthClient =>
+const oauthClientResource = (oidcClient: OidcClient): R.OAuthClient =>
   R.OAuthClient.make({
-    id: c.clientId,
+    id: oidcClient.clientId,
     attributes: {
-      name: c.name,
-      redirectUris: c.redirectUris,
+      name: oidcClient.name,
+      redirectUris: oidcClient.redirectUris,
       ...definedKeys({
-        postLogoutRedirectUris: c.postLogoutRedirectUris,
-        backchannelLogoutUri: c.backchannelLogoutUri,
-        frontchannelLogoutUri: c.frontchannelLogoutUri,
-        frontchannelLogoutSessionRequired: c.frontchannelLogoutSessionRequired,
-        grantTypes: c.grantTypes?.filter(isGrantType),
+        postLogoutRedirectUris: oidcClient.postLogoutRedirectUris,
+        backchannelLogoutUri: oidcClient.backchannelLogoutUri,
+        frontchannelLogoutUri: oidcClient.frontchannelLogoutUri,
+        frontchannelLogoutSessionRequired: oidcClient.frontchannelLogoutSessionRequired,
+        grantTypes: oidcClient.grantTypes?.filter(isGrantType),
         responseTypes:
-          c.responseTypes === undefined
+          oidcClient.responseTypes === undefined
             ? undefined
-            : Arr.getSomes(Arr.map(c.responseTypes, parseResponseType)),
-        scope: c.scope,
+            : Array.getSomes(Array.map(oidcClient.responseTypes, parseResponseType)),
+        scope: oidcClient.scope,
       }),
-      clientType: c.type,
-      skipConsent: c.skipConsent,
-      disabled: c.disabled,
-      metadata: c.metadata,
-      createdAt: DateTime.toEpochMillis(c.createdAt),
-      updatedAt: DateTime.toEpochMillis(c.updatedAt),
+      clientType: oidcClient.type,
+      skipConsent: oidcClient.skipConsent,
+      disabled: oidcClient.disabled,
+      metadata: oidcClient.metadata,
+      createdAt: DateTime.toEpochMillis(oidcClient.createdAt),
+      updatedAt: DateTime.toEpochMillis(oidcClient.updatedAt),
     },
   });
 
@@ -122,46 +122,46 @@ const applyUserCodeRateLimit = (
 
 /** The attributes of `POST /oauth-clients`, as the provider's registration input. */
 const oauthClientInput = (
-  a: (typeof R.OAuthClient.createPayload.Type)["data"]["attributes"],
+  value: (typeof R.OAuthClient.createPayload.Type)["data"]["attributes"],
 ): RegisterOidcClientInput => ({
-  name: a.name,
-  redirectUris: a.redirectUris,
+  name: value.name,
+  redirectUris: value.redirectUris,
   ...definedKeys({
-    postLogoutRedirectUris: a.postLogoutRedirectUris,
-    backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
-    frontchannelLogoutUri: a.frontchannelLogoutUri ?? undefined,
-    frontchannelLogoutSessionRequired: a.frontchannelLogoutSessionRequired,
-    grantTypes: a.grantTypes,
-    responseTypes: a.responseTypes,
-    scope: a.scope,
+    postLogoutRedirectUris: value.postLogoutRedirectUris,
+    backchannelLogoutUri: value.backchannelLogoutUri ?? undefined,
+    frontchannelLogoutUri: value.frontchannelLogoutUri ?? undefined,
+    frontchannelLogoutSessionRequired: value.frontchannelLogoutSessionRequired,
+    grantTypes: value.grantTypes,
+    responseTypes: value.responseTypes,
+    scope: value.scope,
   }),
-  ...(a.clientType !== undefined && { type: a.clientType }),
-  ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
-  ...(a.metadata !== undefined && { metadata: a.metadata }),
+  ...(value.clientType !== undefined && { type: value.clientType }),
+  ...(value.skipConsent !== undefined && { skipConsent: value.skipConsent }),
+  ...(value.metadata !== undefined && { metadata: value.metadata }),
 });
 
 /** The attributes of `PATCH /oauth-clients/:id`, as the provider's client update. */
-const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput => ({
-  ...(a.name !== undefined && { name: a.name }),
-  ...(a.redirectUris !== undefined && { redirectUris: a.redirectUris }),
-  ...(a.postLogoutRedirectUris !== undefined && {
-    postLogoutRedirectUris: a.postLogoutRedirectUris,
+const oauthClientUpdate = (value: S.OidcClientUpdatePayload): UpdateOidcClientInput => ({
+  ...(value.name !== undefined && { name: value.name }),
+  ...(value.redirectUris !== undefined && { redirectUris: value.redirectUris }),
+  ...(value.postLogoutRedirectUris !== undefined && {
+    postLogoutRedirectUris: value.postLogoutRedirectUris,
   }),
-  ...(a.backchannelLogoutUri !== undefined && {
-    backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
+  ...(value.backchannelLogoutUri !== undefined && {
+    backchannelLogoutUri: Option.fromNullOr(value.backchannelLogoutUri),
   }),
-  ...(a.frontchannelLogoutUri !== undefined && {
-    frontchannelLogoutUri: Option.fromNullOr(a.frontchannelLogoutUri),
+  ...(value.frontchannelLogoutUri !== undefined && {
+    frontchannelLogoutUri: Option.fromNullOr(value.frontchannelLogoutUri),
   }),
   ...definedKeys({
-    frontchannelLogoutSessionRequired: a.frontchannelLogoutSessionRequired,
-    grantTypes: a.grantTypes,
-    responseTypes: a.responseTypes,
-    scope: a.scope,
+    frontchannelLogoutSessionRequired: value.frontchannelLogoutSessionRequired,
+    grantTypes: value.grantTypes,
+    responseTypes: value.responseTypes,
+    scope: value.scope,
   }),
-  ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
-  ...(a.disabled !== undefined && { disabled: a.disabled }),
-  ...(a.metadata !== undefined && { metadata: a.metadata }),
+  ...(value.skipConsent !== undefined && { skipConsent: value.skipConsent }),
+  ...(value.disabled !== undefined && { disabled: value.disabled }),
+  ...(value.metadata !== undefined && { metadata: value.metadata }),
 });
 
 /**
@@ -177,6 +177,7 @@ export const oauthClientsGroupLayer = HttpApiBuilder.group(AuthApi, "oauth-clien
       Effect.gen(function* () {
         const user = yield* requireAdminCaller(request, cfg);
         const oidc = yield* resolveOidcProvider;
+
         return { oidc: oidc.service, userId: user.id };
       });
 
@@ -185,6 +186,7 @@ export const oauthClientsGroupLayer = HttpApiBuilder.group(AuthApi, "oauth-clien
         Effect.gen(function* () {
           const { oidc } = yield* administrator(request);
           const clients = yield* storeFailure(oidc.listClients);
+
           return Handlers.collection(clients.map(oauthClientResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -196,6 +198,7 @@ export const oauthClientsGroupLayer = HttpApiBuilder.group(AuthApi, "oauth-clien
           const result = yield* oidcProviderFailures(
             oidc.registerClient(oauthClientInput(definedKeys(payload.data.attributes)), userId),
           );
+
           // A confidential client's secret is shown this once, in `meta`.
           return Handlers.data(oauthClientResource(result.client), {
             meta: result.clientSecret === undefined ? {} : { clientSecret: result.clientSecret },
@@ -208,6 +211,7 @@ export const oauthClientsGroupLayer = HttpApiBuilder.group(AuthApi, "oauth-clien
           const updated = yield* oidcProviderFailures(
             oidc.updateClient(params.id, oauthClientUpdate(payload.data.attributes ?? {})),
           );
+
           return Handlers.data(oauthClientResource(updated));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -243,6 +247,7 @@ export const tokensGroupLayer = HttpApiBuilder.group(AuthApi, "tokens", (handler
               Effect.catchTag("ImpersonationForbiddenError", forbiddenFor),
             ),
         );
+
         // A token is not stored: its id is its digest, never the token itself.
         return Handlers.data(
           R.Token.make({
@@ -296,12 +301,13 @@ const deviceStep = (
     yield* applyUserCodeRateLimit(caller.userId, device.service);
     const answered = yield* step(device.service, caller).pipe(
       Effect.catchTags({
-        DeviceCodeError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+        DeviceCodeError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
         ImpersonationForbiddenError: forbiddenFor,
         InteractiveSessionRequiredError: forbiddenFor,
-        AuthError: (e) => internalServerError(e),
+        AuthError: (error) => internalServerError(error),
       }),
     );
+
     return Handlers.data(deviceAuthorizationResource(answered));
   }).pipe(JsonApiErrors.mapHttpErrors);
 

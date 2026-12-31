@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { ApiKeyService } from "./ApiKey.ts";
 import * as Impersonation from "./Impersonation.ts";
@@ -61,7 +61,7 @@ describe("Impersonation.guardCurrentSession", () => {
         ),
       ];
       const results = yield* Effect.promise(() => Promise.all(cases.map(outcome)));
-      Arr.forEach(results, (result) => {
+      Array.forEach(results, (result) => {
         assert(Result.isFailure(result));
         expect(result.failure._tag).toBe("ImpersonationForbiddenError");
         expect(result.failure.code).toBe("IMPERSONATION_FORBIDDEN");
@@ -79,6 +79,7 @@ const runApiKeyWrites = (session: Types.Session) =>
     const apiKeys = yield* ApiKeyService;
     // Outside any session context, as the admin's tooling would mint it.
     const existing = yield* apiKeys.create(user.id, { name: "existing" });
+
     const asSession = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.result(
         effect.pipe(Effect.provide(SessionContext.authenticatedLayer({ session, user }))),
@@ -99,7 +100,7 @@ describe("a guarded service under an impersonation session", () => {
         results.update,
         results.remove,
       ];
-      Arr.forEach(failures, (result) => {
+      Array.forEach(failures, (result) => {
         assert(Result.isFailure(result));
         expect(result.failure._tag).toBe("ImpersonationForbiddenError");
       });
@@ -110,7 +111,7 @@ describe("a guarded service under an impersonation session", () => {
     Effect.gen(function* () {
       const results = yield* Effect.promise(() => runApiKeyWrites(plain));
       expect(
-        Arr.map([results.create, results.update, results.remove], (result) => result._tag),
+        Array.map([results.create, results.update, results.remove], (result) => result._tag),
       ).toEqual(["Success", "Success", "Success"]);
     }),
   );

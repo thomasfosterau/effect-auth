@@ -1,5 +1,5 @@
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -76,8 +76,8 @@ describe("readPinnedKey", () => {
       twoBlocks: `${GOOD_CERTIFICATE}\n${GOOD_CERTIFICATE}`,
       privateKey: "-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----",
     };
-    expect(R.map(cases, (entry) => Result.isFailure(readPinnedKey(entry)))).toStrictEqual(
-      R.map(cases, () => true),
+    expect(Record.map(cases, (entry) => Result.isFailure(readPinnedKey(entry)))).toStrictEqual(
+      Record.map(cases, () => true),
     );
   });
 });

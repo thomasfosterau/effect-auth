@@ -3,9 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, assert, beforeEach, describe, expect } from "vite-plus/test";
@@ -96,7 +96,7 @@ beforeEach(() => {
   fetches = [];
   fetchFails = false;
   globalThis.fetch = (input) => {
-    fetches.push(P.isString(input) ? input : input instanceof URL ? input.href : input.url);
+    fetches.push(Predicate.isString(input) ? input : input instanceof URL ? input.href : input.url);
     if (fetchFails) return Promise.reject(new TypeError("network down"));
     return Promise.resolve(Response.json({ keys: publishedKeys }));
   };
@@ -264,7 +264,7 @@ describe("CloudflareAccessVerifier key cache", () => {
     Effect.gen(function* () {
       yield* Effect.promise(() =>
         run(
-          Effect.forEach(Arr.range(1, 5), () => verify(sign(userClaims())), {
+          Effect.forEach(Array.range(1, 5), () => verify(sign(userClaims())), {
             concurrency: 1,
             discard: true,
           }),
@@ -279,7 +279,7 @@ describe("CloudflareAccessVerifier key cache", () => {
       yield* Effect.promise(() =>
         run(
           Effect.all(
-            Array.from({ length: 10 }, () => verify(sign(userClaims()))),
+            globalThis.Array.from({ length: 10 }, () => verify(sign(userClaims()))),
             { concurrency: "unbounded" },
           ),
         ),
@@ -313,18 +313,18 @@ describe("CloudflareAccessVerifier key cache", () => {
           Effect.gen(function* () {
             yield* TestClock.setTime(nowMs());
             yield* verify(sign(userClaims()));
-            const forged = Array.from({ length: 20 }, (_, i) =>
-              sign(userClaims(), { header: { alg: "RS256", kid: `forged-${i}` } }),
+            const forged = globalThis.Array.from({ length: 20 }, (_, index) =>
+              sign(userClaims(), { header: { alg: "RS256", kid: `forged-${index}` } }),
             );
             return yield* Effect.forEach(
               forged,
-              (token) => Effect.flip(verify(token)).pipe(Effect.map((e) => e.reason)),
+              (token) => Effect.flip(verify(token)).pipe(Effect.map((error) => error.reason)),
               { concurrency: 1 },
             );
           }).pipe(Effect.provide(TestClock.layer())),
         ),
       );
-      expect(reasons).toEqual(Arr.replicate("key", 20));
+      expect(reasons).toEqual(Array.replicate("key", 20));
       // The first token's fetch; the forged kids arrive inside the interval.
       expect(fetches).toHaveLength(1);
     }),
@@ -431,7 +431,7 @@ describe("CloudflareAccessVerifier.verifyRequest", () => {
               "Cf-Access-Jwt-Assertion": "garbage",
               cookie: `CF_Authorization=${sign(userClaims())}`,
             }),
-          ).pipe(Effect.map((e) => e.reason)),
+          ).pipe(Effect.map((error) => error.reason)),
           { sources: ["header", "cookie"] },
         ),
       );
@@ -450,7 +450,7 @@ describe("CloudflareAccessVerifier.layer config", () => {
     [{ teamDomain: TEAM, audience: AUD, sources: [] }],
   ])("fails to build with %j", async (bad) => {
     const exit = await runPromiseHttp(
-      Effect.flip(CloudflareAccess.make(bad)).pipe(Effect.map((e) => e.reason)),
+      Effect.flip(CloudflareAccess.make(bad)).pipe(Effect.map((error) => error.reason)),
     );
     expect(exit).toBe("config");
   });

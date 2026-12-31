@@ -8,11 +8,11 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 
 /** The deepest element nesting accepted. A SAML Response nests about a dozen deep. */
@@ -142,7 +142,7 @@ class Document extends Scanner {
   /** Character data up to `end` (exclusive), or to the end of the input. */
   text(end: number): void {
     const text = this.xml.slice(this.at, end === -1 ? this.xml.length : end);
-    if (Arr.isReadonlyArrayEmpty(this.open) && text.trim() !== "") {
+    if (Array.isReadonlyArrayEmpty(this.open) && text.trim() !== "") {
       malformed("text outside the root element");
     }
     if (hasUnknownReference(text)) malformed("undefined entity in text");
@@ -163,7 +163,7 @@ class Document extends Scanner {
       this.at += 3;
       this.until("-->", "comment");
     } else if (rest("![CDATA[")) {
-      if (Arr.isReadonlyArrayEmpty(this.open)) malformed("CDATA outside the root element");
+      if (Array.isReadonlyArrayEmpty(this.open)) malformed("CDATA outside the root element");
       this.at += 8;
       this.until("]]>", "CDATA section");
     } else if (rest("?")) {
@@ -180,14 +180,14 @@ class Document extends Scanner {
     this.skipSpace();
     this.expect(">");
     if (this.open.pop() !== name) malformed(`end tag "${name}" does not match its start tag`);
-    if (Arr.isReadonlyArrayEmpty(this.open)) this.rootClosed = true;
+    if (Array.isReadonlyArrayEmpty(this.open)) this.rootClosed = true;
   }
 
   startTag(): void {
     if (this.rootClosed) malformed("a second root element");
     const name = this.name("a tag name");
     if (this.attributes()) {
-      if (Arr.isReadonlyArrayEmpty(this.open)) this.rootClosed = true;
+      if (Array.isReadonlyArrayEmpty(this.open)) this.rootClosed = true;
       return;
     }
     this.open.push(name);
@@ -199,7 +199,7 @@ class Document extends Scanner {
   finish(): void {
     if (this.rootClosed) return;
     malformed(
-      Option.match(Arr.last(this.open), {
+      Option.match(Array.last(this.open), {
         onNone: () => "no root element",
         onSome: (name) => `"${name}" is never closed`,
       }),
@@ -259,7 +259,7 @@ class RootReader extends Document {
   }
 
   override onAttribute(name: string, value: string): void {
-    if (Arr.isReadonlyArrayEmpty(this.open)) this.attributesRead.push([name, unescaped(value)]);
+    if (Array.isReadonlyArrayEmpty(this.open)) this.attributesRead.push([name, unescaped(value)]);
   }
 
   override startTag(): void {
@@ -302,7 +302,10 @@ export const readRoot = (
   const reader = new RootReader(xml, child);
   return Option.match(scan(reader), {
     onNone: () =>
-      Result.succeed({ attributes: R.fromEntries(reader.attributesRead), texts: reader.texts }),
+      Result.succeed({
+        attributes: Record.fromEntries(reader.attributesRead),
+        texts: reader.texts,
+      }),
     onSome: Result.fail,
   });
 };

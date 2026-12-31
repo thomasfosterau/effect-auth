@@ -20,10 +20,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Formatter from "effect/Formatter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Cacheability from "./Cacheability.ts";
 import * as Entity from "./Entity.ts";
 import * as Guard from "./Guard.ts";
@@ -110,7 +110,7 @@ const spySeams = (
           isFollower: (account: string, subject: string) => {
             calls.push({ seam: "follower", account, subject });
             return Effect.succeed(
-              answer(follower, P.isString(subject) && graphFollows(account, subject)),
+              answer(follower, Predicate.isString(subject) && graphFollows(account, subject)),
             );
           },
           following: (account: string) => OwnedAccess.subquery(`following(${account})`),
@@ -123,7 +123,7 @@ const spySeams = (
           isMember: (account: string, subject: string) => {
             calls.push({ seam: "member", account, subject });
             return Effect.succeed(
-              answer(member, P.isString(subject) && graphMember(account, subject)),
+              answer(member, Predicate.isString(subject) && graphMember(account, subject)),
             );
           },
           groupsOf: (account: string) => OwnedAccess.subquery(`groups(${account})`),
@@ -154,12 +154,12 @@ const forbiddenCalls = (
   viewer: Option.Option<AppUser>,
   allowed: ReturnType<typeof ownedAllowedQuestions> | ReturnType<typeof referenceAllowedQuestions>,
 ): ReadonlyArray<string> =>
-  Arr.flatMap(calls, (call) => {
+  Array.flatMap(calls, (call) => {
     const expected = call.seam === "follower" ? allowed.follower : allowed.member;
     const ok =
       Option.isSome(viewer) &&
-      P.isString(call.account) &&
-      P.isString(call.subject) &&
+      Predicate.isString(call.account) &&
+      Predicate.isString(call.subject) &&
       call.account === viewer.value.id &&
       expected !== undefined &&
       call.subject === expected;
@@ -174,13 +174,13 @@ const compiledAdmits = (
   follower: SeamMode,
   member: SeamMode,
 ): boolean | "inexact" => {
-  if (P.isTagged(compiled, "Inexact")) return "inexact";
+  if (Predicate.isTagged(compiled, "Inexact")) return "inexact";
   return ReadScope.matches(
     compiled.scope,
     columns,
     (set, value) =>
       Option.isSome(viewer) &&
-      P.isString(value) &&
+      Predicate.isString(value) &&
       (set === "following"
         ? answer(follower, graphFollows(viewer.value.id, value))
         : set === "groups" && answer(member, graphMember(viewer.value.id, value))),
@@ -207,7 +207,7 @@ const compileFor = (
 
 /** Whether a set from a read scope contains `value`, answered by the seam mode. */
 const inScopeSet = (set: OwnedAccess.FollowingSet, mode: SeamMode, graph: boolean): boolean =>
-  P.isTagged(set, "Subquery") && answer(mode, graph);
+  Predicate.isTagged(set, "Subquery") && answer(mode, graph);
 
 // ---------------------------------------------------------------------------
 // Owned rows
@@ -220,11 +220,11 @@ const VISIBILITIES: ReadonlyArray<OwnedAccess.Visibility> = [
   "private",
 ];
 
-const ownedRows: ReadonlyArray<OwnedAccess.OwnedRow> = Arr.flatMap(VISIBILITIES, (visibility) =>
-  Arr.flatMap([false, true], (draft) =>
-    Arr.flatMap([false, true], (unapproved) =>
-      Arr.flatMap([Option.some(OWNER), Option.none<string>()], (ownerId) =>
-        Arr.map([GROUP, undefined], (groupId) => ({
+const ownedRows: ReadonlyArray<OwnedAccess.OwnedRow> = Array.flatMap(VISIBILITIES, (visibility) =>
+  Array.flatMap([false, true], (draft) =>
+    Array.flatMap([false, true], (unapproved) =>
+      Array.flatMap([Option.some(OWNER), Option.none<string>()], (ownerId) =>
+        Array.map([GROUP, undefined], (groupId) => ({
           ownerId,
           visibility,
           draft,
@@ -332,10 +332,10 @@ const ownedScopeAdmits = (
     : ownedForAccount(row, scope.userId, scopeRelations(scope, follower, member)));
 
 describe("owned rows: canView matches the read rule on every cell", () => {
-  const cells = Arr.flatMap(ownedRows, (row) =>
-    Arr.flatMap(VIEWERS, ([name, viewer]) =>
-      Arr.flatMap(SEAM_MODES, (follower) =>
-        Arr.map(SEAM_MODES, (member) => ({ row, name, viewer, follower, member })),
+  const cells = Array.flatMap(ownedRows, (row) =>
+    Array.flatMap(VIEWERS, ([name, viewer]) =>
+      Array.flatMap(SEAM_MODES, (follower) =>
+        Array.map(SEAM_MODES, (member) => ({ row, name, viewer, follower, member })),
       ),
     ),
   );
@@ -346,7 +346,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
   });
 
   it("agrees with the rule, and asks a seam only what the rule allows", () => {
-    const failures = Arr.flatMap(cells, ({ row, name, viewer, follower, member }) => {
+    const failures = Array.flatMap(cells, ({ row, name, viewer, follower, member }) => {
       const calls: Array<SeamCall> = [];
       const actual = runAs(owned.canView(row), viewer, follower, member, calls);
       const expected = expectedOwned(row, viewer, follower, member);
@@ -354,7 +354,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
       const where = Formatter.format({ viewer: name, ...row, follower, member });
       return [
         ...(actual === expected ? [] : [`${where}: canView ${actual}, rule ${expected}`]),
-        ...Arr.map(bad, (call) => `${where}: forbidden seam call ${call}`),
+        ...Array.map(bad, (call) => `${where}: forbidden seam call ${call}`),
       ];
     });
     expect(failures).toEqual([]);
@@ -362,25 +362,25 @@ describe("owned rows: canView matches the read rule on every cell", () => {
 
   it("never asks either seam about a row with no owner or no group", () => {
     const calls: Array<SeamCall> = [];
-    Arr.forEach(cells, ({ row, viewer, follower, member }) => {
+    Array.forEach(cells, ({ row, viewer, follower, member }) => {
       if (Option.isNone(row.ownerId) || row.groupId === undefined) {
         runAs(owned.canView(row), viewer, follower, member, calls);
       }
     });
-    expect(Arr.filter(calls, (call) => !P.isString(call.subject))).toEqual([]);
-    expect(Arr.filter(calls, (call) => call.seam === "follower" && call.subject !== OWNER)).toEqual(
-      [],
-    );
-    expect(Arr.filter(calls, (call) => call.seam === "member" && call.subject !== GROUP)).toEqual(
+    expect(Array.filter(calls, (call) => !Predicate.isString(call.subject))).toEqual([]);
+    expect(
+      Array.filter(calls, (call) => call.seam === "follower" && call.subject !== OWNER),
+    ).toEqual([]);
+    expect(Array.filter(calls, (call) => call.seam === "member" && call.subject !== GROUP)).toEqual(
       [],
     );
   });
 
   it("reads an omitted unapproved exactly as false", () => {
-    Arr.forEach(ownedRows, (row) => {
+    Array.forEach(ownedRows, (row) => {
       if (row.unapproved === true) return;
       const { unapproved: _, ...without } = row;
-      Arr.forEach(VIEWERS, ([, viewer]) => {
+      Array.forEach(VIEWERS, ([, viewer]) => {
         expect(runAs(owned.canView(without), viewer, "graph", "graph")).toBe(
           runAs(owned.canView(row), viewer, "graph", "graph"),
         );
@@ -405,11 +405,11 @@ describe("owned rows: canView matches the read rule on every cell", () => {
   });
 
   it("ReadScope.compile over policies admits exactly the rows canView does", () => {
-    const failures = Arr.flatMap(VIEWERS, ([name, viewer]) => {
+    const failures = Array.flatMap(VIEWERS, ([name, viewer]) => {
       const compiled = compileFor(owned.policies, owned.binding, viewer);
-      return Arr.flatMap(ownedRows, (row) =>
-        Arr.flatMap(SEAM_MODES, (follower) =>
-          Arr.flatMap(SEAM_MODES, (member) => {
+      return Array.flatMap(ownedRows, (row) =>
+        Array.flatMap(SEAM_MODES, (follower) =>
+          Array.flatMap(SEAM_MODES, (member) => {
             const actual = compiledAdmits(compiled, ownedColumns(row), viewer, follower, member);
             const expected = expectedOwned(row, viewer, follower, member);
             return actual === expected
@@ -425,11 +425,11 @@ describe("owned rows: canView matches the read rule on every cell", () => {
   });
 
   it("the read scope, rendered as documented, admits exactly the rows canView does", () => {
-    const failures = Arr.flatMap(VIEWERS, ([name, viewer]) =>
-      Arr.flatMap(SEAM_MODES, (follower) =>
-        Arr.flatMap(SEAM_MODES, (member) => {
+    const failures = Array.flatMap(VIEWERS, ([name, viewer]) =>
+      Array.flatMap(SEAM_MODES, (follower) =>
+        Array.flatMap(SEAM_MODES, (member) => {
           const scope = runAs(owned.readScope, viewer, follower, member);
-          return Arr.flatMap(ownedRows, (row) =>
+          return Array.flatMap(ownedRows, (row) =>
             ownedScopeAdmits(scope, row, follower, member) ===
             expectedOwned(row, viewer, follower, member)
               ? []
@@ -458,9 +458,9 @@ const followersOfCases = (viewer: Option.Option<AppUser>): ReadonlyArray<Option.
 const referenceRowsFor = (
   viewer: Option.Option<AppUser>,
 ): ReadonlyArray<ReferenceAccess.ReferenceRow> =>
-  Arr.flatMap([Option.none(), ...Arr.map(VISIBILITIES, Option.some)], (visibility) =>
-    Arr.flatMap(followersOfCases(viewer), (followersOf) =>
-      Arr.map([Option.some(GROUP), Option.some("g-other"), Option.none()], (groupId) =>
+  Array.flatMap([Option.none(), ...Array.map(VISIBILITIES, Option.some)], (visibility) =>
+    Array.flatMap(followersOfCases(viewer), (followersOf) =>
+      Array.map([Option.some(GROUP), Option.some("g-other"), Option.none()], (groupId) =>
         definedKeys({
           visibility: Option.getOrUndefined(visibility),
           followersOf: Option.getOrUndefined(followersOf),
@@ -536,10 +536,10 @@ const referenceScopeAdmits = (
     ));
 
 describe("reference rows: canView matches the read rule on every cell", () => {
-  const cells = Arr.flatMap(VIEWERS, ([name, viewer]) =>
-    Arr.flatMap(referenceRowsFor(viewer), (row) =>
-      Arr.flatMap(SEAM_MODES, (follower) =>
-        Arr.map(SEAM_MODES, (member) => ({ row, name, viewer, follower, member })),
+  const cells = Array.flatMap(VIEWERS, ([name, viewer]) =>
+    Array.flatMap(referenceRowsFor(viewer), (row) =>
+      Array.flatMap(SEAM_MODES, (follower) =>
+        Array.map(SEAM_MODES, (member) => ({ row, name, viewer, follower, member })),
       ),
     ),
   );
@@ -550,7 +550,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
   });
 
   it("agrees with the rule, and asks a seam only what the rule allows", () => {
-    const failures = Arr.flatMap(cells, ({ row, name, viewer, follower, member }) => {
+    const failures = Array.flatMap(cells, ({ row, name, viewer, follower, member }) => {
       const calls: Array<SeamCall> = [];
       const actual = runAs(reference.canView(row), viewer, follower, member, calls);
       const expected = expectedReference(row, viewer, follower, member);
@@ -558,7 +558,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
       const where = Formatter.format({ viewer: name, ...row, follower, member });
       return [
         ...(actual === expected ? [] : [`${where}: canView ${actual}, rule ${expected}`]),
-        ...Arr.map(bad, (call) => `${where}: forbidden seam call ${call}`),
+        ...Array.map(bad, (call) => `${where}: forbidden seam call ${call}`),
       ];
     });
     expect(failures).toEqual([]);
@@ -574,16 +574,16 @@ describe("reference rows: canView matches the read rule on every cell", () => {
   });
 
   it("ReadScope.compile over policies admits exactly the rows canView does", () => {
-    const failures = Arr.flatMap(VIEWERS, ([name, viewer]) => {
+    const failures = Array.flatMap(VIEWERS, ([name, viewer]) => {
       const scoped = compileFor(reference.policies, reference.binding, viewer, {
         unscoped: false,
       });
       const unscoped = compileFor(reference.policies, reference.binding, viewer, {
         unscoped: true,
       });
-      return Arr.flatMap(referenceRowsFor(viewer), (row) =>
-        Arr.flatMap(SEAM_MODES, (follower) =>
-          Arr.flatMap(SEAM_MODES, (member) => {
+      return Array.flatMap(referenceRowsFor(viewer), (row) =>
+        Array.flatMap(SEAM_MODES, (follower) =>
+          Array.flatMap(SEAM_MODES, (member) => {
             const compiled = row.visibility === undefined ? unscoped : scoped;
             const actual = compiledAdmits(
               compiled,
@@ -629,11 +629,11 @@ describe("reference rows: canView matches the read rule on every cell", () => {
   });
 
   it("the read scope, rendered as documented, admits exactly the rows canView does", () => {
-    const failures = Arr.flatMap(VIEWERS, ([name, viewer]) =>
-      Arr.flatMap(SEAM_MODES, (follower) =>
-        Arr.flatMap(SEAM_MODES, (member) => {
+    const failures = Array.flatMap(VIEWERS, ([name, viewer]) =>
+      Array.flatMap(SEAM_MODES, (follower) =>
+        Array.flatMap(SEAM_MODES, (member) => {
           const scope = runAs(reference.readScope, viewer, follower, member);
-          return Arr.flatMap(referenceRowsFor(viewer), (row) =>
+          return Array.flatMap(referenceRowsFor(viewer), (row) =>
             referenceScopeAdmits(scope, row, follower, member) ===
             expectedReference(row, viewer, follower, member)
               ? []
@@ -668,15 +668,15 @@ const expectedScope = (
 };
 
 describe("read scope: both readScopes for every viewer and seam presence", () => {
-  const cells = Arr.flatMap(VIEWERS, ([name, viewer]) =>
-    Arr.flatMap([false, true], (follower) =>
-      Arr.map([false, true], (member) => ({ name, viewer, follower, member })),
+  const cells = Array.flatMap(VIEWERS, ([name, viewer]) =>
+    Array.flatMap([false, true], (follower) =>
+      Array.map([false, true], (member) => ({ name, viewer, follower, member })),
     ),
   );
 
   it("is all for the rung, public for anonymous, member otherwise, nobody sets without a seam", () => {
     expect(cells).toHaveLength(8 * 2 * 2);
-    Arr.forEach(cells, ({ name, viewer, follower, member }) => {
+    Array.forEach(cells, ({ name, viewer, follower, member }) => {
       const modes = [follower ? "graph" : "absent", member ? "graph" : "absent"] as const;
       const expected = expectedScope(viewer, follower, member);
       const where = Formatter.format({ viewer: name, follower, member });
@@ -760,15 +760,15 @@ describe("serveability: publiclyServeable(OwnedAccess.serveableAxes)", () => {
   const field = (name: string, value: Value) => (value === ABSENT ? {} : { [name]: value });
 
   it("matches the rule on every cell", () => {
-    const cells = Arr.flatMap(visibilities, (visibility) =>
-      Arr.flatMap(drafts, (draft) =>
-        Arr.flatMap(moderationStates, (moderationState) =>
-          Arr.map(deletedAts, (deletedAt) => ({ visibility, draft, moderationState, deletedAt })),
+    const cells = Array.flatMap(visibilities, (visibility) =>
+      Array.flatMap(drafts, (draft) =>
+        Array.flatMap(moderationStates, (moderationState) =>
+          Array.map(deletedAts, (deletedAt) => ({ visibility, draft, moderationState, deletedAt })),
         ),
       ),
     );
     expect(cells).toHaveLength(7 * 5 * 4 * 3);
-    const failures = Arr.flatMap(cells, ({ visibility, draft, moderationState, deletedAt }) => {
+    const failures = Array.flatMap(cells, ({ visibility, draft, moderationState, deletedAt }) => {
       const attributes = {
         ...field("visibility", visibility),
         ...field("draft", draft),
@@ -787,14 +787,14 @@ describe("serveability: publiclyServeable(OwnedAccess.serveableAxes)", () => {
     expect(serveable({ visibility: "public", unapproved: false })).toBe(true);
     // Every owned row whose wire attributes are serveable is visible to every
     // viewer, under every seam.
-    Arr.forEach(ownedRows, (row) => {
+    Array.forEach(ownedRows, (row) => {
       const attributes = {
         visibility: row.visibility,
         draft: row.draft,
         unapproved: row.unapproved,
       };
       if (!serveable(attributes)) return;
-      Arr.forEach(VIEWERS, ([name, viewer]) => {
+      Array.forEach(VIEWERS, ([name, viewer]) => {
         expect(runAs(owned.canView(row), viewer, "absent", "absent"), name).toBe(true);
       });
     });
@@ -809,8 +809,8 @@ describe("the four role axes fail closed on a role outside the ladder", () => {
   const offLadder = ["superadmin", "", "ADMIN", "owner", "root"];
 
   it("decideRole and the gates refuse it at every axis", () => {
-    Arr.forEach(R.values(Axes), (axis) => {
-      Arr.forEach(offLadder, (role) => {
+    Array.forEach(Record.values(Axes), (axis) => {
+      Array.forEach(offLadder, (role) => {
         const viewer = { id: "u-odd", role };
         expect(guards.decideRole(Option.some(viewer), axis), `${role} @ ${axis.name}`).toBe(false);
         expect(guards.decideOwnerOrRole(Option.some(viewer), Option.some(OWNER), axis)).toBe(false);

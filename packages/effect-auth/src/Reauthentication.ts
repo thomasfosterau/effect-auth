@@ -8,7 +8,7 @@
  * @since 0.13.0
  * @module reauthentication
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -120,7 +120,7 @@ export const stampAuthentication = (
   at?: number,
 ): Types.Attributes => ({
   ...attributes,
-  [AUTHENTICATION_METHODS_ATTRIBUTE]: Arr.dedupe(methods),
+  [AUTHENTICATION_METHODS_ATTRIBUTE]: Array.dedupe(methods),
   ...(at !== undefined && { [AUTHENTICATED_AT_ATTRIBUTE]: at }),
 });
 
@@ -172,7 +172,8 @@ export const isRecent = (
   if (Option.isNone(proof)) return false;
   const { at, methods } = proof.value;
   if (now - at > Duration.toMillis(options.maxAge)) return false;
-  const proved = (wanted: ReadonlyArray<string>) => methods.some((m) => wanted.includes(m));
+  const proved = (wanted: ReadonlyArray<string>) =>
+    methods.some((method) => wanted.includes(method));
   if (options.secondFactor === true && !proved(SECOND_FACTOR_METHODS)) return false;
   return options.methods === undefined || proved(options.methods);
 };

@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -125,7 +125,7 @@ const refusalSummary = async (res: Response) => ({
 
 /** Run `requests` one after another (a key's uses are counted in order). */
 const inSequence = <A, B>(items: ReadonlyArray<A>, run: (item: A) => Promise<B>) =>
-  Arr.reduce(items, Promise.resolve<Array<B>>([]), async (acc, item) => [
+  Array.reduce(items, Promise.resolve<Array<B>>([]), async (acc, item) => [
     ...(await acc),
     await run(item),
   ]);
@@ -275,7 +275,7 @@ describe("GET /api-keys/current", () => {
     );
 
     expect(logs.length).toBeGreaterThan(0);
-    const leaks = Arr.flatMap(keys, (key) =>
+    const leaks = Array.flatMap(keys, (key) =>
       [...logs, ...bodies.slice(0, 2), bodies[3] ?? ""].filter((line) => line.includes(key)),
     );
     expect(leaks).toEqual([]);
@@ -370,10 +370,10 @@ describe("GET /api-keys/current", () => {
 
     // However often an unknown key is tried, it is never rate limited per key.
     const unknown = await inSequence(
-      Arr.range(1, 5),
+      Array.range(1, 5),
       async () => (await current(handler, { "x-api-key": "ak_unknown" })).status,
     );
-    expect(unknown).toEqual(Arr.replicate(401, 5));
+    expect(unknown).toEqual(Array.replicate(401, 5));
   });
 
   describe("a key whose owner is banned, SCIM-deactivated or gone", () => {
@@ -572,7 +572,7 @@ describe("RemoteSession's API-key path", () => {
         expect(degraded.outcome).toBe("degraded");
         expect(Option.isNone(degraded.session)).toBe(true);
         expect(degraded.user).toBeUndefined();
-        expect(sent.map((r) => new URL(r.url).pathname)).toEqual([
+        expect(sent.map((result) => new URL(result.url).pathname)).toEqual([
           "/api-keys/current",
           "/api-keys/current",
         ]);

@@ -6,7 +6,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type {
   AuthError,
@@ -53,24 +53,28 @@ const resolveApiKey = resolveOptional(ApiKeyService, "API keys are not enabled")
  * The `api-keys` resource of a stored key, its owner as `user`: never the
  * key's hash or its refill bookkeeping.
  */
-const apiKeyResource = (k: ApiKey): R.ApiKey =>
+const apiKeyResource = (apiKey: ApiKey): R.ApiKey =>
   R.ApiKey.make({
-    id: k.id,
+    id: apiKey.id,
     attributes: {
-      ...(k.name !== undefined && { name: k.name }),
-      ...(k.prefix !== undefined && { prefix: k.prefix }),
-      start: k.start,
-      enabled: k.enabled,
-      ...(k.expiresAt !== undefined && { expiresAt: DateTime.toEpochMillis(k.expiresAt) }),
-      ...(k.lastUsedAt !== undefined && { lastUsedAt: DateTime.toEpochMillis(k.lastUsedAt) }),
-      ...(k.permissions !== undefined && { permissions: k.permissions }),
-      metadata: k.metadata,
-      ...(k.remaining !== undefined && { remaining: k.remaining }),
-      ...(k.rateLimit !== undefined && { rateLimit: k.rateLimit }),
-      createdAt: DateTime.toEpochMillis(k.createdAt),
-      updatedAt: DateTime.toEpochMillis(k.updatedAt),
+      ...(apiKey.name !== undefined && { name: apiKey.name }),
+      ...(apiKey.prefix !== undefined && { prefix: apiKey.prefix }),
+      start: apiKey.start,
+      enabled: apiKey.enabled,
+      ...(apiKey.expiresAt !== undefined && {
+        expiresAt: DateTime.toEpochMillis(apiKey.expiresAt),
+      }),
+      ...(apiKey.lastUsedAt !== undefined && {
+        lastUsedAt: DateTime.toEpochMillis(apiKey.lastUsedAt),
+      }),
+      ...(apiKey.permissions !== undefined && { permissions: apiKey.permissions }),
+      metadata: apiKey.metadata,
+      ...(apiKey.remaining !== undefined && { remaining: apiKey.remaining }),
+      ...(apiKey.rateLimit !== undefined && { rateLimit: apiKey.rateLimit }),
+      createdAt: DateTime.toEpochMillis(apiKey.createdAt),
+      updatedAt: DateTime.toEpochMillis(apiKey.updatedAt),
     },
-    relationships: { user: { data: R.User.ref(k.userId) } },
+    relationships: { user: { data: R.User.ref(apiKey.userId) } },
   });
 
 /**
@@ -85,11 +89,12 @@ const refuseOperatorAttributes = (attributes: {
 }) =>
   Effect.gen(function* () {
     const allowed = yield* ApiKeyClientAttributes;
-    const refused = Arr.filter(
+
+    const refused = Array.filter(
       API_KEY_AUTHORITY_ATTRIBUTES,
-      (key) => attributes[key] !== undefined && !Arr.contains(allowed, key),
+      (key) => attributes[key] !== undefined && !Array.contains(allowed, key),
     );
-    return Arr.isReadonlyArrayNonEmpty(refused)
+    return Array.isReadonlyArrayNonEmpty(refused)
       ? yield* new S.Forbidden({
           message: `An API key's ${refused.join(", ")} can be set only by the server`,
         })
@@ -97,26 +102,26 @@ const refuseOperatorAttributes = (attributes: {
   });
 
 /** The settings an API key's create and update share: its name, grants and limits. */
-const apiKeySettings = (a: S.ApiKeyUpdatePayload) => ({
-  ...(a.name !== undefined && { name: a.name }),
-  ...(a.permissions !== undefined && { permissions: a.permissions }),
-  ...(a.metadata !== undefined && { metadata: a.metadata }),
-  ...(a.remaining !== undefined && { remaining: a.remaining }),
-  ...(a.rateLimit !== undefined && { rateLimit: a.rateLimit }),
+const apiKeySettings = (value: S.ApiKeyUpdatePayload) => ({
+  ...(value.name !== undefined && { name: value.name }),
+  ...(value.permissions !== undefined && { permissions: value.permissions }),
+  ...(value.metadata !== undefined && { metadata: value.metadata }),
+  ...(value.remaining !== undefined && { remaining: value.remaining }),
+  ...(value.rateLimit !== undefined && { rateLimit: value.rateLimit }),
 });
 
 /** The settings of `POST /api-keys`, as the API-key service's create options. */
-const apiKeyCreateOptions = (a: S.ApiKeyCreatePayload): ApiKeyCreateOptions => ({
-  ...apiKeySettings(a),
-  ...(a.prefix !== undefined && { prefix: a.prefix }),
-  ...(a.expiresIn !== undefined && { expiresIn: a.expiresIn }),
+const apiKeyCreateOptions = (value: S.ApiKeyCreatePayload): ApiKeyCreateOptions => ({
+  ...apiKeySettings(value),
+  ...(value.prefix !== undefined && { prefix: value.prefix }),
+  ...(value.expiresIn !== undefined && { expiresIn: value.expiresIn }),
 });
 
 /** The attributes of `PATCH /api-keys/:id`, as the API-key service's update. */
-const apiKeyUpdate = (a: S.ApiKeyUpdatePayload): ApiKeyUpdate => ({
-  ...apiKeySettings(a),
-  ...(a.enabled !== undefined && { enabled: a.enabled }),
-  ...(a.expiresAt !== undefined && { expiresAt: DateTime.makeUnsafe(a.expiresAt) }),
+const apiKeyUpdate = (value: S.ApiKeyUpdatePayload): ApiKeyUpdate => ({
+  ...apiKeySettings(value),
+  ...(value.enabled !== undefined && { enabled: value.enabled }),
+  ...(value.expiresAt !== undefined && { expiresAt: DateTime.makeUnsafe(value.expiresAt) }),
 });
 
 /**
@@ -136,8 +141,8 @@ const asApiKeyOwner = <A, R>(
   >,
 ): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
   Effect.catchTags(self, {
-    ApiKeyError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-    AuthError: (e) => internalServerError(e),
+    ApiKeyError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
+    AuthError: (error) => internalServerError(error),
     ImpersonationForbiddenError: forbiddenFor,
     ReauthenticationRequiredError: forbiddenFor,
     UnverifiedAccountError: forbiddenFor,
@@ -204,9 +209,10 @@ const resolveCurrentApiKey = (
         // Owner existence, ban and SCIM deactivation are decided in `verify`, before
         // the limit and the spend; this covers a delete racing the read.
         UserNotFoundError: () => refuseApiKey("API key owner not found"),
-        AuthError: (e) => internalServerError(e),
+        AuthError: (error) => internalServerError(error),
       }),
     );
+
     return Handlers.data(apiKeyResource(key), { included: [yield* loadUserResource(user)] });
   });
 
@@ -224,6 +230,7 @@ export const apiKeysGroupLayer = HttpApiBuilder.group(AuthApi, "api-keys", (hand
       Effect.gen(function* () {
         const resolved = yield* requireSession(request, cfg);
         const apiKey = yield* resolveApiKey;
+
         return { apiKey: apiKey.service, userId: resolved.user.id, session: resolved.session };
       });
 
@@ -235,6 +242,7 @@ export const apiKeysGroupLayer = HttpApiBuilder.group(AuthApi, "api-keys", (hand
         Effect.gen(function* () {
           const { apiKey, userId } = yield* owner(request);
           const keys = yield* storeFailure(apiKey.list(userId));
+
           return Handlers.collection(keys.map(apiKeyResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -259,6 +267,7 @@ export const apiKeysGroupLayer = HttpApiBuilder.group(AuthApi, "api-keys", (hand
               .create(resolved.user.id, apiKeyCreateOptions(payload.data.attributes))
               .pipe(actingAs(resolved.session)),
           );
+
           // The plaintext key is shown this once, in `meta`.
           return Handlers.data(apiKeyResource(result.apiKey), { meta: { key: result.key } });
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -276,6 +285,7 @@ export const apiKeysGroupLayer = HttpApiBuilder.group(AuthApi, "api-keys", (hand
               .update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {}))
               .pipe(actingAs(session)),
           );
+
           return Handlers.data(apiKeyResource(updated));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )

@@ -39,9 +39,9 @@
  */
 
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import {
   getTableColumns,
   type AnyColumn,
@@ -270,8 +270,8 @@ export const resolveTable = <TColumns>(spec: TableSpec<Table, object>): TableSch
   // `ColumnKey`, a string key of `spec.table` (or absent, for an optional field).
   const names = spec.columns as Readonly<Record<string, string>>;
   // An optional field left unmapped (`users.attributes`) is simply absent.
-  const columns = R.map(
-    R.filter(names, (key) => key !== undefined),
+  const columns = Record.map(
+    Record.filter(names, (key) => key !== undefined),
     (key) => source[key],
   );
   return {
@@ -334,12 +334,12 @@ export const defineSchema = <
     updatedAt: users.updatedAt,
     passwordHash: users.passwordHash,
   } satisfies Readonly<Record<string, string | undefined>>;
-  const clashes = R.collect(spec.users.promoted ?? {}, (attribute, key) =>
-    R.findFirst(fixed, (mapped) => mapped === key).pipe(
+  const clashes = Record.collect(spec.users.promoted ?? {}, (attribute, key) =>
+    Record.findFirst(fixed, (mapped) => mapped === key).pipe(
       Option.map(([field]) => `"${attribute}" onto "${key}", the ${field} column`),
     ),
   ).filter(Option.isSome);
-  if (Arr.isReadonlyArrayNonEmpty(clashes)) {
+  if (Array.isReadonlyArrayNonEmpty(clashes)) {
     throw new SchemaMappingError({
       message:
         `defineSchema: users.promoted maps ${clashes.map((clash) => clash.value).join(", ")}. ` +
@@ -353,9 +353,9 @@ export const defineSchema = <
     sessions: resolveTable<SessionColumns>(spec.sessions),
     users: {
       ...resolveTable<UserColumns>(spec.users),
-      promoted: R.map(spec.users.promoted ?? {}, (key) =>
+      promoted: Record.map(spec.users.promoted ?? {}, (key) =>
         Option.getOrThrowWith(
-          R.get(userColumns, key),
+          Record.get(userColumns, key),
           () =>
             new SchemaMappingError({
               message: `defineSchema: users.promoted names unknown column "${key}"`,
@@ -454,8 +454,8 @@ export const writeValues = <TColumns extends Readonly<Record<string, Column>>>(
   values: Partial<{ readonly [K in keyof TColumns]: GetColumnData<TColumns[K]> | SQL }>,
 ): InferInsertModel<Table> => {
   const names: Readonly<Record<string, string | undefined>> = schema.names;
-  return R.mapKeys(
-    R.filter(values, (_value, field) => names[field] !== undefined),
+  return Record.mapKeys(
+    Record.filter(values, (_value, field) => names[field] !== undefined),
     (field) => names[field] ?? field,
   );
 };

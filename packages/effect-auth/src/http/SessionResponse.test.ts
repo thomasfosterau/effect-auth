@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, expect } from "vite-plus/test";
@@ -345,17 +345,17 @@ interface CookieDirectives {
 }
 
 const parseCookieDirectives = (res: Response, name: string): CookieDirectives => {
-  const found = Arr.findFirst(
-    Arr.map(res.headers.getSetCookie(), (header) => header.split(/;\s*/)),
+  const found = Array.findFirst(
+    Array.map(res.headers.getSetCookie(), (header) => header.split(/;\s*/)),
     ([pair]) => pair !== undefined && pair.startsWith(`${name}=`),
   );
   const out: CookieDirectives = {};
   if (Option.isNone(found)) return out;
   const [, ...directives] = found.value;
-  Arr.forEach(directives, (d) => {
-    const eq = d.indexOf("=");
-    if (eq === -1) out[d.toLowerCase()] = true;
-    else out[d.slice(0, eq).toLowerCase()] = d.slice(eq + 1);
+  Array.forEach(directives, (directive) => {
+    const eq = directive.indexOf("=");
+    if (eq === -1) out[directive.toLowerCase()] = true;
+    else out[directive.slice(0, eq).toLowerCase()] = directive.slice(eq + 1);
   });
   return out;
 };
@@ -493,7 +493,7 @@ describe("bearer mode", () => {
       );
       expect(res.status).toBe(201);
       const token = res.headers.get(BEARER_TOKEN_HEADER);
-      expect(P.isString(token)).toBe(true);
+      expect(Predicate.isString(token)).toBe(true);
       expect(token?.length).toBeGreaterThan(0);
     }),
   );
@@ -540,7 +540,7 @@ describe("bearer mode", () => {
       );
       expect(res.status).toBe(201);
       const token = res.headers.get(BEARER_TOKEN_HEADER);
-      expect(P.isString(token)).toBe(true);
+      expect(Predicate.isString(token)).toBe(true);
       expect(token?.length).toBeGreaterThan(0);
     }),
   );
@@ -554,7 +554,7 @@ describe("bearer mode", () => {
       );
       expect(signUpRes.status).toBe(201);
       const signUpToken = signUpRes.headers.get(BEARER_TOKEN_HEADER);
-      expect(P.isString(signUpToken)).toBe(true);
+      expect(Predicate.isString(signUpToken)).toBe(true);
       expect(signUpToken?.length).toBeGreaterThan(0);
 
       // Token from sign-up is usable as a bearer token
@@ -618,7 +618,7 @@ describe("bearer mode", () => {
       );
       expect(verifyRes.status).toBe(201);
       const bearerToken = verifyRes.headers.get(BEARER_TOKEN_HEADER);
-      expect(P.isString(bearerToken)).toBe(true);
+      expect(Predicate.isString(bearerToken)).toBe(true);
       expect(bearerToken?.length).toBeGreaterThan(0);
 
       // Use the bearer token to fetch session

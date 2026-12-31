@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -46,7 +46,7 @@ describe("mutated credentials", () => {
         const claims = yield* service.verify(token);
         expect(
           yield* failingSeeds([token], (mutant) =>
-            Effect.map(service.verify(mutant), (verified) => Eq.equals(verified, claims)),
+            Effect.map(service.verify(mutant), (verified) => Equal.equals(verified, claims)),
           ),
         ).toEqual([]);
       }).pipe(Effect.provide(jwt)),

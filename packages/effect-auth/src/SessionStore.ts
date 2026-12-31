@@ -1,10 +1,10 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Types from "./Types.ts";
 import * as Errors from "./Errors.ts";
 
@@ -69,7 +69,7 @@ export const applySessionAttributes = (
   session: Types.Session,
   update: SessionAttributesUpdate,
 ): Option.Option<Types.Session> =>
-  update.unlessPresent !== undefined && R.has(session.attributes, update.unlessPresent)
+  update.unlessPresent !== undefined && Record.has(session.attributes, update.unlessPresent)
     ? Option.none()
     : Option.some({ ...session, attributes: { ...session.attributes, ...update.set } });
 
@@ -90,7 +90,7 @@ export const planSessionLimit = (
   held: ReadonlyArray<Types.Session>,
   limit: SessionLimit,
 ): SessionLimitOutcome => {
-  const live = Arr.sort(
+  const live = Array.sort(
     held.filter(
       (session) =>
         DateTime.isGreaterThanOrEqualTo(session.expiresAt, limit.now) && limit.counts(session),

@@ -3,7 +3,7 @@
  * failed-attempt count in one row, so spending it takes the count with it.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,7 +19,7 @@ export interface PendingMultiFactorTables {
 }
 
 const first = (rows: ReadonlyArray<unknown>) =>
-  Arr.head(rowsAs<Auth.MultiFactor.PendingMultiFactor>()(rows));
+  Array.head(rowsAs<Auth.MultiFactor.PendingMultiFactor>()(rows));
 
 /** `PendingMultiFactorStore` over `tables`. */
 export const make = (
@@ -55,7 +55,7 @@ export const make = (
             .returning({ attempts: table.attempts }),
         ).pipe(
           Effect.flatMap((rows) =>
-            Option.match(Arr.head(rowsAs<{ readonly attempts: number }>()(rows)), {
+            Option.match(Array.head(rowsAs<{ readonly attempts: number }>()(rows)), {
               onNone: () =>
                 Effect.fail(
                   new Auth.Errors.AuthError({

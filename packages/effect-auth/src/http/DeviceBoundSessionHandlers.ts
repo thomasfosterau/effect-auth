@@ -7,9 +7,9 @@ import * as Clock from "effect/Clock";
 import * as DeviceBoundSession from "../DeviceBoundSession.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { noStore, withNoStore } from "./CacheControl.ts";
 import * as S from "./HttpApiSchema.ts";
@@ -42,7 +42,7 @@ const validatedOrNone = (token: string) =>
     return yield* sessions.validateSession(token).pipe(
       Effect.asSome,
       Effect.catchIf(
-        (error) => !P.isTagged(error, "AuthError"),
+        (error) => !Predicate.isTagged(error, "AuthError"),
         () => Effect.succeedNone,
       ),
     );
@@ -66,6 +66,7 @@ const resolveDeviceBoundSessions = Effect.fn("resolveDeviceBoundSessions")(funct
   ) {
     return yield* new S.NotFound({ message: "Device-bound sessions are not enabled" });
   }
+
   return {
     settings: settings.value,
     rootSecret: rootSecret.value,
@@ -104,6 +105,7 @@ const spendDeviceProof = (
       key: yield* hashToken(`dbsc:${sessionId}:${verified.value.jti}`).pipe(PlatformCrypto.provide),
       expiresAt: DateTime.makeUnsafe(verified.value.expiresAt),
     });
+
     return fresh ? verified : Option.none();
   });
 
@@ -122,6 +124,7 @@ const deviceBindingAnswer = (
       sessionId,
       (yield* Clock.currentTimeMillis) + maxAge * 1000,
     ).pipe(Effect.provideService(RootSecret, deps.rootSecret), PlatformCrypto.provide);
+
     const instructions = HttpServerResponse.jsonUnsafe({
       session_identifier: sessionId,
       refresh_url: `${deps.settings.path}/refresh`,
@@ -208,7 +211,7 @@ export const refreshDeviceBoundSession = (
     // The session the browser names must be the one its cookie holds, under
     // whichever digest the services stored it.
     const sessionId = DeviceBoundSession.unquote(named);
-    if (!Arr.contains(yield* sessionIds(token), sessionId)) {
+    if (!Array.contains(yield* sessionIds(token), sessionId)) {
       return deviceBindingRefusal(401, "No device-bound session to refresh");
     }
     const stored = yield* deps.store.get(sessionId);

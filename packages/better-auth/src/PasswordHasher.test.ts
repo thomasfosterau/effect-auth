@@ -1,7 +1,7 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { makeAuth, rowOf, signUp } from "./testing/Fixtures.ts";
 import { ALGORITHM, betterAuthHasher } from "./PasswordHasher.ts";
@@ -14,7 +14,7 @@ describe("betterAuthHasher", () => {
       const { auth, db } = makeAuth();
       const { password } = yield* Effect.promise(() => signUp(auth));
       const stored = rowOf(db, "account")["password"];
-      assert(P.isString(stored), "BetterAuth stored a hash");
+      assert(Predicate.isString(stored), "BetterAuth stored a hash");
       expect(yield* hasher.verify(password, stored)).toBe(true);
       expect(yield* hasher.verify("wrong password", stored)).toBe(false);
       expect(yield* hasher.verify(password, `${ALGORITHM}$${stored}`)).toBe(true);

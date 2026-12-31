@@ -15,7 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { Digest, type Mac, SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -50,7 +50,7 @@ export const SOCIAL_PROVIDERS = {
 export const authorizeTarget = (
   provider: string,
 ): Option.Option<Readonly<Record<string, string>>> => {
-  const social = R.get<string, string>(SOCIAL_PROVIDERS, provider);
+  const social = Record.get<string, string>(SOCIAL_PROVIDERS, provider);
   if (Option.isSome(social)) return Option.some({ provider: social.value });
   if (provider.startsWith("connection:") && provider.length > 11) {
     return Option.some({ connection_id: provider.slice(11) });
@@ -118,6 +118,7 @@ const makeFlow = Effect.fn("WorkOS.AuthKit.makeFlow")(function* () {
         createdAt: now,
         expiresAt: DateTime.add(now, { milliseconds: STATE_TTL_MS }),
       });
+
       const url = new URL("/user_management/authorize", config.baseUrl);
       const params = {
         client_id: config.clientId,
@@ -170,6 +171,7 @@ const makeFlow = Effect.fn("WorkOS.AuthKit.makeFlow")(function* () {
         token: issued.token,
         method,
       });
+
       return { entry, issued, email: Auth.Normalize.normalizeEmail(auth.user.email) };
     });
 
@@ -204,6 +206,7 @@ export const oauthLayer: Layer.Layer<
   Auth.OAuth.OAuthService,
   Effect.gen(function* () {
     const flow = yield* makeFlow();
+
     return Auth.OAuth.OAuthService.of({
       generateAuthorizationUrl: (provider, options) => flow.begin(provider, options?.returnTo),
       signInWithCallback: (state, code) =>
@@ -285,6 +288,7 @@ export const ssoLayer: Layer.Layer<
   Auth.Sso.SsoService,
   Effect.gen(function* () {
     const flow = yield* makeFlow();
+
     return Auth.Sso.SsoService.of({
       registerProvider: () => ssoUnsupported("Registering an SSO connection"),
       registerSamlProvider: () => ssoUnsupported("Registering a SAML connection"),
