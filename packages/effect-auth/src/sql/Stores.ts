@@ -10,9 +10,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, Statement } from "effect/sql";
@@ -116,7 +116,7 @@ const allRows = <A extends object>(
 const firstRow = <A extends object>(
   label: string,
   statement: Effect.Effect<ReadonlyArray<A>, SqlError.SqlError>,
-) => allRows(label, statement).pipe(Effect.map(Arr.head));
+) => allRows(label, statement).pipe(Effect.map(Array.head));
 
 /** Decode a row read with {@link firstRow}, keeping a miss a miss. */
 const decodeRow =
@@ -137,10 +137,10 @@ const makeTx =
     sql
       .withTransaction(effect)
       .pipe(
-        Effect.mapError((e): Auth.Errors.AuthError =>
-          e instanceof Auth.Errors.AuthError
-            ? e
-            : new Auth.Errors.AuthError({ message: `sql ${label} failed`, cause: e }),
+        Effect.mapError((error): Auth.Errors.AuthError =>
+          error instanceof Auth.Errors.AuthError
+            ? error
+            : new Auth.Errors.AuthError({ message: `sql ${label} failed`, cause: error }),
         ),
       );
 
@@ -199,7 +199,7 @@ const userQueries = (
       sql<
         Omit<UserRow, "password_hash">
       >`SELECT ${sql.literal(USER_PROFILE_COLUMNS)} FROM auth_users WHERE id = ${userId}`,
-    ).pipe(Effect.flatMap(decodeRow((r) => rowToUser(r, label))));
+    ).pipe(Effect.flatMap(decodeRow((result) => rowToUser(result, label))));
 
   const requireById = (userId: string, label: string) =>
     getById(userId, label).pipe(
@@ -241,6 +241,7 @@ const userQueries = (
       };
       // A plain INSERT with a fresh id: every success is a new user.
       yield* insert(user, label);
+
       return { user, created: true };
     });
 
@@ -277,6 +278,7 @@ const withUserQueries = <A>(
       yield* Effect.serviceOption(SecureRandom.SecureRandom),
       () => PlatformCrypto.instance,
     );
+
     return build(userQueries(sql, random), sql);
   });
 
@@ -363,6 +365,7 @@ const joinedRowToSessionWithUser = (
       },
       label,
     );
+
     return { session, user: Option.some(yield* rowToUser(userRow, label)) };
   });
 
@@ -387,7 +390,7 @@ export const makeSessionUserReader: Effect.Effect<
       FROM auth_sessions s LEFT JOIN auth_users u ON u.id = s.user_id
       WHERE s.id = ${sessionId}`.pipe(
       Effect.mapError(toAuthError("sessionUser.get")),
-      Effect.map(Arr.head),
+      Effect.map(Array.head),
       Effect.flatMap(decodeRow((row) => joinedRowToSessionWithUser(row, "sessionUser.get"))),
     ),
 }));
@@ -475,6 +478,7 @@ export const makeSessionStore: Effect.Effect<
             );
             yield* insert("session.createWithinLimit.insert", session);
           }
+
           return outcome;
         }),
       ),
@@ -482,7 +486,7 @@ export const makeSessionStore: Effect.Effect<
       firstRow(
         "session.get",
         sql<SessionRow>`SELECT * FROM auth_sessions WHERE id = ${sessionId}`,
-      ).pipe(Effect.flatMap(decodeRow((r) => rowToSession(r, "session.get")))),
+      ).pipe(Effect.flatMap(decodeRow((sessionRow) => rowToSession(sessionRow, "session.get")))),
     update: (session) =>
       asVoid(
         "session.update",
@@ -495,7 +499,7 @@ export const makeSessionStore: Effect.Effect<
         sql<SessionRow>`UPDATE auth_sessions SET expires_at = ${dateToMs(touch.expiresAt)}, last_activity_at = ${dateToMs(touch.lastActivityAt)}
             WHERE id = ${sessionId} AND expires_at >= ${dateToMs(touch.lastActivityAt)}
             RETURNING *`,
-      ).pipe(Effect.flatMap(decodeRow((r) => rowToSession(r, "session.touch")))),
+      ).pipe(Effect.flatMap(decodeRow((sessionRow) => rowToSession(sessionRow, "session.touch")))),
     delete: (sessionId) =>
       asVoid("session.delete", sql`DELETE FROM auth_sessions WHERE id = ${sessionId}`),
     deleteByUserId: (userId) =>
@@ -748,12 +752,12 @@ export const makeRbacEntityResolver: Effect.Effect<
   // SQLite's bound-parameter limit.
   const rolesOf = (userIds: ReadonlyArray<string>) =>
     Effect.forEach(
-      Arr.chunksOf(Arr.dedupe(userIds), ROLE_LOOKUP_BATCH),
+      Array.chunksOf(Array.dedupe(userIds), ROLE_LOOKUP_BATCH),
       (batch) =>
         sql<UserRoleRow>`SELECT user_id, role FROM auth_user_roles WHERE user_id IN ${sql.in(batch)}`,
       { concurrency: 1 },
     ).pipe(
-      Effect.map((batches) => Arr.groupBy(Arr.flatten(batches), (row) => row.user_id)),
+      Effect.map((batches) => Array.groupBy(Array.flatten(batches), (row) => row.user_id)),
       Effect.mapError(toAuthError("rbacEntityResolver.resolve")),
     );
   return {
@@ -763,9 +767,10 @@ export const makeRbacEntityResolver: Effect.Effect<
       // No users reads nothing: `rolesOf` runs one query per batch.
       const users = refs.filter((ref) => ref.type === Auth.Rbac.DefaultPrincipalType);
       const roles = yield* rolesOf(users.map((ref) => ref.id));
+
       return users.map((ref) =>
         Auth.Entity.entity(ref, {
-          parents: Option.match(R.get(roles, ref.id), {
+          parents: Option.match(Record.get(roles, ref.id), {
             onNone: () => [],
             onSome: (rows) => rows.map((row) => Auth.Rbac.roleRef(row.role)),
           }),
@@ -793,8 +798,8 @@ export const readRbacPolicies: Effect.Effect<
   sql<RolePermissionRow>`SELECT role, resource, action FROM auth_role_permissions`.pipe(
     Effect.mapError(toAuthError("readRbacPolicies")),
     Effect.map((rows) => {
-      const rolePermissions = R.map(
-        Arr.groupBy(rows, (row) => row.role),
+      const rolePermissions = Record.map(
+        Array.groupBy(rows, (row) => row.role),
         (grants) => grants.map((row) => ({ resource: row.resource, action: row.action })),
       );
       return Auth.Rbac.policies({ userRoles: {}, rolePermissions });
@@ -866,6 +871,7 @@ export const makeRateLimitStore: Effect.Effect<
                 blocked_until = CASE WHEN ${now} >= auth_rate_limits.reset_at THEN NULL ELSE auth_rate_limits.blocked_until END
               RETURNING count`,
         );
+
         return rows[0]?.count ?? 1;
       }),
     // `increment` and the block check in one upsert: a blocked row is left
@@ -1091,6 +1097,7 @@ export const makeChallengeStore: Effect.Effect<
             sql`INSERT INTO auth_webauthn_challenge_ceremonies (challenge, ceremony)
                   VALUES (${encoded}, ${challenge.ceremony})`,
           );
+
           return challenge;
         }),
       ),
@@ -1265,6 +1272,7 @@ export const makeCredentialStore: Effect.Effect<
                   VALUES (${credential.id}, ${credential.userId}, ${toBase64(credential.publicKey)}, ${credential.algorithm}, ${credential.counter}, ${DateTime.toEpochMillis(credential.createdAt)}, ${credential.name ?? null}, ${credential.transports ? encodeStringList(credential.transports) : null})`,
           );
           yield* writeFlags("credential.create", credential);
+
           return credential;
         }),
       ),
@@ -1285,9 +1293,10 @@ export const makeCredentialStore: Effect.Effect<
                   WHERE id = ${credential.id}
                   RETURNING id`,
           );
-          if (Arr.isReadonlyArrayNonEmpty(updated)) {
+          if (Array.isReadonlyArrayNonEmpty(updated)) {
             yield* writeFlags("credential.update", credential);
           }
+
           return credential;
         }),
       ),
@@ -1314,7 +1323,7 @@ export const makeCredentialStore: Effect.Effect<
                     AND (counter < ${use.counter} OR (counter = 0 AND ${use.counter} = 0))
                   RETURNING id`,
           );
-          if (!Arr.isReadonlyArrayNonEmpty(updated)) return Option.none();
+          if (!Array.isReadonlyArrayNonEmpty(updated)) return Option.none();
           yield* asVoid(
             "credential.recordAuthentication",
             sql`INSERT INTO auth_webauthn_credential_flags (credential_id, backup_eligible, backup_state, aaguid)
@@ -1464,6 +1473,7 @@ export const makeOAuthStateStore: Effect.Effect<
             sql`INSERT INTO auth_oauth_states (state, provider, code_verifier, nonce, return_to, created_at, expires_at)
                   VALUES (${state.state}, ${state.provider}, ${state.codeVerifier ?? null}, ${state.nonce ?? null}, ${state.returnTo ?? null}, ${DateTime.toEpochMillis(state.createdAt)}, ${DateTime.toEpochMillis(state.expiresAt)})`,
           );
+
           return state;
         }),
       ),
@@ -1484,6 +1494,7 @@ export const makeOAuthStateStore: Effect.Effect<
             "oauthState.consume",
             sql<OAuthStateLinkRow>`DELETE FROM auth_oauth_state_links WHERE state = ${state} RETURNING user_id`,
           );
+
           return Option.some({
             ...rowToOAuthState(row.value),
             ...(Option.isSome(link) && { linkUserId: link.value.user_id }),
@@ -1649,9 +1660,9 @@ export const makeOAuthUserStore: Effect.Effect<
         return yield* users
           .requireById(userId, "oauthUser.updateUser")
           .pipe(
-            Effect.catchTag("UserNotFoundError", (e) =>
+            Effect.catchTag("UserNotFoundError", (error) =>
               Effect.fail(
-                new Auth.Errors.AuthError({ message: "User not found after update", cause: e }),
+                new Auth.Errors.AuthError({ message: "User not found after update", cause: error }),
               ),
             ),
           );
@@ -1859,6 +1870,7 @@ export const makeEmailOtpStore: Effect.Effect<
             sql`INSERT INTO auth_email_otps (email, purpose, otp_hash, attempts, created_at, expires_at)
               VALUES (${record.email}, ${record.purpose}, ${record.otpHash}, ${record.attempts}, ${DateTime.toEpochMillis(record.createdAt)}, ${DateTime.toEpochMillis(record.expiresAt)})`,
           );
+
           return record;
         }),
       ),
@@ -1901,8 +1913,9 @@ export const makeEmailOtpStore: Effect.Effect<
             WHERE email = ${email} AND purpose = ${purpose}
             RETURNING attempts`,
         );
+
         // No row: another request consumed or exhausted the code.
-        return Option.map(Arr.head(rows), (row) => row.attempts);
+        return Option.map(Array.head(rows), (row) => row.attempts);
       }),
     getFailures: (email, purpose) =>
       firstRow(
@@ -1926,6 +1939,7 @@ export const makeEmailOtpStore: Effect.Effect<
         if (Option.isNone(row)) {
           return yield* new Auth.Errors.AuthError({ message: "OTP failure count not returned" });
         }
+
         return rowToOtpFailures(row.value);
       }),
     clearFailures: (email, purpose) =>
@@ -2216,7 +2230,7 @@ const purgeTables = (
     sql`INSERT INTO auth_account_lockout_attempts (key, last_attempt_at)
           SELECT l.key, ${now} FROM auth_account_lockouts l
           WHERE NOT EXISTS (SELECT 1 FROM auth_account_lockout_attempts a WHERE a.key = l.key)
-          ${Option.match(limit, { onNone: () => sql``, onSome: (n) => sql`LIMIT ${n}` })}
+          ${Option.match(limit, { onNone: () => sql``, onSome: (count) => sql`LIMIT ${count}` })}
           ON CONFLICT(key) DO NOTHING`,
   );
   return Effect.gen(function* () {
@@ -2298,6 +2312,7 @@ const purgeTables = (
       "key",
       limit,
     );
+
     return {
       sessions,
       oauthStates,
@@ -2694,13 +2709,14 @@ export const makeIdentifierStore: Effect.Effect<
               readonly id: string;
             }>`DELETE FROM auth_identifiers WHERE id = ${from.id} AND user_id = ${from.userId} AND type = ${from.type} AND value = ${from.value} RETURNING id`,
           );
-          if (Arr.isReadonlyArrayNonEmpty(released)) return Option.some(to);
+          if (Array.isReadonlyArrayNonEmpty(released)) return Option.some(to);
           // `from` was not held: take the claim back. A DELETE rather than a
           // ROLLBACK, so D1, where a ROLLBACK does nothing, ends unchanged too.
           yield* asVoid(
             "identifier.replace.undo",
             sql`DELETE FROM auth_identifiers WHERE id = ${to.id}`,
           );
+
           return Option.none();
         }),
       );
@@ -2796,6 +2812,7 @@ export const makeAccountLockoutStore: Effect.Effect<
           sql`INSERT INTO auth_account_lockout_attempts (key, last_attempt_at) VALUES (${key}, ${now})
                 ON CONFLICT(key) DO UPDATE SET last_attempt_at = excluded.last_attempt_at`,
         );
+
         return rowToLockout(row);
       }),
     delete: (key) =>
@@ -3388,7 +3405,7 @@ export const makeOrganizationStore: Effect.Effect<
       allRows(
         "organization.listTeams",
         sql<TeamRow>`SELECT * FROM auth_teams WHERE organization_id = ${organizationId} ORDER BY created_at, id`,
-      ).pipe(Effect.map(Arr.map(rowToTeam))),
+      ).pipe(Effect.map(Array.map(rowToTeam))),
 
     addTeamMember: (teamMember) =>
       asVoid(
@@ -3410,7 +3427,7 @@ export const makeOrganizationStore: Effect.Effect<
       allRows(
         "organization.listTeamMembers",
         sql<TeamMemberRow>`SELECT * FROM auth_team_members WHERE team_id = ${teamId} ORDER BY created_at, id`,
-      ).pipe(Effect.map(Arr.map(rowToTeamMember))),
+      ).pipe(Effect.map(Array.map(rowToTeamMember))),
     listTeamsForMember: (organizationId, userId) =>
       allRows(
         "organization.listTeamsForMember",
@@ -3418,7 +3435,7 @@ export const makeOrganizationStore: Effect.Effect<
           JOIN auth_team_members tm ON tm.team_id = t.id
           WHERE t.organization_id = ${organizationId} AND tm.user_id = ${userId}
           ORDER BY t.created_at, t.id`,
-      ).pipe(Effect.map(Arr.map(rowToTeam))),
+      ).pipe(Effect.map(Array.map(rowToTeam))),
 
     // One upsert on `(organization_id, role)`: a replacement keeps the stored
     // id and creation time whatever the caller sent.
@@ -3675,6 +3692,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
       );
       const status = yield* decodeDualStatus(row.status, label);
       const approvals = yield* approvalsOf(row.id, label);
+
       return {
         id: row.id,
         action: Auth.Entity.ref(row.action_type, row.action_id),
@@ -3722,6 +3740,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
               ),
             { concurrency: 1, discard: true },
           );
+
           return request;
         }),
       ),
@@ -3752,24 +3771,24 @@ export const makeDualAuthorizationStore: Effect.Effect<
                 ON CONFLICT DO NOTHING
                 RETURNING request_id`,
             );
-            if (!Arr.isReadonlyArrayNonEmpty(inserted)) return yield* new ApprovalRefused();
+            if (!Array.isReadonlyArrayNonEmpty(inserted)) return yield* new ApprovalRefused();
             const touched = yield* allRows(
               "dualAuthorization.addApproval",
               sql<{ readonly id: string }>`UPDATE auth_dual_authorizations SET status = 'pending'
                 WHERE id = ${id} AND status = 'pending' AND expires_at >= ${DateTime.toEpochMillis(now)} RETURNING id`,
             );
-            if (!Arr.isReadonlyArrayNonEmpty(touched)) return yield* new ApprovalRefused();
+            if (!Array.isReadonlyArrayNonEmpty(touched)) return yield* new ApprovalRefused();
             return yield* get(id, "dualAuthorization.addApproval");
           }),
         )
         .pipe(
           Effect.catchTag("ApprovalRefused", () => Effect.succeedNone),
-          Effect.mapError((e): Auth.Errors.AuthError =>
-            e instanceof Auth.Errors.AuthError
-              ? e
+          Effect.mapError((error): Auth.Errors.AuthError =>
+            error instanceof Auth.Errors.AuthError
+              ? error
               : new Auth.Errors.AuthError({
                   message: "sql dualAuthorization.addApproval failed",
-                  cause: e,
+                  cause: error,
                 }),
           ),
         ),
@@ -3847,6 +3866,7 @@ export const makeAdminUserStore: Effect.Effect<
             ORDER BY COALESCE(l.primary_email, ''), l.id
             LIMIT ${limit} OFFSET ${offset}`,
         );
+
         return {
           users: yield* Effect.forEach(rows, (row) => rowToUser(row, "adminUser.listUsers"), {
             concurrency: 1,
@@ -4213,7 +4233,7 @@ export const makeAuditStore: Effect.Effect<
             ${encodeAuditFields(record.fields)}, ${record.previousDigest}, ${record.digest})
           ON CONFLICT (sequence) DO NOTHING
           RETURNING sequence`,
-      ).pipe(Effect.map(Arr.isReadonlyArrayNonEmpty)),
+      ).pipe(Effect.map(Array.isReadonlyArrayNonEmpty)),
     head: firstRow(
       "audit.head",
       sql<AuditRecordRow>`SELECT * FROM auth_audit_records ORDER BY sequence DESC LIMIT 1`,
@@ -4232,7 +4252,7 @@ export const makeAuditStore: Effect.Effect<
         "audit.checkpoints",
         sql<AuditCheckpointRow>`SELECT * FROM auth_audit_checkpoints
           WHERE sequence > ${after} ORDER BY sequence LIMIT ${limit}`,
-      ).pipe(Effect.map(Arr.map(rowToAuditCheckpoint))),
+      ).pipe(Effect.map(Array.map(rowToAuditCheckpoint))),
   } satisfies typeof Auth.AuditLog.AuditStore.Service;
 });
 

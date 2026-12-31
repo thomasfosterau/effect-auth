@@ -8,7 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { RateLimitError, type AuthError } from "./Errors.ts";
 import * as Obs from "./Observability.ts";
 
@@ -245,8 +245,8 @@ const recordRateLimitHit =
   (key: string) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     self.pipe(
-      Effect.tapError((e) =>
-        P.isTagged(e, "RateLimitError")
+      Effect.tapError((entry) =>
+        Predicate.isTagged(entry, "RateLimitError")
           ? Obs.recordRateLimitHit(key.split(":")[0] ?? key)
           : Effect.void,
       ),
@@ -348,12 +348,14 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
               const blockedUntil = activeBlock(yield* store.get(key), now);
               if (Option.isSome(blockedUntil)) return yield* refuse(blockedUntil.value);
               const counted = yield* store.increment(key, ttl);
+
               return { count: counted, resetAt: Option.none<number>() };
             })
           : Effect.gen(function* () {
               const entry = yield* incrementUnlessBlocked(key, ttl, now);
               const blockedUntil = activeBlock(Option.some(entry), now);
               if (Option.isSome(blockedUntil)) return yield* refuse(blockedUntil.value);
+
               return { count: entry.count, resetAt: Option.some(entry.resetAt) };
             });
         if (count <= config.maxRequests) return yield* Effect.void;

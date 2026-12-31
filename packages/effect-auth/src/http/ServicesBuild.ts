@@ -24,7 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { isIpv6RateLimitPrefix } from "../ClientIP.ts";
 import { RateLimiter } from "../RateLimit.ts";
@@ -56,7 +56,7 @@ const keyedPluginAddressError = (
 ): Option.Option<ClientAddressConfigError> => {
   const hooks = Context.getOption(services, Hooks);
   const keyed = Option.isSome(hooks) ? clientAddressKeyedPlugins(hooks.value) : [];
-  if (Arr.isReadonlyArrayEmpty(keyed)) return Option.none();
+  if (Array.isReadonlyArrayEmpty(keyed)) return Option.none();
   return Option.some(
     new ClientAddressConfigError({
       message:
@@ -107,7 +107,7 @@ const rateLimiterError = (
       ? ["the device user-code limit (lookups and decisions)"]
       : []),
   ];
-  if (Arr.isReadonlyArrayEmpty(configured)) return Option.none();
+  if (Array.isReadonlyArrayEmpty(configured)) return Option.none();
   return Option.some(
     new RateLimiterConfigError({
       message:
@@ -152,7 +152,7 @@ const deviceBoundSessionsError = (
   if (options.deviceBoundSessions === undefined || options.deviceBoundSessions === false) {
     return Option.none();
   }
-  const missing = Arr.getSomes([
+  const missing = Array.getSomes([
     Option.isNone(Context.getOption(services, RootSecret))
       ? Option.some("RootSecret")
       : Option.none<string>(),
@@ -163,10 +163,10 @@ const deviceBoundSessionsError = (
       ? Option.some("SessionStore")
       : Option.none<string>(),
   ]);
-  return Arr.isReadonlyArrayNonEmpty(missing)
+  return Array.isReadonlyArrayNonEmpty(missing)
     ? Option.some(
         new SessionConfigError({
-          message: `deviceBoundSessions needs ${Arr.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
+          message: `deviceBoundSessions needs ${Array.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
         }),
       )
     : Option.none();
@@ -316,7 +316,7 @@ const isBadRuleDuration = (optional: boolean, input?: Duration.Input): boolean =
 const ruleDurationError = (
   options: AuthWebHandlerOptions<unknown>,
 ): Option.Option<RateLimiterConfigError> =>
-  Arr.findFirst(
+  Array.findFirst(
     endpointRules(options.ipRateLimit),
     (rule) => isBadRuleDuration(false, rule.window) || isBadRuleDuration(true, rule.blockDuration),
   ).pipe(
@@ -468,7 +468,7 @@ export const refuseUnservableBuild = <E>(
     return build.run() || closeRan;
   };
   const drained = Result.try(() =>
-    Arr.unfold(true, (progressed) =>
+    Array.unfold(true, (progressed) =>
       progressed && close.fiber.pollUnsafe() === undefined
         ? Option.some([undefined, round()] as const)
         : Option.none(),
@@ -492,10 +492,10 @@ export const refuseUnservableBuild = <E>(
 export const checkSignUpAttributes = (
   options: AuthWebHandlerOptions<unknown>,
 ): Effect.Effect<void, SignUpAttributesConfigError> => {
-  const named = Arr.filter(options.signUpAttributes ?? [], (key) =>
+  const named = Array.filter(options.signUpAttributes ?? [], (key) =>
     SIGN_UP_PROTECTED_ATTRIBUTES.includes(key),
   );
-  if (Arr.isReadonlyArrayEmpty(named)) return Effect.void;
+  if (Array.isReadonlyArrayEmpty(named)) return Effect.void;
   const message =
     `signUpAttributes names ${named.map((key) => `"${key}"`).join(", ")}, which a sign-up never ` +
     "stores (SIGN_UP_PROTECTED_ATTRIBUTES: the ban, SCIM and anonymous-user keys), so listing " +

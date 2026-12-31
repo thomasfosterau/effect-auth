@@ -1,5 +1,5 @@
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /**
  * Prune a `MutableHashMap` of the entries `isStale` picks, but only once it
@@ -14,7 +14,7 @@ export const amortizedPrune = <K, V>(
   let next = floor;
   return (isStale) => {
     if (MutableHashMap.size(map) < next) return;
-    Arr.forEach(Arr.fromIterable(map), ([key, value]) => {
+    Array.forEach(Array.fromIterable(map), ([key, value]) => {
       if (isStale(value, key)) MutableHashMap.remove(map, key);
     });
     next = Math.max(floor, MutableHashMap.size(map) * 2);

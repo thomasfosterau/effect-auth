@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { HttpApiBuilder } from "effect/http-api";
 import { HttpServerRequest } from "effect/http";
@@ -108,6 +108,7 @@ export const sessionsGroupLayer = HttpApiBuilder.group(AuthApi, "sessions", (han
             const sessions = yield* sessionManager
               .listSessions(resolved.user.id)
               .pipe(Effect.catch(internalServerError));
+
             return Handlers.collection(sessions.map(sessionResource));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
@@ -158,6 +159,7 @@ export const sessionsGroupLayer = HttpApiBuilder.group(AuthApi, "sessions", (han
             const user = cacheHit
               ? userResource(yield* clientUser(resolved.user))
               : yield* loadUserResource(resolved.user);
+
             return withUser
               ? Handlers.data(sessionResource(resolved.session), { included: [user] })
               : Handlers.data(sessionResource(resolved.session));
@@ -170,7 +172,7 @@ export const sessionsGroupLayer = HttpApiBuilder.group(AuthApi, "sessions", (han
             const signsOut =
               params.id === CURRENT ||
               (Option.isSome(presented) &&
-                Arr.contains(yield* sessionIds(presented.value), params.id));
+                Array.contains(yield* sessionIds(presented.value), params.id));
             if (signsOut) {
               // Signing out answers 204 whether or not the session was still
               // valid: the cookies are cleared either way.
@@ -240,15 +242,16 @@ const signInWithPassword = (
       })
       .pipe(
         Effect.catchTags({
-          InvalidCredentialsError: (e) =>
-            Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
+          InvalidCredentialsError: (error) =>
+            Effect.fail(new S.Unauthorized({ message: error.message, code: error.code })),
           InvalidInputError: badRequestFor,
-          AuthError: (e) => internalServerError(e),
-          HashingError: (e) => internalServerError(e),
-          EmailVerificationError: (e) => internalServerError(e),
+          AuthError: (error) => internalServerError(error),
+          HashingError: (error) => internalServerError(error),
+          EmailVerificationError: (error) => internalServerError(error),
           ...hookFailures,
         }),
       );
+
     return { ...result, method: "email-password" } satisfies SignInOutcome;
   });
 
@@ -274,14 +277,17 @@ const signInWithUsername = (
       )
       .pipe(
         Effect.catchTags({
-          UsernameError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
-          InvalidCredentialsError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
-          EmailNotVerifiedError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
-          HashingError: (e) => internalServerError(e),
-          AuthError: (e) => internalServerError(e),
+          UsernameError: (error) => Effect.fail(new S.Unauthorized({ message: error.message })),
+          InvalidCredentialsError: (error) =>
+            Effect.fail(new S.Unauthorized({ message: error.message })),
+          EmailNotVerifiedError: (error) =>
+            Effect.fail(new S.Unauthorized({ message: error.message })),
+          HashingError: (error) => internalServerError(error),
+          AuthError: (error) => internalServerError(error),
           ...hookFailures,
         }),
       );
+
     return {
       ...result,
       needsEmailVerification: false,
@@ -355,10 +361,11 @@ const signInAnonymously = Effect.fn("signInAnonymously")(function* () {
   const anonymous = yield* resolveAnonymous;
   const result = yield* anonymous.service.signInAnonymous().pipe(
     Effect.catchTags({
-      AuthError: (e) => internalServerError(e),
+      AuthError: (error) => internalServerError(error),
       ...hookFailures,
     }),
   );
+
   return { ...result, needsEmailVerification: false, method: "anonymous" } satisfies SignInOutcome;
 });
 
@@ -368,12 +375,13 @@ const signInWithGoogleOneTap = (credential: { readonly idToken: string; readonly
     const oneTap = yield* resolveGoogleOneTap;
     const result = yield* oneTap.service.signIn(credential.idToken, credential.nonce).pipe(
       Effect.catchTags({
-        GoogleOneTapError: (e) =>
-          Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
-        AuthError: (e) => internalServerError(e),
+        GoogleOneTapError: (error) =>
+          Effect.fail(new S.Unauthorized({ message: error.message, code: error.code })),
+        AuthError: (error) => internalServerError(error),
         ...hookFailures,
       }),
     );
+
     return { ...result, needsEmailVerification: false, method: "google" } satisfies SignInOutcome;
   });
 
@@ -492,7 +500,7 @@ const deviceTokenFor = (
   id: string,
 ): Effect.Effect<Option.Option<string>> =>
   Effect.map(Effect.forEach(tokens, sessionIds, { concurrency: "unbounded" }), (digests) =>
-    Arr.findFirst(tokens, (_, i) => Arr.contains(digests[i] ?? [], id)),
+    Array.findFirst(tokens, (_, index) => Array.contains(digests[index] ?? [], id)),
   );
 
 /**
@@ -519,9 +527,10 @@ export const deviceSessionsGroupLayer = HttpApiBuilder.group(
           }
           // The device's own sessions, validated here rather than in `resolveSession`.
           yield* noStore;
+
           const active = sessionIdFromRequest(request, cfg);
           const listed = readDeviceSessionIds(request, cfg);
-          const tokens = Arr.dedupe(Option.isNone(active) ? listed : [...listed, active.value]);
+          const tokens = Array.dedupe(Option.isNone(active) ? listed : [...listed, active.value]);
           return { active, tokens };
         });
 
@@ -531,7 +540,7 @@ export const deviceSessionsGroupLayer = HttpApiBuilder.group(
             const { active, tokens } = yield* deviceTokens(request);
             const activeIds = Option.isNone(active) ? [] : yield* sessionIds(active.value);
             const sessionManager = yield* SessionService;
-            const validated = Arr.getSomes(
+            const validated = Array.getSomes(
               yield* Effect.forEach(
                 tokens,
                 // A token that no longer validates is left out; a store fault
@@ -549,25 +558,26 @@ export const deviceSessionsGroupLayer = HttpApiBuilder.group(
                 { concurrency: 1 },
               ),
             );
-            const reissues = Arr.flatMap(validated, ({ token, validated: { reissued } }) =>
+            const reissues = Array.flatMap(validated, ({ token, validated: { reissued } }) =>
               reissued === undefined ? [] : [{ presented: token, issued: reissued }],
             );
-            if (Arr.isArrayNonEmpty(reissues)) yield* reissueSessionCredentials(cfg, reissues);
+            if (Array.isArrayNonEmpty(reissues)) yield* reissueSessionCredentials(cfg, reissues);
             const valid = validated.map(({ validated: { session, user } }) => ({ session, user }));
             const users = yield* Effect.forEach(
-              Arr.dedupeWith(
+              Array.dedupeWith(
                 valid.map(({ user }) => user),
-                (a, b) => a.id === b.id,
+                (left, right) => left.id === right.id,
               ),
               loadUserResource,
               { concurrency: 1 },
             );
+
             return Handlers.collection(
               valid.map(({ session }) =>
                 R.DeviceSession.make({
                   id: session.id,
                   attributes: {
-                    active: Arr.contains(activeIds, session.id),
+                    active: Array.contains(activeIds, session.id),
                     expiresAt: session.expiresAt,
                     createdAt: session.createdAt,
                     lastActivityAt: session.lastActivityAt,

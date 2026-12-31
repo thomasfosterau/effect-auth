@@ -12,8 +12,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import type { SQL, Table } from "drizzle-orm";
 import { getTableColumns } from "drizzle-orm";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -107,7 +107,7 @@ type DomainColumns = {
 const identity = <TColumns>(table: Table): TableSchema<TColumns> =>
   resolveTable<TColumns>({
     table,
-    columns: R.map(getTableColumns(table), (_column, key) => key),
+    columns: Record.map(getTableColumns(table), (_column, key) => key),
   });
 
 const instant: (value: DateTime.Utc) => Date = DateTime.toDateUtc;
@@ -212,7 +212,7 @@ const tableQueries = <
   return {
     one: (label: string, where: SQL | undefined) =>
       query(label, (db) => db.select(columns).from(table).where(where).limit(1).execute()).pipe(
-        Effect.map(Arr.head),
+        Effect.map(Array.head),
       ),
     list: (label: string, where: SQL | undefined) =>
       query(label, (db) =>
@@ -257,23 +257,23 @@ export const makeOrganizationStore = (
 ): Effect.Effect<Auth.Organization.OrganizationStoresImplementation, never, DrizzleDatabase> =>
   Effect.gen(function* () {
     const query = queryRunner(yield* DrizzleDatabase);
-    const s = schemas(tables);
-    const organizations = tableQueries(query, s.organizations);
-    const members = tableQueries(query, s.members);
-    const invitations = tableQueries(query, s.invitations);
-    const teams = tableQueries(query, s.teams);
-    const teamMembers = tableQueries(query, s.teamMembers);
-    const orgRoles = tableQueries(query, s.orgRoles);
-    const domains = tableQueries(query, s.domains);
-    const org = s.organizations.columns;
-    const member = s.members.columns;
-    const invitation = s.invitations.columns;
-    const team = s.teams.columns;
-    const teamMember = s.teamMembers.columns;
-    const orgRole = s.orgRoles.columns;
+    const schemasResult = schemas(tables);
+    const organizations = tableQueries(query, schemasResult.organizations);
+    const members = tableQueries(query, schemasResult.members);
+    const invitations = tableQueries(query, schemasResult.invitations);
+    const teams = tableQueries(query, schemasResult.teams);
+    const teamMembers = tableQueries(query, schemasResult.teamMembers);
+    const orgRoles = tableQueries(query, schemasResult.orgRoles);
+    const domains = tableQueries(query, schemasResult.domains);
+    const org = schemasResult.organizations.columns;
+    const member = schemasResult.members.columns;
+    const invitation = schemasResult.invitations.columns;
+    const team = schemasResult.teams.columns;
+    const teamMember = schemasResult.teamMembers.columns;
+    const orgRole = schemasResult.orgRoles.columns;
 
     const organizationValues = (organization: Auth.Organization.Organization) =>
-      writeValues(s.organizations, {
+      writeValues(schemasResult.organizations, {
         name: organization.name,
         slug: organization.slug,
         logo: organization.logo ?? null,
@@ -283,7 +283,7 @@ export const makeOrganizationStore = (
       });
 
     const memberValues = (value: Auth.Organization.Member) =>
-      writeValues(s.members, {
+      writeValues(schemasResult.members, {
         organizationId: value.organizationId,
         userId: value.userId,
         role: value.role,
@@ -292,7 +292,7 @@ export const makeOrganizationStore = (
       });
 
     const invitationValues = (value: Auth.Organization.Invitation) =>
-      writeValues(s.invitations, {
+      writeValues(schemasResult.invitations, {
         organizationId: value.organizationId,
         email: value.email,
         tokenHash: value.tokenHash,
@@ -304,7 +304,7 @@ export const makeOrganizationStore = (
       });
 
     const teamValues = (value: Auth.Organization.Team) =>
-      writeValues(s.teams, {
+      writeValues(schemasResult.teams, {
         organizationId: value.organizationId,
         name: value.name,
         createdAt: instant(value.createdAt),
@@ -319,9 +319,9 @@ export const makeOrganizationStore = (
         "organization.upsertOrgRole",
         query("organization.upsertOrgRole", (db) =>
           db
-            .update(s.orgRoles.table)
+            .update(schemasResult.orgRoles.table)
             .set(
-              writeValues(s.orgRoles, {
+              writeValues(schemasResult.orgRoles, {
                 permissions: value.permissions,
                 updatedAt: instant(value.updatedAt),
               }),
@@ -334,9 +334,9 @@ export const makeOrganizationStore = (
     const insertOrgRole = (value: Auth.Organization.OrgRole) =>
       query("organization.upsertOrgRole", (db) =>
         db
-          .insert(s.orgRoles.table)
+          .insert(schemasResult.orgRoles.table)
           .values(
-            writeValues(s.orgRoles, {
+            writeValues(schemasResult.orgRoles, {
               id: value.id,
               organizationId: value.organizationId,
               role: value.role,
@@ -350,11 +350,11 @@ export const makeOrganizationStore = (
 
     const teamIdsOf = (label: string, where: SQL | undefined) =>
       query(label, (db) =>
-        db.select({ id: team.id }).from(s.teams.table).where(where).execute(),
-      ).pipe(Effect.map(Arr.map((row) => row.id)));
+        db.select({ id: team.id }).from(schemasResult.teams.table).where(where).execute(),
+      ).pipe(Effect.map(Array.map((row) => row.id)));
 
     const removeTeamMembersOf = (label: string, teamIds: ReadonlyArray<string>) =>
-      Arr.isReadonlyArrayNonEmpty(teamIds)
+      Array.isReadonlyArrayNonEmpty(teamIds)
         ? teamMembers.remove(label, inArray(teamMember.teamId, [...teamIds]))
         : Effect.void;
 
@@ -362,10 +362,10 @@ export const makeOrganizationStore = (
       createOrganization: (organization) =>
         query("organization.createOrganization", (db) =>
           db
-            .insert(s.organizations.table)
+            .insert(schemasResult.organizations.table)
             .values({
               ...organizationValues(organization),
-              ...writeValues(s.organizations, {
+              ...writeValues(schemasResult.organizations, {
                 id: organization.id,
                 createdAt: instant(organization.createdAt),
               }),
@@ -383,7 +383,7 @@ export const makeOrganizationStore = (
       updateOrganization: (organization) =>
         query("organization.updateOrganization", (db) =>
           db
-            .update(s.organizations.table)
+            .update(schemasResult.organizations.table)
             .set(organizationValues(organization))
             .where(eq(org.id, organization.id))
             .execute(),
@@ -397,17 +397,23 @@ export const makeOrganizationStore = (
           yield* members.remove(label, eq(member.organizationId, organizationId));
           yield* invitations.remove(label, eq(invitation.organizationId, organizationId));
           yield* orgRoles.remove(label, eq(orgRole.organizationId, organizationId));
-          yield* domains.remove(label, eq(s.domains.columns.organizationId, organizationId));
+          yield* domains.remove(
+            label,
+            eq(schemasResult.domains.columns.organizationId, organizationId),
+          );
           yield* organizations.remove(label, eq(org.id, organizationId));
         }),
 
       createMember: (value) =>
         query("organization.createMember", (db) =>
           db
-            .insert(s.members.table)
+            .insert(schemasResult.members.table)
             .values({
               ...memberValues(value),
-              ...writeValues(s.members, { id: value.id, createdAt: instant(value.createdAt) }),
+              ...writeValues(schemasResult.members, {
+                id: value.id,
+                createdAt: instant(value.createdAt),
+              }),
             })
             .execute(),
         ).pipe(Effect.as(value)),
@@ -425,7 +431,7 @@ export const makeOrganizationStore = (
       updateMember: (value) =>
         query("organization.updateMember", (db) =>
           db
-            .update(s.members.table)
+            .update(schemasResult.members.table)
             .set(memberValues(value))
             .where(eq(member.id, value.id))
             .execute(),
@@ -435,16 +441,16 @@ export const makeOrganizationStore = (
       listMembersByOrganization: (organizationId) =>
         members
           .list("organization.listMembersByOrganization", eq(member.organizationId, organizationId))
-          .pipe(Effect.map(Arr.map(toMember))),
+          .pipe(Effect.map(Array.map(toMember))),
       listMembersByUser: (userId) =>
         members
           .list("organization.listMembersByUser", eq(member.userId, userId))
-          .pipe(Effect.map(Arr.map(toMember))),
+          .pipe(Effect.map(Array.map(toMember))),
       countMembersByOrganization: (organizationId) =>
         query("organization.countMembersByOrganization", (db) =>
           db
             .select({ id: member.id })
-            .from(s.members.table)
+            .from(schemasResult.members.table)
             .where(eq(member.organizationId, organizationId))
             .execute(),
         ).pipe(Effect.map((rows) => rows.length)),
@@ -452,10 +458,10 @@ export const makeOrganizationStore = (
       createInvitation: (value) =>
         query("organization.createInvitation", (db) =>
           db
-            .insert(s.invitations.table)
+            .insert(schemasResult.invitations.table)
             .values({
               ...invitationValues(value),
-              ...writeValues(s.invitations, {
+              ...writeValues(schemasResult.invitations, {
                 id: value.id,
                 createdAt: instant(value.createdAt),
               }),
@@ -469,7 +475,7 @@ export const makeOrganizationStore = (
       updateInvitation: (value) =>
         query("organization.updateInvitation", (db) =>
           db
-            .update(s.invitations.table)
+            .update(schemasResult.invitations.table)
             .set(invitationValues(value))
             .where(eq(invitation.id, value.id))
             .execute(),
@@ -480,17 +486,17 @@ export const makeOrganizationStore = (
             "organization.listInvitationsByOrganization",
             eq(invitation.organizationId, organizationId),
           )
-          .pipe(Effect.map(Arr.map(toInvitation))),
+          .pipe(Effect.map(Array.map(toInvitation))),
       listInvitationsByEmail: (email) =>
         invitations
           .list("organization.listInvitationsByEmail", eq(invitation.email, email))
-          .pipe(Effect.map(Arr.map(toInvitation))),
+          .pipe(Effect.map(Array.map(toInvitation))),
 
       createTeam: (value) =>
         query("organization.createTeam", (db) =>
           db
-            .insert(s.teams.table)
-            .values({ ...teamValues(value), ...writeValues(s.teams, { id: value.id }) })
+            .insert(schemasResult.teams.table)
+            .values({ ...teamValues(value), ...writeValues(schemasResult.teams, { id: value.id }) })
             .execute(),
         ).pipe(Effect.as(value)),
       getTeam: (teamId) =>
@@ -498,7 +504,11 @@ export const makeOrganizationStore = (
       // No `RETURNING` on MySQL: update, then read back what is stored.
       updateTeam: (value) =>
         query("organization.updateTeam", (db) =>
-          db.update(s.teams.table).set(teamValues(value)).where(eq(team.id, value.id)).execute(),
+          db
+            .update(schemasResult.teams.table)
+            .set(teamValues(value))
+            .where(eq(team.id, value.id))
+            .execute(),
         ).pipe(
           Effect.andThen(teams.one("organization.updateTeam.read", eq(team.id, value.id))),
           Effect.map(Option.map(toTeam)),
@@ -510,14 +520,14 @@ export const makeOrganizationStore = (
       listTeams: (organizationId) =>
         teams
           .list("organization.listTeams", eq(team.organizationId, organizationId))
-          .pipe(Effect.map(Arr.map(toTeam))),
+          .pipe(Effect.map(Array.map(toTeam))),
 
       addTeamMember: (value) =>
         query("organization.addTeamMember", (db) =>
           db
-            .insert(s.teamMembers.table)
+            .insert(schemasResult.teamMembers.table)
             .values(
-              writeValues(s.teamMembers, {
+              writeValues(schemasResult.teamMembers, {
                 id: value.id,
                 teamId: value.teamId,
                 userId: value.userId,
@@ -538,17 +548,18 @@ export const makeOrganizationStore = (
       listTeamMembers: (teamId) =>
         teamMembers
           .list("organization.listTeamMembers", eq(teamMember.teamId, teamId))
-          .pipe(Effect.map(Arr.map(toTeamMember))),
+          .pipe(Effect.map(Array.map(toTeamMember))),
       listTeamsForMember: (organizationId, userId) =>
         Effect.gen(function* () {
           const label = "organization.listTeamsForMember";
           const memberships = yield* teamMembers.list(label, eq(teamMember.userId, userId));
           const teamIds = memberships.map((row) => row.teamId);
-          if (!Arr.isReadonlyArrayNonEmpty(teamIds)) return [];
+          if (!Array.isReadonlyArrayNonEmpty(teamIds)) return [];
           const rows = yield* teams.list(
             label,
             and(eq(team.organizationId, organizationId), inArray(team.id, [...teamIds])),
           );
+
           return rows.map(toTeam);
         }),
 
@@ -569,6 +580,7 @@ export const makeOrganizationStore = (
             "organization.upsertOrgRole.read",
             roleKey(value.organizationId, value.role),
           );
+
           return Option.match(stored, { onNone: () => value, onSome: toOrgRole });
         }),
       getOrgRole: (organizationId, role) =>
@@ -582,7 +594,7 @@ export const makeOrganizationStore = (
       listOrgRoles: (organizationId) =>
         orgRoles
           .list("organization.listOrgRoles", eq(orgRole.organizationId, organizationId))
-          .pipe(Effect.map(Arr.map(toOrgRole))),
+          .pipe(Effect.map(Array.map(toOrgRole))),
       deleteOrgRole: (organizationId, role) =>
         orgRoles.remove("organization.deleteOrgRole", roleKey(organizationId, role)),
     } satisfies Auth.Organization.OrganizationStoresImplementation;
@@ -655,11 +667,11 @@ export const makeOrganizationDomainStore = (
       listByOrganization: (organizationId) =>
         domains
           .list("organizationDomain.listByOrganization", eq(column.organizationId, organizationId))
-          .pipe(Effect.map(Arr.map(toDomain))),
+          .pipe(Effect.map(Array.map(toDomain))),
       listByDomain: (domain) =>
         domains
           .list("organizationDomain.listByDomain", eq(column.domain, domain))
-          .pipe(Effect.map(Arr.map(toDomain))),
+          .pipe(Effect.map(Array.map(toDomain))),
       update: (value) =>
         query("organizationDomain.update", (db) =>
           db.update(schema.table).set(values(value)).where(eq(column.id, value.id)).execute(),
@@ -691,6 +703,7 @@ export const makeOrganizationDomainStore = (
                 .execute(),
             ),
           );
+
           return matched > 0
             ? Option.map(yield* domains.one(label, eq(column.id, checked.id)), toDomain)
             : Option.none();

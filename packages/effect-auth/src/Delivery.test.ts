@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
@@ -44,7 +44,7 @@ const identifierStoreWith = (
   ...entries: Array<{ type: IdentifierType; value: string; verified?: boolean }>
 ) => {
   const records = MutableHashMap.empty<string, Identifier>();
-  Arr.forEach(entries, (entry) => {
+  Array.forEach(entries, (entry) => {
     const identifier = makeIdentifier({
       userId: "u1",
       type: entry.type,

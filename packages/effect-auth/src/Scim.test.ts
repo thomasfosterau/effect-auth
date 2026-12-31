@@ -8,7 +8,7 @@ import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -188,7 +188,9 @@ const makeStores = (
       }),
     listSessions: (userId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+        Array.fromIterable(MutableHashMap.values(sessions)).filter(
+          (value) => value.userId === userId,
+        ),
       ),
     revokeSessionById: () => Effect.succeed(false),
     revokeOtherSessions: () => Effect.void,
@@ -196,17 +198,20 @@ const makeStores = (
   };
 
   const orgStore: OrganizationStoresImplementation = {
-    createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
+    createMember: (member: Member) => Effect.sync(() => (members.push(member), member)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
     getMemberById: (memberId: string) =>
-      Effect.succeed(Arr.findFirst(members, (m) => m.id === memberId)),
+      Effect.succeed(Array.findFirst(members, (member) => member.id === memberId)),
     listMembersByOrganization: (organizationId: string) =>
       Effect.sync(() => {
         reads.fullMemberLists++;
-        return members.filter((m) => m.organizationId === organizationId);
+        return members.filter((member) => member.organizationId === organizationId);
       }),
     ...(options.pagedMembers === true && {
       listMembersByOrganizationPage: (
@@ -215,41 +220,43 @@ const makeStores = (
       ) =>
         Effect.succeed(
           members
-            .filter((m) => m.organizationId === organizationId)
+            .filter((member) => member.organizationId === organizationId)
             .slice(page.offset, page.offset + page.limit),
         ),
     }),
     countMembersByOrganization: (organizationId: string) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId).length),
-    createTeam: (t: Team) => Effect.sync(() => (MutableHashMap.set(teams, t.id, t), t)),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId).length),
+    createTeam: (team: Team) => Effect.sync(() => (MutableHashMap.set(teams, team.id, team), team)),
     getTeam: (teamId: string) => Effect.succeed(MutableHashMap.get(teams, teamId)),
-    updateTeam: (t: Team) =>
+    updateTeam: (team: Team) =>
       Effect.sync(() => {
-        if (!MutableHashMap.has(teams, t.id)) return Option.none();
-        MutableHashMap.set(teams, t.id, t);
-        return Option.fromNullishOr(t);
+        if (!MutableHashMap.has(teams, team.id)) return Option.none();
+        MutableHashMap.set(teams, team.id, team);
+        return Option.fromNullishOr(team);
       }),
     deleteTeam: (teamId: string) =>
       Effect.sync(() => {
         MutableHashMap.remove(teams, teamId);
-        const kept = teamMembers.filter((m) => m.teamId !== teamId);
+        const kept = teamMembers.filter((teamMember) => teamMember.teamId !== teamId);
         teamMembers.splice(0, teamMembers.length, ...kept);
       }),
     listTeams: (organizationId: string) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(teams)).filter(
-          (t) => t.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(teams)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     addTeamMember: (teamMember: TeamMember) =>
       Effect.sync(() => (teamMembers.push(teamMember), teamMember)),
     removeTeamMember: (teamId: string, userId: string) =>
       Effect.sync(() => {
-        const i = teamMembers.findIndex((m) => m.teamId === teamId && m.userId === userId);
-        if (i >= 0) teamMembers.splice(i, 1);
+        const index = teamMembers.findIndex(
+          (teamMember) => teamMember.teamId === teamId && teamMember.userId === userId,
+        );
+        if (index >= 0) teamMembers.splice(index, 1);
       }),
     listTeamMembers: (teamId: string) =>
-      Effect.succeed(teamMembers.filter((m) => m.teamId === teamId)),
+      Effect.succeed(teamMembers.filter((teamMember) => teamMember.teamId === teamId)),
     // Read when provisioning a member, to pick up the organization's own
     // `defaultRole`; tests that care seed `organizations`.
     getOrganizationById: (organizationId: string) =>
@@ -261,8 +268,8 @@ const makeStores = (
     deleteOrganization: unused,
     updateMember: (member: Member) =>
       Effect.sync(() => {
-        const i = members.findIndex((m) => m.id === member.id);
-        if (i >= 0) members[i] = member;
+        const index = members.findIndex((match) => match.id === member.id);
+        if (index >= 0) members[index] = member;
         return member;
       }),
     deleteMember: unused,
@@ -450,9 +457,9 @@ const makeFixture = async (
 ) => {
   const stores = makeStores(storeOptions);
   const service = await Effect.runPromise(Scim.make(config).pipe(Effect.provide(stores.layer)));
-  const a = await run(service.createConnection(ORG_A));
-  const b = await run(service.createConnection(ORG_B));
-  return { ...stores, service, run, a, b };
+  const first = await run(service.createConnection(ORG_A));
+  const second = await run(service.createConnection(ORG_B));
+  return { ...stores, service, run, a: first, b: second };
 };
 
 const ADA = { userName: "ada@acme.test", displayName: "Ada Lovelace", externalId: "okta-1" };
@@ -463,8 +470,8 @@ describe("ScimService — connections", () => {
       const fx = yield* Effect.promise(() => makeFixture());
 
       // The raw token is never persisted — only its digest.
-      const stored = Arr.fromIterable(MutableHashMap.values(fx.connectionRecords));
-      expect(stored.some((c) => c.tokenHash === fx.a.token)).toBe(false);
+      const stored = Array.fromIterable(MutableHashMap.values(fx.connectionRecords));
+      expect(stored.some((scimConnection) => scimConnection.tokenHash === fx.a.token)).toBe(false);
       expect(fx.a.token.length).toBeGreaterThan(20);
 
       const resolved = yield* Effect.promise(() => fx.run(fx.service.authenticate(fx.a.token)));
@@ -532,7 +539,7 @@ describe("ScimService — connections", () => {
     Effect.gen(function* () {
       const fx = yield* Effect.promise(() => makeFixture());
       const listed = yield* Effect.promise(() => fx.run(fx.service.listConnections(ORG_A)));
-      expect(listed.map((c) => c.id)).toEqual([fx.a.connection.id]);
+      expect(listed.map((scimConnection) => scimConnection.id)).toEqual([fx.a.connection.id]);
     }),
   );
 });
@@ -559,9 +566,9 @@ describe("ScimService — users", () => {
       expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
 
       // ...and the user is a member of the connection's organization, no other.
-      expect(fx.members.map((m) => ({ organizationId: m.organizationId, role: m.role }))).toEqual([
-        { organizationId: ORG_A, role: "member" },
-      ]);
+      expect(
+        fx.members.map((member) => ({ organizationId: member.organizationId, role: member.role })),
+      ).toEqual([{ organizationId: ORG_A, role: "member" }]);
     }),
   );
 
@@ -598,12 +605,12 @@ describe("ScimService — users", () => {
       );
       expect(resource.userName).toBe("ada@acme.test");
       expect(
-        Arr.sort(
-          resource.emails.map((e) => e.value),
+        Array.sort(
+          resource.emails.map((email) => email.value),
           Order.String,
         ),
       ).toEqual(["ada.l@acme.test", "ada@acme.test"]);
-      expect(resource.emails.filter((e) => e.primary === true)).toHaveLength(1);
+      expect(resource.emails.filter((email) => email.primary === true)).toHaveLength(1);
       // The store was handed the userName, and only it, to create the user
       // with; the extra address is claimed afterwards.
       expect(fx.createdWith).toEqual([
@@ -724,7 +731,7 @@ describe("ScimService — users", () => {
 
   it("resolves userName eq through the identifier and the membership, reading one user", async () => {
     const fx = await makeFixture();
-    await Arr.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
+    await Array.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
       await previous;
       await fx.run(fx.service.createUser(fx.a.connection, { userName: `${name}@acme.test` }));
     });
@@ -738,7 +745,7 @@ describe("ScimService — users", () => {
     const found = await fx.run(
       fx.service.listUsers(fx.a.connection, { filter: 'userName eq "b@acme.test"' }),
     );
-    expect(found.resources.map((r) => r.userName)).toEqual(["b@acme.test"]);
+    expect(found.resources.map((resource) => resource.userName)).toEqual(["b@acme.test"]);
     expect(fx.reads).toEqual({ users: 1, fullMemberLists: 0 });
 
     // Another organization's user is not found, however the address is spelled.
@@ -770,7 +777,7 @@ describe("ScimService — users", () => {
 
   it("pages an unfiltered list at the store, reading only the page's users", async () => {
     const fx = await makeFixture({ maxPageSize: 2 }, { pagedMembers: true });
-    await Arr.reduce(["a", "b", "c", "d", "e"], Promise.resolve(), async (previous, name) => {
+    await Array.reduce(["a", "b", "c", "d", "e"], Promise.resolve(), async (previous, name) => {
       await previous;
       await fx.run(fx.service.createUser(fx.a.connection, { userName: `${name}@acme.test` }));
     });
@@ -780,7 +787,10 @@ describe("ScimService — users", () => {
     const page = await fx.run(fx.service.listUsers(fx.a.connection, { startIndex: 3, count: 50 }));
     expect(page.totalResults).toBe(5);
     expect(page.startIndex).toBe(3);
-    expect(page.resources.map((r) => r.userName)).toEqual(["c@acme.test", "d@acme.test"]);
+    expect(page.resources.map((resource) => resource.userName)).toEqual([
+      "c@acme.test",
+      "d@acme.test",
+    ]);
     expect(fx.reads).toEqual({ users: 2, fullMemberLists: 0 });
   });
 
@@ -788,7 +798,7 @@ describe("ScimService — users", () => {
     const fx = await makeFixture();
     await fx.run(fx.service.createUser(fx.a.connection, ADA));
 
-    await Arr.reduce(
+    await Array.reduce(
       ['displayName eq "Ada"', 'userName co "ada"', "userName pr"],
       Promise.resolve(),
       async (previous, filter) => {
@@ -803,7 +813,7 @@ describe("ScimService — users", () => {
 
   it("paginates with a 1-based startIndex and a capped count", async () => {
     const fx = await makeFixture({ maxPageSize: 2 });
-    await Arr.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
+    await Array.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
       await previous;
       await fx.run(fx.service.createUser(fx.a.connection, { userName: `${name}@acme.test` }));
     });
@@ -812,10 +822,13 @@ describe("ScimService — users", () => {
     expect(first.totalResults).toBe(3);
     expect(first.startIndex).toBe(1);
     expect(first.itemsPerPage).toBe(2);
-    expect(first.resources.map((r) => r.userName)).toEqual(["a@acme.test", "b@acme.test"]);
+    expect(first.resources.map((resource) => resource.userName)).toEqual([
+      "a@acme.test",
+      "b@acme.test",
+    ]);
 
     const second = await fx.run(fx.service.listUsers(fx.a.connection, { startIndex: 3, count: 2 }));
-    expect(second.resources.map((r) => r.userName)).toEqual(["c@acme.test"]);
+    expect(second.resources.map((resource) => resource.userName)).toEqual(["c@acme.test"]);
     expect(second.itemsPerPage).toBe(1);
 
     // A page larger than the maximum is clamped, not honoured.
@@ -900,7 +913,7 @@ describe("ScimService — users", () => {
       // A rename repoints userName and unclaims the address it left behind, so
       // the old handle is free and the new one is the primary.
       expect(patched.userName).toBe("ada.lovelace@acme.test");
-      expect(patched.emails.map((e) => e.value)).toEqual(["ada.lovelace@acme.test"]);
+      expect(patched.emails.map((email) => email.value)).toEqual(["ada.lovelace@acme.test"]);
       expect(
         Option.isNone(
           yield* Effect.promise(() => fx.run(fx.identifiers.getByValue("email", "ada@acme.test"))),
@@ -934,7 +947,7 @@ describe("ScimService — users", () => {
           fx.run(fx.service.getUser(fx.a.connection, ada.id)),
         );
         expect(after.userName).toBe("ada@acme.test");
-        expect(after.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+        expect(after.emails.map((email) => email.value)).toEqual(["ada@acme.test"]);
       }),
   );
 
@@ -961,8 +974,8 @@ describe("ScimService — users", () => {
       // "primary" (earliest verified) email and userName would silently regress.
       expect(patched.userName).toBe("ada.new@acme.test");
       expect(
-        Arr.sort(
-          patched.emails.map((e) => e.value),
+        Array.sort(
+          patched.emails.map((email) => email.value),
           Order.String,
         ),
       ).toEqual(["ada.new@acme.test", "ada.old@acme.test"]);
@@ -982,8 +995,8 @@ describe("ScimService — users", () => {
         ),
       );
       expect(
-        Arr.sort(
-          added.emails.map((e) => e.value),
+        Array.sort(
+          added.emails.map((email) => email.value),
           Order.String,
         ),
       ).toEqual(["ada.work@acme.test", "ada@acme.test"]);
@@ -995,13 +1008,13 @@ describe("ScimService — users", () => {
           ]),
         ),
       );
-      expect(removed.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+      expect(removed.emails.map((email) => email.value)).toEqual(["ada@acme.test"]);
 
       // A blanket remove still cannot strip the handle the resource is keyed by.
       const blanket = yield* Effect.promise(() =>
         fx.run(fx.service.patchUser(fx.a.connection, ada.id, [{ op: "remove", path: "emails" }])),
       );
-      expect(blanket.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+      expect(blanket.emails.map((email) => email.value)).toEqual(["ada@acme.test"]);
     }),
   );
 
@@ -1020,8 +1033,8 @@ describe("ScimService — users", () => {
         Effect.promise(() =>
           fx.run(
             Effect.map(fx.service.patchUser(fx.a.connection, ada.id, [operation]), (user) =>
-              Arr.sort(
-                user.emails.map((e) => e.value),
+              Array.sort(
+                user.emails.map((email) => email.value),
                 Order.String,
               ),
             ),
@@ -1049,8 +1062,8 @@ describe("ScimService — users", () => {
         Effect.promise(() =>
           fx.run(
             Effect.map(fx.service.patchUser(fx.a.connection, ada.id, [operation]), (user) =>
-              Arr.sort(
-                user.emails.map((e) => e.value),
+              Array.sort(
+                user.emails.map((email) => email.value),
                 Order.String,
               ),
             ),
@@ -1184,8 +1197,8 @@ describe("ScimService — users", () => {
       );
       expect(profileOnly.displayName).toBe("Ada L.");
       expect(
-        Arr.sort(
-          profileOnly.emails.map((e) => e.value),
+        Array.sort(
+          profileOnly.emails.map((email) => email.value),
           Order.String,
         ),
       ).toEqual(["ada.alt@acme.test", "ada@acme.test"]);
@@ -1202,7 +1215,7 @@ describe("ScimService — users", () => {
           }),
         ),
       );
-      expect(authoritative.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+      expect(authoritative.emails.map((email) => email.value)).toEqual(["ada@acme.test"]);
       expect(authoritative.active).toBe(false);
       expect(
         Option.isNone(
@@ -1289,11 +1302,11 @@ describe("ScimService — groups", () => {
 
       expect(group.displayName).toBe("Engineering");
       expect(
-        Arr.sort(
-          group.members.map((m) => m.value),
+        Array.sort(
+          group.members.map((member) => member.value),
           Order.String,
         ),
-      ).toEqual(Arr.sort([ada.id, grace.id], Order.String));
+      ).toEqual(Array.sort([ada.id, grace.id], Order.String));
       expect(Option.getOrUndefined(MutableHashMap.get(fx.teams, group.id))?.organizationId).toBe(
         ORG_A,
       );
@@ -1385,7 +1398,7 @@ describe("ScimService — groups", () => {
           ]),
         ),
       );
-      expect(removed.members.map((m) => m.value)).toEqual([grace.id]);
+      expect(removed.members.map((member) => member.value)).toEqual([grace.id]);
     }),
   );
 
@@ -1417,12 +1430,12 @@ describe("ScimService — groups", () => {
         { concurrency: 1 },
       );
       expect(errors.map((err) => err instanceof ScimError && err.scimType)).toEqual(
-        Arr.replicate("invalidValue", 4),
+        Array.replicate("invalidValue", 4),
       );
       const read = yield* Effect.promise(() =>
         fx.run(fx.service.getGroup(fx.a.connection, group.id)),
       );
-      expect(read.members.map((m) => m.value)).toEqual([ada.id]);
+      expect(read.members.map((member) => member.value)).toEqual([ada.id]);
 
       // No value at all still clears the membership.
       const cleared = yield* Effect.promise(() =>
@@ -1455,7 +1468,7 @@ describe("ScimService — groups", () => {
         ),
       );
       expect(patched.displayName).toBe("Platform");
-      expect(patched.members.map((m) => m.value)).toEqual([ada.id]);
+      expect(patched.members.map((member) => member.value)).toEqual([ada.id]);
 
       // PUT is authoritative about membership too.
       const replaced = yield* Effect.promise(() =>
@@ -1500,13 +1513,13 @@ describe("ScimService — groups", () => {
       const caseless = yield* Effect.promise(() =>
         fx.run(fx.service.listGroups(fx.a.connection, { filter: 'displayName eq "engineering"' })),
       );
-      expect(caseless.resources.map((g) => g.id)).toEqual([engineering.id]);
+      expect(caseless.resources.map((resource) => resource.id)).toEqual([engineering.id]);
 
       const page = yield* Effect.promise(() =>
         fx.run(fx.service.listGroups(fx.a.connection, { startIndex: 2, count: 1 })),
       );
       expect(page).toMatchObject({ totalResults: 2, startIndex: 2, itemsPerPage: 1 });
-      expect(page.resources.map((g) => g.displayName)).toEqual(["Design"]);
+      expect(page.resources.map((resource) => resource.displayName)).toEqual(["Design"]);
 
       const badFilter = yield* Effect.promise(() =>
         fx.run(Effect.flip(fx.service.listGroups(fx.a.connection, { filter: 'members eq "x"' }))),
@@ -1517,7 +1530,7 @@ describe("ScimService — groups", () => {
       yield* Effect.promise(() => fx.run(fx.service.deleteGroup(fx.a.connection, engineering.id)));
       expect(MutableHashMap.has(fx.teams, engineering.id)).toBe(false);
       // Deleting a team is not deprovisioning: the user keeps their membership.
-      expect(fx.members.some((m) => m.userId === ada.id)).toBe(true);
+      expect(fx.members.some((member) => member.userId === ada.id)).toBe(true);
       expect(MutableHashMap.has(fx.usersById, ada.id)).toBe(true);
     }),
   );
@@ -1549,6 +1562,7 @@ describe("Scim filter properties", () => {
       Effect.gen(function* () {
         const fx = yield* Effect.fromOption(fixture);
         const result = yield* Effect.result(fx.service.listGroups(fx.a.connection, { filter }));
+
         return Result.match(result, {
           onSuccess: () => true,
           onFailure: (error) => {
@@ -1617,8 +1631,8 @@ describe("ScimService — deactivation revokes access", () => {
 
       yield* service.deactivateUser(connection, ada.id);
 
-      expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual([`key-${grace.id}`]);
-      expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual([`token-${grace.id}`]);
+      expect(Array.fromIterable(MutableHashMap.keys(keys))).toEqual([`key-${grace.id}`]);
+      expect(Array.fromIterable(MutableHashMap.keys(tokens))).toEqual([`token-${grace.id}`]);
       expect(Option.isNone(yield* consentStore.get(ada.id, "client"))).toBe(true);
       expect(Option.isNone(yield* consentStore.get(grace.id, "client"))).toBe(false);
     }),
@@ -1887,7 +1901,7 @@ describe("HTTP SCIM endpoints", () => {
       expect(conflict.scimType).toBe("uniqueness");
       // The body is RFC 7644 §3.12 verbatim — no repo-specific members.
       expect(
-        Arr.sort(
+        Array.sort(
           Struct.keys(yield* Schema.decodeUnknownEffect(JsonFields)(conflictJson)),
           Order.String,
         ),
@@ -1979,7 +1993,7 @@ describe("HTTP SCIM endpoints", () => {
           }),
         ),
       );
-      expect(patchedGroup.members.map((m) => m.value)).toEqual([user.id]);
+      expect(patchedGroup.members.map((member) => member.value)).toEqual([user.id]);
       expect(patchedGroup.meta.resourceType).toBe("Group");
 
       // 8. DELETE is a soft disable; the account is still readable.
@@ -2061,7 +2075,7 @@ describe("HTTP SCIM endpoints", () => {
 
   it("paginates over the wire", async () => {
     const fx = await makeHttpFixture();
-    await Arr.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
+    await Array.reduce(["a", "b", "c"], Promise.resolve(), async (previous, name) => {
       await previous;
       await fx.handler(
         scimReq("POST", "/Users", { token: fx.token, body: { userName: `${name}@acme.test` } }),
@@ -2075,7 +2089,10 @@ describe("HTTP SCIM endpoints", () => {
     expect(body.totalResults).toBe(3);
     expect(body.startIndex).toBe(2);
     expect(body.itemsPerPage).toBe(2);
-    expect(body.Resources.map((r) => r.userName)).toEqual(["b@acme.test", "c@acme.test"]);
+    expect(body.Resources.map((resource) => resource.userName)).toEqual([
+      "b@acme.test",
+      "c@acme.test",
+    ]);
   });
 
   it.effect("replaces a user with PUT", () =>
@@ -2186,8 +2203,11 @@ describe("HTTP SCIM endpoints", () => {
         ),
       );
       expect(typesBody.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:ListResponse"]);
-      expect(typesBody.Resources.map((r) => r.id)).toEqual(["User", "Group"]);
-      expect(typesBody.Resources.map((r) => r.endpoint)).toEqual(["/Users", "/Groups"]);
+      expect(typesBody.Resources.map((resource) => resource.id)).toEqual(["User", "Group"]);
+      expect(typesBody.Resources.map((resource) => resource.endpoint)).toEqual([
+        "/Users",
+        "/Groups",
+      ]);
 
       const schemas = yield* Effect.promise(() => fx.handler(scimReq("GET", "/Schemas")));
       expect(schemas.status).toBe(200);
@@ -2202,11 +2222,13 @@ describe("HTTP SCIM endpoints", () => {
           ),
         ),
       );
-      expect(schemasBody.Resources.map((r) => r.id)).toEqual([
+      expect(schemasBody.Resources.map((resource) => resource.id)).toEqual([
         "urn:ietf:params:scim:schemas:core:2.0:User",
         "urn:ietf:params:scim:schemas:core:2.0:Group",
       ]);
-      expect(schemasBody.Resources[0]?.attributes.map((a) => a.name)).toContain("userName");
+      expect(schemasBody.Resources[0]?.attributes.map((attribute) => attribute.name)).toContain(
+        "userName",
+      );
     }),
   );
 });
@@ -2216,7 +2238,7 @@ const userOf = (fx: Awaited<ReturnType<typeof makeFixture>>, id: string) =>
 
 /** The live sessions of `userId`. */
 const sessionsOf = (fx: Awaited<ReturnType<typeof makeFixture>>, userId: string) =>
-  Arr.fromIterable(MutableHashMap.values(fx.sessions)).filter((s) => s.userId === userId);
+  Array.fromIterable(MutableHashMap.values(fx.sessions)).filter((value) => value.userId === userId);
 
 const failure = async <A, E>(
   fx: Awaited<ReturnType<typeof makeFixture>>,
@@ -2229,7 +2251,9 @@ const failure = async <A, E>(
 
 /** Make a member of organization A one of its owners. */
 const promote = (fx: Awaited<ReturnType<typeof makeFixture>>, userId: string) => {
-  const index = fx.members.findIndex((m) => m.organizationId === ORG_A && m.userId === userId);
+  const index = fx.members.findIndex(
+    (match) => match.organizationId === ORG_A && match.userId === userId,
+  );
   const [member] = fx.members.slice(index, index + 1);
   assert(member !== undefined);
   fx.members.splice(index, 1, { ...member, role: "owner" });
@@ -2337,7 +2361,7 @@ describe("ScimService — managed users", () => {
       );
       expect(
         refusals.map((err) => (err instanceof ScimError ? [err.status, err.scimType] : err)),
-      ).toEqual(Arr.replicate([400, "mutability"], 5));
+      ).toEqual(Array.replicate([400, "mutability"], 5));
       const changed = yield* Effect.promise(() =>
         failure(
           fx,
@@ -2360,7 +2384,7 @@ describe("ScimService — managed users", () => {
       fx.seedOrganization(ORG_A, "viewer");
       yield* Effect.promise(() => fx.run(fx.sessionManager.createSession(eve)));
       const membership = () =>
-        fx.members.find((m) => m.organizationId === ORG_A && m.userId === eve);
+        fx.members.find((member) => member.organizationId === ORG_A && member.userId === eve);
 
       const patched = yield* Effect.promise(() =>
         fx.run(
@@ -2411,7 +2435,7 @@ describe("ScimService — managed users", () => {
         promote(fx, ada.id);
         yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, ada.id)));
 
-        const statusOf = () => fx.members.find((m) => m.userId === eve)?.status;
+        const statusOf = () => fx.members.find((member) => member.userId === eve)?.status;
         const refused = yield* Effect.promise(() =>
           failure(fx, fx.service.deactivateUser(fx.a.connection, eve)),
         );
@@ -2469,7 +2493,7 @@ describe("ScimService — managed users", () => {
 
       yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.b.connection, ada.id)));
       expect(userOf(fx, ada.id)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
-      expect(fx.members.find((m) => m.id === "m-b")?.status).toBe("inactive");
+      expect(fx.members.find((member) => member.id === "m-b")?.status).toBe("inactive");
     }),
   );
 
@@ -2582,7 +2606,7 @@ describe("ScimService — managed users", () => {
         expect(sessionsOf(fx, squatter)).toEqual([]);
         const held = yield* Effect.promise(() => fx.run(fx.identifiers.listByUser(squatter)));
         expect(
-          Arr.sort(
+          Array.sort(
             held.map(({ value, verified }) => `${value}:${verified}`),
             Order.String,
           ),
@@ -2593,7 +2617,7 @@ describe("ScimService — managed users", () => {
         expect(ManagedUser.provisionedBy(user)).toEqual(
           Option.some({ kind: "scim", connectionId: fx.a.connection.id, organizationId: ORG_A }),
         );
-        expect(fx.members.filter((m) => m.userId === squatter)).toMatchObject([
+        expect(fx.members.filter((member) => member.userId === squatter)).toMatchObject([
           { organizationId: ORG_A, status: "active" },
         ]);
       }),
@@ -2607,7 +2631,7 @@ describe("ScimService — managed users", () => {
           failure(fx, fx.service.createUser(fx.a.connection, ADA)),
         );
         expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
-        expect(fx.members.filter((m) => m.userId === owner)).toHaveLength(1);
+        expect(fx.members.filter((member) => member.userId === owner)).toHaveLength(1);
       }),
     );
 
@@ -2621,7 +2645,7 @@ describe("ScimService — managed users", () => {
         expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
         expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
         expect(sessionsOf(fx, squatter)).toHaveLength(1);
-        expect(fx.members.filter((m) => m.userId === squatter)).toEqual([]);
+        expect(fx.members.filter((member) => member.userId === squatter)).toEqual([]);
       }),
     );
 
@@ -2669,6 +2693,7 @@ describe("mutated SCIM requests", () => {
           );
         const createdBy = Effect.fn("createdBy")(function* (token: string, userName: string) {
           const response = yield* send("POST", "/Users", { ...ADA, userName }, token);
+
           expect(response.status).toBe(201);
           return (yield* Effect.promise(() => jsonBody(response, CreatedBody))).id;
         });
@@ -2682,11 +2707,12 @@ describe("mutated SCIM requests", () => {
         const group = yield* Effect.promise(() => jsonBody(groupResponse, CreatedBody));
         const readBob = Effect.flatMap(
           send("GET", `/Users/${bob}`, undefined, fx.otherToken),
-          (r) => Effect.promise(() => r.text()),
+          (response) => Effect.promise(() => response.text()),
         );
         const before = yield* readBob;
         const contained = Effect.fn("contained")(function* (response: Response) {
           const text = yield* Effect.promise(() => response.text());
+
           const disclosed = response.ok && text.includes(bob);
           return response.status < 500 && !disclosed && (yield* readBob) === before;
         });

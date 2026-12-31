@@ -10,7 +10,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { type ApiKey, type ApiKeyConfig, ApiKeyService, ApiKeyStore } from "../ApiKey.ts";
 import { Hooks } from "../Hooks.ts";
 import { layerMemoryKeyValueStore, RateLimitStoreKV } from "../KeyValueStores.ts";
@@ -93,7 +93,7 @@ export const sessionServiceLayer = (
   const stores = Layer.unwrap(
     Effect.sync(() => {
       const table = memoryUserTable();
-      Arr.forEach(Arr.fromIterable(options.users), (user) => {
+      Array.forEach(Array.fromIterable(options.users), (user) => {
         MutableHashMap.set(table.users, user.id, user);
       });
       return Layer.mergeAll(
@@ -168,11 +168,11 @@ export const apiKeyServiceLayer = (
   const store = Layer.unwrap(
     Effect.sync(() => {
       const keys = MutableHashMap.empty<string, ApiKey>();
-      Arr.forEach(Arr.fromIterable(options.keys ?? []), (key) => {
+      Array.forEach(Array.fromIterable(options.keys ?? []), (key) => {
         MutableHashMap.set(keys, key.id, key);
       });
       const table = memoryUserTable();
-      Arr.forEach(Arr.fromIterable(options.users ?? []), (user) => {
+      Array.forEach(Array.fromIterable(options.users ?? []), (user) => {
         MutableHashMap.set(table.users, user.id, user);
       });
       return Layer.merge(

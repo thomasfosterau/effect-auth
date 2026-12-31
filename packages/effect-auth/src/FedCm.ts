@@ -6,7 +6,7 @@
  *
  * @module fed-cm
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -175,11 +175,11 @@ const CODES = {
 /** What makes the providers ambiguous or unusable, if anything. */
 const configProblem = (providers: ReadonlyArray<FedCmProvider>): Option.Option<string> => {
   const distinct = (key: "id" | "configUrl") =>
-    Arr.dedupe(providers.map((provider) => provider[key])).length === providers.length;
+    Array.dedupe(providers.map((provider) => provider[key])).length === providers.length;
   if (!distinct("id")) return Option.some("Two FedCM providers have the same id");
   if (!distinct("configUrl")) return Option.some("Two FedCM providers have the same configUrl");
   return Option.map(
-    Arr.findFirst(providers, ({ configUrl }) => !configUrl.startsWith("https://")),
+    Array.findFirst(providers, ({ configUrl }) => !configUrl.startsWith("https://")),
     ({ id }) => `The configUrl of FedCM provider "${id}" must be https`,
   );
 };
@@ -218,7 +218,7 @@ export const make = (
       providers,
       createNonce: Effect.withSpan(createNonce, "FedCmService.createNonce"),
       signIn: Effect.fn("FedCmService.signIn")(function* ({ nonce, provider, token }) {
-        const issuer = Arr.findFirst(providers, ({ id }) => id === provider);
+        const issuer = Array.findFirst(providers, ({ id }) => id === provider);
         if (Option.isNone(issuer)) {
           return yield* new FedCmError({
             code: ErrorCode.FEDCM_PROVIDER_UNKNOWN,

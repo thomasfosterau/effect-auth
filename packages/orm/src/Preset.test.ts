@@ -33,6 +33,7 @@ const makeUser = (email: string) =>
     yield* identifiers.create(
       Auth.Identifier.makeIdentifier({ userId: user.id, type: "email", value: email, now: at(1) }),
     );
+
     return user;
   });
 
@@ -41,7 +42,7 @@ const makeUser = (email: string) =>
 const freshDatabase = { timeout: 30_000 };
 
 const ids = (result: { readonly users: ReadonlyArray<{ readonly id: string }> }) =>
-  result.users.map((u) => u.id);
+  result.users.map((user) => user.id);
 
 // Integration level: the store over each engine's database, fresh per case.
 engines.forEach(({ label, tables, database }) => {
@@ -103,104 +104,104 @@ engines.forEach(({ label, tables, database }) => {
 const now = 1_000_000_000_000;
 const past = at(now - 1);
 const future = at(now + 60_000);
-const expiry = (i: number) => (i === 0 ? past : future);
+const expiry = (index: number) => (index === 0 ? past : future);
 
 /** One expired and one live row in every table the sweep covers. */
 const seed = Effect.fn("seed")(function* () {
   const query = queryRunner(yield* OrmDatabase);
-  const t = Portable.tables;
+  const tables = Portable.tables;
   yield* query("seed", (db) =>
     Effect.all(
       [
-        db.insert(t.sessions).values(
-          ["s-old", "s-new"].map((id, i) => ({
+        db.insert(tables.sessions).values(
+          ["s-old", "s-new"].map((id, index) => ({
             id,
             userId: "u",
             createdAt: at(1),
             lastActivityAt: at(1),
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.oauthStates).values(
-          ["o-old", "o-new"].map((state, i) => ({
+        db.insert(tables.oauthStates).values(
+          ["o-old", "o-new"].map((state, index) => ({
             state,
             provider: "github",
             createdAt: at(1),
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.webauthnChallenges).values(
-          ["c-old", "c-new"].map((challenge, i) => ({
+        db.insert(tables.webauthnChallenges).values(
+          ["c-old", "c-new"].map((challenge, index) => ({
             challenge,
             ceremony: "registration",
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.pendingMultiFactor).values(
-          ["p-old", "p-new"].map((token, i) => ({
+        db.insert(tables.pendingMultiFactor).values(
+          ["p-old", "p-new"].map((token, index) => ({
             token,
             userId: "u",
             createdAt: at(1),
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.tokens).values(
+        db.insert(tables.tokens).values(
           ["email-verification", "password-reset"].flatMap((purpose) =>
-            ["old", "new"].map((age, i) => ({
+            ["old", "new"].map((age, index) => ({
               token: `${purpose}-${age}`,
               purpose,
               userId: "u",
               email: "a@example.com",
               createdAt: at(1),
-              expiresAt: expiry(i),
+              expiresAt: expiry(index),
             })),
           ),
         ),
-        db.insert(t.magicLinks).values(
-          ["m-old", "m-new"].map((token, i) => ({
+        db.insert(tables.magicLinks).values(
+          ["m-old", "m-new"].map((token, index) => ({
             token,
             email: "a@example.com",
             createdAt: at(1),
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.emailOtps).values(
-          ["sign-in", "verify"].map((purpose, i) => ({
+        db.insert(tables.emailOtps).values(
+          ["sign-in", "verify"].map((purpose, index) => ({
             email: "a@example.com",
             purpose,
             otpHash: "hash",
             attempts: 0,
             createdAt: at(1),
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
-        db.insert(t.emailOtpFailures).values(
-          ["sign-in", "verify"].map((purpose, i) => ({
+        db.insert(tables.emailOtpFailures).values(
+          ["sign-in", "verify"].map((purpose, index) => ({
             email: "a@example.com",
             purpose,
             failures: 1,
             // Just past the 25-hour retention, and just inside it.
-            lastFailureAt: at(now - 25 * 3_600_000 + (i === 0 ? -1 : 1)),
+            lastFailureAt: at(now - 25 * 3_600_000 + (index === 0 ? -1 : 1)),
           })),
         ),
-        db.insert(t.rateLimits).values([
+        db.insert(tables.rateLimits).values([
           { key: "r-spent", count: 1, resetAt: at(now) },
           { key: "r-open", count: 1, resetAt: future },
           { key: "r-blocked", count: 1, resetAt: past, blockedUntil: future },
         ]),
-        db.insert(t.accountLockouts).values([
+        db.insert(tables.accountLockouts).values([
           { key: "l-ended", failures: 5, lockedUntil: now, lastAttemptAt: now - 1 },
           { key: "l-locked", failures: 5, lockedUntil: now + 1, lastAttemptAt: now - 1 },
           { key: "l-idle", failures: 1, lastAttemptAt: now - 86_400_001 },
           { key: "l-recent", failures: 1, lastAttemptAt: now - 1 },
           { key: "l-unstamped", failures: 1 },
         ]),
-        db.insert(t.ssfReceivedSets).values(
-          ["j-old", "j-new"].map((jti, i) => ({
+        db.insert(tables.ssfReceivedSets).values(
+          ["j-old", "j-new"].map((jti, index) => ({
             issuer: "https://idp.example",
             jti,
             digest: "digest",
-            expiresAt: expiry(i),
+            expiresAt: expiry(index),
           })),
         ),
       ],

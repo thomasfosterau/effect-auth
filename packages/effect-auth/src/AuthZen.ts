@@ -40,7 +40,7 @@
  * @see https://openid.net/specs/authorization-api-1_0-final.html
  * @since 0.20.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -50,12 +50,12 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import type * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as Stream from "effect/Stream";
 import {
   type HttpClient,
@@ -302,7 +302,7 @@ const parseIdentifier = (identifier: string): Option.Option<URL> =>
     (url) =>
       url.protocol === "https:" &&
       identifier === (url.pathname === "/" ? url.origin : url.origin + url.pathname) &&
-      !Str.endsWith("/")(identifier),
+      !String.endsWith("/")(identifier),
   );
 
 /** The path `path` is served at beneath a PDP's identifier. */
@@ -423,11 +423,11 @@ export class AuthZenPdp extends Context.Service<
 
 /** Whether every `__entity` in a value is a well-formed reference; a stray one would read as an entity. */
 const entitiesWellFormed = (value: Entity.AttributeValue): boolean => {
-  if (Array.isArray(value)) return value.every(entitiesWellFormed);
-  if (!P.isObject(value)) return true;
+  if (globalThis.Array.isArray(value)) return value.every(entitiesWellFormed);
+  if (!Predicate.isObject(value)) return true;
   return Object.hasOwn(value, "__entity")
     ? isEntityValue(value)
-    : R.values<string, Entity.AttributeValue>(value).every(entitiesWellFormed);
+    : Record.values<string, Entity.AttributeValue>(value).every(entitiesWellFormed);
 };
 
 const isEntityValue = Schema.is(Entity.EntityValue);
@@ -452,12 +452,12 @@ const accept = (
 ): Effect.Effect<Readonly<Record<string, Entity.AttributeValue>>, AuthZenRequestError> =>
   Effect.map(
     Effect.forEach(
-      R.toEntries(properties),
+      Record.toEntries(properties),
       ([name, value]) => {
         if (!suppliable.includes(name)) {
           return Effect.fail(notAccepted(`${what} "${name}" may not be supplied by the caller`));
         }
-        const wellTyped = Option.match(R.get(fields, name), {
+        const wellTyped = Option.match(Record.get(fields, name), {
           onNone: () => true,
           onSome: (field) => Schema.is(Schema.toEncoded(field))(value),
         });
@@ -467,7 +467,7 @@ const accept = (
       },
       { concurrency: 1 },
     ),
-    R.fromEntries,
+    Record.fromEntries,
   );
 
 const configError = (message: string) => new AuthZenConfigError({ message });
@@ -484,7 +484,7 @@ const validate = (options: PdpOptions): Effect.Effect<URL, AuthZenConfigError> =
     if (!Number.isInteger(maxEvaluations) || maxEvaluations < 1) {
       return yield* configError("maxEvaluations must be a positive integer");
     }
-    const undeclared = Arr.flatMap(R.toEntries(model?.entities ?? {}), ([type, decl]) => {
+    const undeclared = Array.flatMap(Record.toEntries(model?.entities ?? {}), ([type, decl]) => {
       const fields = decl.attributes?.fields;
       return fields === undefined
         ? []
@@ -492,29 +492,36 @@ const validate = (options: PdpOptions): Effect.Effect<URL, AuthZenConfigError> =
             .filter((name) => !Object.hasOwn(fields, name))
             .map((name) => `${type}.${name}`);
     });
-    if (Arr.isReadonlyArrayNonEmpty(undeclared)) {
+    if (Array.isReadonlyArrayNonEmpty(undeclared)) {
       return yield* configError(
-        `callerSuppliable names undeclared attributes: ${Arr.join(undeclared, ", ")}`,
+        `callerSuppliable names undeclared attributes: ${Array.join(undeclared, ", ")}`,
       );
     }
-    const reserved = Arr.intersection(model?.callerSuppliableContext ?? [], RESERVED_CONTEXT_KEYS);
-    if (Arr.isReadonlyArrayNonEmpty(reserved)) {
+    const reserved = Array.intersection(
+      model?.callerSuppliableContext ?? [],
+      RESERVED_CONTEXT_KEYS,
+    );
+    if (Array.isReadonlyArrayNonEmpty(reserved)) {
       return yield* configError(
-        `callerSuppliableContext names keys only the authorizer sets: ${Arr.join(reserved, ", ")}`,
+        `callerSuppliableContext names keys only the authorizer sets: ${Array.join(reserved, ", ")}`,
       );
     }
     const unbound = search.filter(({ binding, idAttribute }) => {
-      const kind = R.get(binding.attributes, idAttribute);
-      return !Option.exists(kind, (is) => is === "Text" || (P.isObject(is) && "entity" in is));
+      const kind = Record.get(binding.attributes, idAttribute);
+      return !Option.exists(
+        kind,
+        (is) => is === "Text" || (Predicate.isObject(is) && "entity" in is),
+      );
     });
-    if (Arr.isReadonlyArrayNonEmpty(unbound)) {
+    if (Array.isReadonlyArrayNonEmpty(unbound)) {
       return yield* configError(
-        `search needs a bound text or entity idAttribute for: ${Arr.join(
-          Arr.map(unbound, ({ binding }) => binding.resourceType),
+        `search needs a bound text or entity idAttribute for: ${Array.join(
+          Array.map(unbound, ({ binding }) => binding.resourceType),
           ", ",
         )}`,
       );
     }
+
     return identifier.value;
   });
 
@@ -528,16 +535,16 @@ const namedIds = (
 ): Option.Option<ReadonlyArray<string>> =>
   Match.valueTags(predicate, {
     Eq: ({ attribute, value }) =>
-      attribute === idAttribute && P.isString(value.value)
+      attribute === idAttribute && Predicate.isString(value.value)
         ? Option.some<ReadonlyArray<string>>([value.value])
         : Option.none(),
     Or: ({ predicates }) =>
       Option.map(
-        Option.all(Arr.map(predicates, (inner) => namedIds(inner, idAttribute))),
-        Arr.flatten,
+        Option.all(Array.map(predicates, (inner) => namedIds(inner, idAttribute))),
+        Array.flatten,
       ),
     And: ({ predicates }) =>
-      Arr.head(Arr.getSomes(Arr.map(predicates, (inner) => namedIds(inner, idAttribute)))),
+      Array.head(Array.getSomes(Array.map(predicates, (inner) => namedIds(inner, idAttribute)))),
     Not: () => Option.none(),
     Compare: () => Option.none(),
     IsNull: () => Option.none(),
@@ -584,7 +591,7 @@ const makePdp = (options: PdpOptions) =>
       slot: "subject" | "resource",
       entity: { readonly type: string; readonly id: string; readonly properties?: Properties },
     ) => {
-      const decl = Option.getOrUndefined(R.get(model?.entities ?? {}, entity.type));
+      const decl = Option.getOrUndefined(Record.get(model?.entities ?? {}, entity.type));
       return Effect.map(
         accept(
           `${slot} property`,
@@ -601,7 +608,7 @@ const makePdp = (options: PdpOptions) =>
         accept(
           "action property",
           action.properties,
-          Option.getOrUndefined(R.get(model?.actions ?? {}, action.name))?.callerSuppliable,
+          Option.getOrUndefined(Record.get(model?.actions ?? {}, action.name))?.callerSuppliable,
         ),
         (attributes) => Entity.entity(Entity.ref("Action", action.name), { attributes }),
       );
@@ -623,6 +630,7 @@ const makePdp = (options: PdpOptions) =>
         }),
         { supplied: [principal, action, resource] },
       );
+
       return {
         decision: decision.allowed,
         context: {
@@ -649,7 +657,7 @@ const makePdp = (options: PdpOptions) =>
         policy_decision_point: policyDecisionPoint,
         access_evaluation_endpoint: `${policyDecisionPoint}/access/v1/evaluation`,
         access_evaluations_endpoint: `${policyDecisionPoint}/access/v1/evaluations`,
-        ...(Arr.isReadonlyArrayNonEmpty(search) && {
+        ...(Array.isReadonlyArrayNonEmpty(search) && {
           search_resource_endpoint: `${policyDecisionPoint}/access/v1/search/resource`,
         }),
       },
@@ -662,7 +670,7 @@ const makePdp = (options: PdpOptions) =>
       evaluations: Effect.fn("AuthZenPdp.evaluations")(function* (request: EvaluationsRequest) {
         yield* admitCaller(evaluateAction);
         const { evaluations = [], options: batch, ...defaults } = request;
-        if (!Arr.isReadonlyArrayNonEmpty(evaluations)) {
+        if (!Array.isReadonlyArrayNonEmpty(evaluations)) {
           return yield* decide(yield* readEvaluation(defaults));
         }
         if (evaluations.length > maxEvaluations) {
@@ -679,6 +687,7 @@ const makePdp = (options: PdpOptions) =>
             evaluations: yield* Effect.forEach(requests, decideInBatch, { concurrency: 8 }),
           };
         }
+
         const last = semantic === "permit_on_first_permit";
         return {
           evaluations: yield* Stream.fromIterable(requests).pipe(
@@ -694,14 +703,14 @@ const makePdp = (options: PdpOptions) =>
       ) {
         yield* admitCaller(searchAction);
         const { type, properties } = request.resource;
-        const searchable = Arr.findFirst(search, ({ binding }) => binding.resourceType === type);
+        const searchable = Array.findFirst(search, ({ binding }) => binding.resourceType === type);
         if (Option.isNone(searchable)) {
           return yield* notEnumerable("Resources of this type cannot be searched");
         }
-        if (request.page?.token !== undefined && Str.isNonEmpty(request.page.token)) {
+        if (request.page?.token !== undefined && String.isNonEmpty(request.page.token)) {
           return yield* invalid("Unknown page token");
         }
-        if (properties !== undefined && !R.isEmptyReadonlyRecord(properties)) {
+        if (properties !== undefined && !Record.isEmptyReadonlyRecord(properties)) {
           return yield* notAccepted("A resource search takes no resource properties");
         }
         const principal = yield* acceptEntity("subject", request.subject);
@@ -714,7 +723,7 @@ const makePdp = (options: PdpOptions) =>
           { principal: principal.ref, action: action.ref, context },
           { supplied },
         );
-        if (P.isTagged(compiled, "Inexact")) {
+        if (Predicate.isTagged(compiled, "Inexact")) {
           yield* Effect.logDebug("AuthZEN search: policies do not compile", compiled.reasons);
           return yield* notEnumerable("The policies for this search cannot be enumerated");
         }
@@ -724,9 +733,9 @@ const makePdp = (options: PdpOptions) =>
           // A named set is a fact the decision below would lack, so its rows
           // would go missing from the answer without a word.
           Filter: ({ predicate, sets }) =>
-            Arr.isReadonlyArrayNonEmpty(sets) ? Option.none() : namedIds(predicate, idAttribute),
+            Array.isReadonlyArrayNonEmpty(sets) ? Option.none() : namedIds(predicate, idAttribute),
         }).pipe(
-          Option.map((named) => Arr.sort(Arr.dedupe(named), Order.String)),
+          Option.map((named) => Array.sort(Array.dedupe(named), Order.String)),
           Option.filter((named) => named.length <= maxEvaluations),
         );
         if (Option.isNone(ids)) {
@@ -735,7 +744,7 @@ const makePdp = (options: PdpOptions) =>
         // The kernel has the last word on each, so a search never lists what
         // an evaluation would deny.
         const results = yield* Effect.filter(
-          Arr.map(ids.value, (id) => Entity.ref(type, id)),
+          Array.map(ids.value, (id) => Entity.ref(type, id)),
           (resource) =>
             Effect.map(
               authorizer.decideRequest(
@@ -746,6 +755,7 @@ const makePdp = (options: PdpOptions) =>
             ),
           { concurrency: 8 },
         );
+
         return { results };
       }),
     });
@@ -808,7 +818,7 @@ const unauthenticated = () =>
 const bearerToken = (request: HttpServerRequest.HttpServerRequest): Option.Option<string> =>
   Option.flatMap(Option.fromUndefinedOr(request.headers["authorization"]), (header) => {
     const [scheme, token, ...rest] = header.split(" ");
-    return scheme?.toLowerCase() === "bearer" && token && !Arr.isReadonlyArrayNonEmpty(rest)
+    return scheme?.toLowerCase() === "bearer" && token && !Array.isReadonlyArrayNonEmpty(rest)
       ? Option.some(token)
       : Option.none();
   });
@@ -922,13 +932,16 @@ export const routes = <R = never>(
               Effect.provideService(HttpServerRequest.HttpServerRequest, request),
               Effect.provideService(HttpServerRequest.MaxBodySize, maxBodySize),
               Effect.mapError((error) =>
-                invalid(P.isTagged(error, "SchemaError") ? error.message : "Unreadable body"),
+                invalid(
+                  Predicate.isTagged(error, "SchemaError") ? error.message : "Unreadable body",
+                ),
               ),
             );
             const answer = yield* run(payload).pipe(
               Authorizer.CurrentPrincipal.provide(caller.principal),
               Authorizer.CurrentCredential.provide(caller.credentialClass),
             );
+
             return HttpServerResponse.jsonUnsafe(answer);
           }).pipe(
             Effect.catchTags({
@@ -998,7 +1011,7 @@ const toEvaluationRequest = (request: Policy.PolicyRequest): EvaluationRequest =
   subject: { type: request.principal.type, id: request.principal.id },
   action: { name: request.action.id },
   resource: { type: request.resource.type, id: request.resource.id },
-  ...(!R.isEmptyReadonlyRecord(request.context) && { context: request.context }),
+  ...(!Record.isEmptyReadonlyRecord(request.context) && { context: request.context }),
 });
 
 /** The identifier a metadata URL was built from: the well-known segment taken out. */
@@ -1065,6 +1078,7 @@ const discover = (
     if (!Option.exists(parseUrl(endpoint), (url) => url.protocol === "https:")) {
       return yield* metadataError("The PDP's evaluation endpoint is not an https URL");
     }
+
     return endpoint;
   });
 
@@ -1109,6 +1123,7 @@ export const remote = (
     if (Option.isSome(known) && now - known.value.at < METADATA_TTL_MS) return known.value.url;
     const url = yield* discover(pdp.metadataUrl);
     yield* Ref.set(discovered, Option.some({ url, at: now }));
+
     return url;
   });
   const toRequest = pdp.toRequest ?? toEvaluationRequest;
@@ -1134,6 +1149,7 @@ export const remote = (
               cause,
             }),
         );
+
         return decision;
       }),
   });

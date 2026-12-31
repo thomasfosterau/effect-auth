@@ -36,7 +36,7 @@ const SSO_STATE_COOKIE_MAX_AGE_SECONDS = 10 * 60;
  * The fields of a SAML connection that its registration and its stored record
  * share, each optional one left out when absent.
  */
-const samlConnection = <Algorithm extends string>(p: {
+const samlConnection = <Algorithm extends string>(part: {
   readonly domain: string;
   readonly entityId: string;
   readonly ssoUrl: string;
@@ -51,20 +51,22 @@ const samlConnection = <Algorithm extends string>(p: {
   readonly forceAuthn?: boolean;
 }) => ({
   protocol: "saml" as const,
-  domain: p.domain,
-  entityId: p.entityId,
-  ssoUrl: p.ssoUrl,
-  idpCertificates: p.idpCertificates,
-  spEntityId: p.spEntityId,
-  acsUrl: p.acsUrl,
-  ...(p.sloUrl !== undefined && { sloUrl: p.sloUrl }),
-  ...(p.spSloUrl !== undefined && { spSloUrl: p.spSloUrl }),
-  ...(p.signatureAlgorithms !== undefined && { signatureAlgorithms: p.signatureAlgorithms }),
-  ...(p.wantAssertionsSigned !== undefined && { wantAssertionsSigned: p.wantAssertionsSigned }),
-  ...(p.wantAuthnResponseSigned !== undefined && {
-    wantAuthnResponseSigned: p.wantAuthnResponseSigned,
+  domain: part.domain,
+  entityId: part.entityId,
+  ssoUrl: part.ssoUrl,
+  idpCertificates: part.idpCertificates,
+  spEntityId: part.spEntityId,
+  acsUrl: part.acsUrl,
+  ...(part.sloUrl !== undefined && { sloUrl: part.sloUrl }),
+  ...(part.spSloUrl !== undefined && { spSloUrl: part.spSloUrl }),
+  ...(part.signatureAlgorithms !== undefined && { signatureAlgorithms: part.signatureAlgorithms }),
+  ...(part.wantAssertionsSigned !== undefined && {
+    wantAssertionsSigned: part.wantAssertionsSigned,
   }),
-  ...(p.forceAuthn !== undefined && { forceAuthn: p.forceAuthn }),
+  ...(part.wantAuthnResponseSigned !== undefined && {
+    wantAuthnResponseSigned: part.wantAuthnResponseSigned,
+  }),
+  ...(part.forceAuthn !== undefined && { forceAuthn: part.forceAuthn }),
 });
 
 /**
@@ -72,25 +74,30 @@ const samlConnection = <Algorithm extends string>(p: {
  * the `protocol` union at a time. Neither arm carries a secret: the OIDC arm
  * drops `clientSecret`, and both drop the registrar's `userId`.
  */
-const ssoProviderAttributes = (p: SsoProvider, now: number): R.SsoProvider["attributes"] =>
-  p.protocol === "saml"
+const ssoProviderAttributes = (
+  ssoProvider: SsoProvider,
+  now: number,
+): R.SsoProvider["attributes"] =>
+  ssoProvider.protocol === "saml"
     ? {
-        ...samlConnection(p),
-        certificateWarnings: samlCertificateWarnings(p, now),
-        createdAt: DateTime.toEpochMillis(p.createdAt),
+        ...samlConnection(ssoProvider),
+        certificateWarnings: samlCertificateWarnings(ssoProvider, now),
+        createdAt: DateTime.toEpochMillis(ssoProvider.createdAt),
       }
     : {
-        issuer: p.issuer,
-        domain: p.domain,
-        protocol: p.protocol,
-        clientId: p.clientId,
-        redirectUri: p.redirectUri,
-        authorizationEndpoint: p.authorizationEndpoint,
-        tokenEndpoint: p.tokenEndpoint,
-        ...(p.userInfoEndpoint !== undefined && { userInfoEndpoint: p.userInfoEndpoint }),
-        ...(p.jwksEndpoint !== undefined && { jwksEndpoint: p.jwksEndpoint }),
-        scopes: p.scopes,
-        createdAt: DateTime.toEpochMillis(p.createdAt),
+        issuer: ssoProvider.issuer,
+        domain: ssoProvider.domain,
+        protocol: ssoProvider.protocol,
+        clientId: ssoProvider.clientId,
+        redirectUri: ssoProvider.redirectUri,
+        authorizationEndpoint: ssoProvider.authorizationEndpoint,
+        tokenEndpoint: ssoProvider.tokenEndpoint,
+        ...(ssoProvider.userInfoEndpoint !== undefined && {
+          userInfoEndpoint: ssoProvider.userInfoEndpoint,
+        }),
+        ...(ssoProvider.jwksEndpoint !== undefined && { jwksEndpoint: ssoProvider.jwksEndpoint }),
+        scopes: ssoProvider.scopes,
+        createdAt: DateTime.toEpochMillis(ssoProvider.createdAt),
       };
 
 /** The `sso-providers` resource of a connection, its `organizationId` as a relationship. */
@@ -110,41 +117,43 @@ const ssoProviderResource = (provider: SsoProvider, now: number): R.SsoProvider 
 
 /** A SAML registration document's attributes, as the SSO service's input. */
 const samlRegistration = (
-  p: S.SsoRegisterSamlAttributes,
+  part: S.SsoRegisterSamlAttributes,
   organizationId?: string,
 ): RegisterSamlProviderInput => ({
-  ...samlConnection(definedKeys(p)),
+  ...samlConnection(definedKeys(part)),
   ...(organizationId !== undefined && { organizationId }),
 });
 
 /** An OIDC registration document's attributes, as the SSO service's input. */
 const oidcRegistration = (
-  p: S.SsoRegisterOidcAttributes,
+  part: S.SsoRegisterOidcAttributes,
   organizationId?: string,
 ): RegisterProviderInput => ({
-  issuer: p.issuer,
-  domain: p.domain,
-  clientId: p.clientId,
-  clientSecret: p.clientSecret,
-  redirectUri: p.redirectUri,
-  ...(p.discover !== undefined && { discover: p.discover }),
-  ...(p.authorizationEndpoint !== undefined && {
-    authorizationEndpoint: p.authorizationEndpoint,
+  issuer: part.issuer,
+  domain: part.domain,
+  clientId: part.clientId,
+  clientSecret: part.clientSecret,
+  redirectUri: part.redirectUri,
+  ...(part.discover !== undefined && { discover: part.discover }),
+  ...(part.authorizationEndpoint !== undefined && {
+    authorizationEndpoint: part.authorizationEndpoint,
   }),
-  ...(p.tokenEndpoint !== undefined && { tokenEndpoint: p.tokenEndpoint }),
-  ...(p.userInfoEndpoint !== undefined && { userInfoEndpoint: p.userInfoEndpoint }),
-  ...(p.jwksEndpoint !== undefined && { jwksEndpoint: p.jwksEndpoint }),
-  ...(p.scopes !== undefined && { scopes: p.scopes }),
-  ...(p.usePKCE !== undefined && { usePKCE: p.usePKCE }),
-  ...(p.requireEmailVerified !== undefined && { requireEmailVerified: p.requireEmailVerified }),
+  ...(part.tokenEndpoint !== undefined && { tokenEndpoint: part.tokenEndpoint }),
+  ...(part.userInfoEndpoint !== undefined && { userInfoEndpoint: part.userInfoEndpoint }),
+  ...(part.jwksEndpoint !== undefined && { jwksEndpoint: part.jwksEndpoint }),
+  ...(part.scopes !== undefined && { scopes: part.scopes }),
+  ...(part.usePKCE !== undefined && { usePKCE: part.usePKCE }),
+  ...(part.requireEmailVerified !== undefined && {
+    requireEmailVerified: part.requireEmailVerified,
+  }),
   ...(organizationId !== undefined && { organizationId }),
 });
 
 /** A sign-in document's selector (`email`, `domain` or `providerId`), as the SSO service's. */
-const ssoSelector = (p: S.SsoSignInPayload): SsoSignInSelector => ({
-  ...(p.email !== undefined && { email: p.email }),
-  ...(p.domain !== undefined && { domain: p.domain }),
-  ...(p.providerId !== undefined && { providerId: p.providerId }),
+const ssoSelector = (part: S.SsoSignInPayload): SsoSignInSelector => ({
+  ...(part.email !== undefined && { email: part.email }),
+  ...(part.domain !== undefined && { domain: part.domain }),
+  ...(part.providerId !== undefined && { providerId: part.providerId }),
 });
 
 /** An SSO call's failures: a refusal is `400`, a store failure `500`. */
@@ -153,7 +162,7 @@ const asSsoRequest = <A, R>(
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   Effect.catchTags(self, {
     SsoError: detailedBadRequestFor,
-    AuthError: (e) => internalServerError(e),
+    AuthError: (error) => internalServerError(error),
   });
 
 /**
@@ -187,6 +196,7 @@ export const ssoProvidersGroupLayer = HttpApiBuilder.group(AuthApi, "sso-provide
                     oidcRegistration(attributes, organizationId),
                   ),
                 );
+
           return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -197,6 +207,7 @@ export const ssoProvidersGroupLayer = HttpApiBuilder.group(AuthApi, "sso-provide
           const provider = yield* asSsoRequest(
             sso.service.updateProvider(params.id, definedKeys(payload.data.attributes)),
           );
+
           return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -241,6 +252,7 @@ export const ssoAuthorizationsGroupLayer = HttpApiBuilder.group(
             result.state,
             ssoStateCookieOptions(cfg, SSO_STATE_COOKIE_MAX_AGE_SECONDS),
           );
+
           return Handlers.data(
             R.SsoAuthorization.make({ id: result.state, attributes: { url: result.url } }),
           );

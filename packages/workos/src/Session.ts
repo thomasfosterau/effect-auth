@@ -13,11 +13,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
 import { KeyValueStore } from "effect/persistence";
@@ -120,6 +120,7 @@ export class RevokedSessions extends Context.Service<
     RevokedSessions,
     Effect.gen(function* () {
       const store = KeyValueStore.prefix(yield* KeyValueStore.KeyValueStore, "workos-revoked:");
+
       return {
         revoke: (sessionId, ttlMs) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -131,6 +132,7 @@ export class RevokedSessions extends Context.Service<
           const now = yield* Clock.currentTimeMillis;
           if (Number(until) > now) return true;
           yield* store.remove(sessionId);
+
           return false;
         }, Effect.mapError(revokedStoreFault)),
       };
@@ -155,7 +157,7 @@ const isReservedAttribute = (key: string): boolean =>
 
 /** `attributes` without the keys only WorkOS's answer may set. */
 const callerAttributes = (attributes: Auth.Types.Attributes): Auth.Types.Attributes =>
-  R.filter(attributes, (_, key) => !isReservedAttribute(key));
+  Record.filter(attributes, (_, key) => !isReservedAttribute(key));
 
 /** How long one refresh's answer is shared with concurrent requests holding the same refresh token. */
 const REFRESH_SHARE_MS = 30_000;
@@ -282,24 +284,28 @@ const sealedFrom = (
 const notFound = (sessionId = "") =>
   new Auth.Errors.SessionNotFoundError({ message: "Session not found", sessionId });
 
-const fromWireSession = (s: WireSession): Auth.Types.Session => ({
-  id: s.id,
-  userId: s.user_id,
-  createdAt: instant(s.created_at),
-  lastActivityAt: instant(s.updated_at),
-  expiresAt: instant(s.expires_at),
+const fromWireSession = (state: WireSession): Auth.Types.Session => ({
+  id: state.id,
+  userId: state.user_id,
+  createdAt: instant(state.created_at),
+  lastActivityAt: instant(state.updated_at),
+  expiresAt: instant(state.expires_at),
   attributes: {
-    ...(s.organization_id != null && { [SessionAttribute.organizationId]: s.organization_id }),
-    ...(s.auth_method != null && { [SessionAttribute.authenticationMethod]: s.auth_method }),
-    ...(s.impersonator != null && {
-      [SessionAttribute.impersonator]: {
-        email: s.impersonator.email,
-        reason: s.impersonator.reason ?? null,
-      },
-      impersonatedBy: s.impersonator.email,
+    ...(state.organization_id != null && {
+      [SessionAttribute.organizationId]: state.organization_id,
     }),
-    ...(s.ip_address != null && { ipAddress: s.ip_address }),
-    ...(s.user_agent != null && { userAgent: s.user_agent }),
+    ...(state.auth_method != null && {
+      [SessionAttribute.authenticationMethod]: state.auth_method,
+    }),
+    ...(state.impersonator != null && {
+      [SessionAttribute.impersonator]: {
+        email: state.impersonator.email,
+        reason: state.impersonator.reason ?? null,
+      },
+      impersonatedBy: state.impersonator.email,
+    }),
+    ...(state.ip_address != null && { ipAddress: state.ip_address }),
+    ...(state.user_agent != null && { userAgent: state.user_agent }),
   },
 });
 
@@ -332,7 +338,7 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
         () => new Auth.Errors.AuthError({ message: "Not a WorkOS user access token" }),
       ),
       Effect.mapError((cause) =>
-        P.isTagged(cause, "AuthError")
+        Predicate.isTagged(cause, "AuthError")
           ? cause
           : new Auth.Errors.AuthError({ message: "WorkOS access token did not verify", cause }),
       ),
@@ -399,6 +405,7 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
       const sealed: Sealed = { ...base, attributes: callerAttributes(args.attributes ?? {}) };
       const token = yield* seal(sealed);
       const session = yield* hooks.afterCreateSession(toSession(sealed, config.sessionMaxAge));
+
       return { session, token, user: toUser(sealed.user) };
     });
 
@@ -426,6 +433,7 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
         });
       }
       const now = yield* Clock.currentTimeMillis;
+
       const next = sealedFrom(auth, claims, now, sealed);
       return { sealed: next, token: yield* seal(next) };
     });
@@ -474,9 +482,9 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
         .pipe(
           Effect.mapError(toAuthError),
           Effect.flatMap((page) => {
-            const all = Arr.appendAll(
+            const all = Array.appendAll(
               active,
-              page.data.filter((s) => s.status === "active"),
+              page.data.filter((datum) => datum.status === "active"),
             );
             const next = Option.fromNullishOr(page.list_metadata?.after);
             if (Option.isNone(next)) return Effect.succeed(all);
@@ -518,6 +526,7 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
       session,
       user: toUser(current.sealed.user),
     });
+
     return current.token === undefined
       ? validated
       : { ...validated, reissued: { session: validated.session, token: current.token } };
@@ -533,12 +542,13 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
         const session = yield* hooks.afterCreateSession(
           toSession(next.sealed, config.sessionMaxAge),
         );
+
         return { session, token: next.token, user: toUser(next.sealed.user) };
       }),
     sessionIdOf: (token) =>
       Effect.map(
         open(token),
-        Option.map((s) => s.claims.sid),
+        Option.map((state) => state.claims.sid),
       ),
     logoutUrl: ({ sessionId, returnTo }) => {
       const url = new URL("/user_management/sessions/logout", config.baseUrl);
@@ -565,21 +575,25 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
     }),
     invalidateUserSessions: (userId) =>
       Effect.flatMap(listWorkOSSessions(userId), (list) =>
-        Effect.forEach(list, (s) => revokeAtWorkOS(s.id), { concurrency: 1, discard: true }),
+        Effect.forEach(list, (state) => revokeAtWorkOS(state.id), {
+          concurrency: 1,
+          discard: true,
+        }),
       ),
-    listSessions: (userId) => Effect.map(listWorkOSSessions(userId), Arr.map(fromWireSession)),
+    listSessions: (userId) => Effect.map(listWorkOSSessions(userId), Array.map(fromWireSession)),
     revokeSessionById: (userId, sessionId) =>
       Effect.gen(function* () {
         const list = yield* listWorkOSSessions(userId);
-        if (!list.some((s) => s.id === sessionId)) return false;
+        if (!list.some((state) => state.id === sessionId)) return false;
         yield* revokeAtWorkOS(sessionId);
+
         return true;
       }),
     revokeOtherSessions: (userId, keepSessionId) =>
       Effect.flatMap(listWorkOSSessions(userId), (list) =>
         Effect.forEach(
-          list.filter((s) => s.id !== keepSessionId),
-          (s) => revokeAtWorkOS(s.id),
+          list.filter((state) => state.id !== keepSessionId),
+          (state) => revokeAtWorkOS(state.id),
           { concurrency: 1, discard: true },
         ),
       ),

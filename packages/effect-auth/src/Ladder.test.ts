@@ -10,9 +10,9 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
 import * as Entity from "./Entity.ts";
@@ -70,7 +70,7 @@ describe("rank", () => {
   });
 
   it("ranks a string that is not a rung below every real rung (fails closed)", () => {
-    Arr.forEach(NOT_RUNGS, (notARung) => {
+    Array.forEach(NOT_RUNGS, (notARung) => {
       expect(Roles.rank(notARung)).toBe(-1);
       expect(Roles.isRung(notARung)).toBe(false);
     });
@@ -81,8 +81,8 @@ describe("rank", () => {
 
 describe("hasAtLeast", () => {
   it("is true for every rung at or above the minimum, false below (all 4×4 pairs)", () => {
-    Arr.forEach(Roles.rungs, (held) => {
-      Arr.forEach(Roles.rungs, (min) => {
+    Array.forEach(Roles.rungs, (held) => {
+      Array.forEach(Roles.rungs, (min) => {
         expect(Roles.hasAtLeast(Option.some({ role: held }), min), `${held} ≥ ${min}`).toBe(
           Roles.rank(held) >= Roles.rank(min),
         );
@@ -91,20 +91,20 @@ describe("hasAtLeast", () => {
   });
 
   it("is reflexive — every rung satisfies itself", () => {
-    Arr.forEach(Roles.rungs, (role) => {
+    Array.forEach(Roles.rungs, (role) => {
       expect(Roles.hasAtLeast(Option.some({ role }), role)).toBe(true);
     });
   });
 
   it("denies an anonymous viewer at every rung and every axis", () => {
-    Arr.forEach([...Roles.rungs, ...R.values(Axes)], (min) => {
+    Array.forEach([...Roles.rungs, ...Record.values(Axes)], (min) => {
       expect(Roles.hasAtLeast(Option.none(), min)).toBe(false);
     });
   });
 
   it("denies a role string that is not on the ladder, at every rung and every axis", () => {
-    Arr.forEach([...Roles.rungs, ...R.values(Axes)], (min) => {
-      Arr.forEach(NOT_RUNGS, (notARung) => {
+    Array.forEach([...Roles.rungs, ...Record.values(Axes)], (min) => {
+      Array.forEach(NOT_RUNGS, (notARung) => {
         expect(Roles.hasAtLeast(Option.some({ role: notARung }), min)).toBe(false);
       });
     });
@@ -138,7 +138,7 @@ describe("axes", () => {
   });
 
   it("the base rung satisfies none of them, and the top rung satisfies all", () => {
-    Arr.forEach(R.values(Axes), (axis) => {
+    Array.forEach(Record.values(Axes), (axis) => {
       expect(Roles.hasAtLeast(Option.some({ role: "admin" }), axis)).toBe(true);
       expect(Roles.hasAtLeast(Option.some({ role: "user" }), axis)).toBe(false);
     });
@@ -190,9 +190,9 @@ const decide = (policy: Policy.DeclarativePolicy, role: Option.Option<string>) =
 
 describe("Policy.roleAtLeast", () => {
   it("agrees with hasAtLeast on every rung × axis pair, and on off-ladder roles", () => {
-    Arr.forEach(R.values(Axes), (axis) => {
+    Array.forEach(Record.values(Axes), (axis) => {
       const policy = Policy.roleAtLeast(Roles, axis);
-      Arr.forEach([...Roles.rungs, ...NOT_RUNGS], (role) => {
+      Array.forEach([...Roles.rungs, ...NOT_RUNGS], (role) => {
         expect(decide(policy, Option.some(role)).allowed, `${role} on ${axis.name}`).toBe(
           Roles.hasAtLeast(Option.some({ role }), axis),
         );

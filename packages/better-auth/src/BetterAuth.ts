@@ -8,7 +8,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 
 /**
@@ -263,7 +263,7 @@ export class BetterAuthInstance extends Context.Service<
  * @internal
  */
 export const columnsOf = (context: BetterAuthContext, model: string): ReadonlyArray<string> =>
-  R.keys(context.tables[model]?.fields ?? {});
+  Record.keys(context.tables[model]?.fields ?? {});
 
 /**
  * The columns of a model that BetterAuth declares `input: false`: the ones its
@@ -276,7 +276,7 @@ export const serverOnlyColumnsOf = (
   context: BetterAuthContext,
   model: string,
 ): ReadonlyArray<string> =>
-  R.keys(R.filter(context.tables[model]?.fields ?? {}, (field) => field.input === false));
+  Record.keys(Record.filter(context.tables[model]?.fields ?? {}, (field) => field.input === false));
 
 /**
  * Run an internal-adapter or database call, mapping a rejection to

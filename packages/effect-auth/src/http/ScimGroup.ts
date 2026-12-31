@@ -6,7 +6,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type * as Errors from "../Errors.ts";
 import { HttpApiBuilder } from "effect/http-api";
@@ -35,7 +35,7 @@ import { bearerToken } from "./Bearer.ts";
 /** The catch-set every SCIM handler applies to a `ScimService` call. */
 const scimCatch = {
   ScimError: scimFailure,
-  AuthError: (e: Errors.AuthError) => scimInternalError(e),
+  AuthError: (error: Errors.AuthError) => scimInternalError(error),
 } as const;
 
 /**
@@ -62,6 +62,7 @@ const requireScim = Effect.fn("requireScim")(function* (
   const connection = yield* service.value
     .authenticate(token.value)
     .pipe(Effect.catchTags(scimCatch));
+
   return { service: service.value, connection };
 });
 
@@ -71,6 +72,7 @@ const requireScimService = Effect.fn("requireScimService")(function* () {
   if (Option.isNone(service)) {
     return yield* scimNotFound("SCIM provisioning is not enabled");
   }
+
   return service.value;
 });
 
@@ -155,7 +157,7 @@ const scimDisplayName = (payload: S.ScimUserPayload): Option.Option<string> => {
   const parts = [name.givenName, name.familyName].filter(
     (part): part is string => part !== undefined && part.trim() !== "",
   );
-  return Arr.isReadonlyArrayEmpty(parts) ? Option.none() : Option.some(parts.join(" "));
+  return Array.isReadonlyArrayEmpty(parts) ? Option.none() : Option.some(parts.join(" "));
 };
 
 const toScimUserInput = (payload: S.ScimUserPayload): ScimUserInput => {
@@ -329,6 +331,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .createUser(scim.connection, toScimUserInput(payload))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimUser(resource, scim.service.baseUrl);
       }),
     )
@@ -339,6 +342,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const page = yield* scim.service
           .listUsers(scim.connection, listQuery)
           .pipe(Effect.catchTags(scimCatch));
+
         return {
           schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
           totalResults: page.totalResults,
@@ -356,6 +360,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .getUser(scim.connection, params.id)
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimUser(resource, scim.service.baseUrl);
       }),
     )
@@ -365,6 +370,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .replaceUser(scim.connection, params.id, toScimUserInput(payload))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimUser(resource, scim.service.baseUrl);
       }),
     )
@@ -372,8 +378,9 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
       Effect.gen(function* () {
         const scim = yield* requireScim(request);
         const resource = yield* scim.service
-          .patchUser(scim.connection, params.id, Arr.map(payload.Operations, definedKeys))
+          .patchUser(scim.connection, params.id, Array.map(payload.Operations, definedKeys))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimUser(resource, scim.service.baseUrl);
       }),
     )
@@ -391,6 +398,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .createGroup(scim.connection, toScimGroupInput(payload))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimGroup(resource, scim.service.baseUrl);
       }),
     )
@@ -401,6 +409,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const page = yield* scim.service
           .listGroups(scim.connection, listQuery)
           .pipe(Effect.catchTags(scimCatch));
+
         return {
           schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
           totalResults: page.totalResults,
@@ -418,6 +427,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .getGroup(scim.connection, params.id)
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimGroup(resource, scim.service.baseUrl);
       }),
     )
@@ -427,6 +437,7 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
         const resource = yield* scim.service
           .replaceGroup(scim.connection, params.id, toScimGroupInput(payload))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimGroup(resource, scim.service.baseUrl);
       }),
     )
@@ -434,8 +445,9 @@ export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =
       Effect.gen(function* () {
         const scim = yield* requireScim(request);
         const resource = yield* scim.service
-          .patchGroup(scim.connection, params.id, Arr.map(payload.Operations, definedKeys))
+          .patchGroup(scim.connection, params.id, Array.map(payload.Operations, definedKeys))
           .pipe(Effect.catchTags(scimCatch));
+
         return encodeScimGroup(resource, scim.service.baseUrl);
       }),
     )

@@ -1,7 +1,7 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { failureOf, successOf } from "../testing/ResultAssertions.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -32,35 +32,44 @@ const decodeWhole = (encoded: number[]) =>
 
 // --- Minimal deterministic CBOR encoder, for building fixtures --------------
 
-const cborHead = (major: number, n: number): number[] => {
+const cborHead = (major: number, count: number): number[] => {
   const type = major << 5;
-  if (n < 24) return [type | n];
-  if (n < 256) return [type | 24, n];
-  if (n < 65536) return [type | 25, (n >> 8) & 0xff, n & 0xff];
-  return [type | 26, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+  if (count < 24) return [type | count];
+  if (count < 256) return [type | 24, count];
+  if (count < 65536) return [type | 25, (count >> 8) & 0xff, count & 0xff];
+  return [
+    type | 26,
+    (count >>> 24) & 0xff,
+    (count >>> 16) & 0xff,
+    (count >>> 8) & 0xff,
+    count & 0xff,
+  ];
 };
-const cborUint = (n: number): number[] => cborHead(0, n);
-const cborNegInt = (n: number): number[] => cborHead(1, -1 - n);
-const cborBytes = (b: Uint8Array): number[] => [...cborHead(2, b.length), ...b];
-const cborText = (s: string): number[] => {
-  const b = Buffer.from(s, "utf8");
-  return [...cborHead(3, b.length), ...b];
+const cborUint = (count: number): number[] => cborHead(0, count);
+const cborNegInt = (count: number): number[] => cborHead(1, -1 - count);
+const cborBytes = (right: Uint8Array): number[] => [...cborHead(2, right.length), ...right];
+const cborText = (text: string): number[] => {
+  const buffer = Buffer.from(text, "utf8");
+  return [...cborHead(3, buffer.length), ...buffer];
 };
 const cborArray = (elements: ReadonlyArray<number[]>): number[] => {
-  return [...cborHead(4, elements.length), ...Arr.flatten(elements)];
+  return [...cborHead(4, elements.length), ...Array.flatten(elements)];
 };
 const cborMap = (entries: ReadonlyArray<readonly [number[], number[]]>): number[] => {
-  return [...cborHead(5, entries.length), ...Arr.flatMap(entries, ([k, v]) => [...k, ...v])];
+  return [
+    ...cborHead(5, entries.length),
+    ...Array.flatMap(entries, ([key, value]) => [...key, ...value]),
+  ];
 };
 
 const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 
 const concatBytes = (...arrays: Uint8Array[]): Uint8Array => {
-  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const total = arrays.reduce((sum, array) => sum + array.length, 0);
   const out = new Uint8Array(total);
-  Arr.reduce(arrays, 0, (offset, a) => {
-    out.set(a, offset);
-    return offset + a.length;
+  Array.reduce(arrays, 0, (offset, array) => {
+    out.set(array, offset);
+    return offset + array.length;
   });
   return out;
 };
@@ -447,8 +456,8 @@ describe("parseClientDataJSON", () => {
   });
 
   it("decodes challenges of every length as Node's base64url does", () => {
-    Arr.forEach(Arr.range(0, 66), (size) => {
-      const challenge = Uint8Array.from({ length: size }, (_, i) => (i * 37 + size) & 0xff);
+    Array.forEach(Array.range(0, 66), (size) => {
+      const challenge = Uint8Array.from({ length: size }, (_, index) => (index * 37 + size) & 0xff);
       const parsed = parseClientDataJSON(
         encodeJson({
           type: "webauthn.get",
@@ -741,8 +750,8 @@ describe("parseAttestationObject", () => {
         "none",
         authData(0x45, 0, { credentialId: new Uint8Array([4, 3, 2, 1]), cose }),
       );
-      const failures = Arr.filter(
-        Arr.makeBy(encoded.byteLength, (length) =>
+      const failures = Array.filter(
+        Array.makeBy(encoded.byteLength, (length) =>
           parseAttestationObject(encoded.slice(0, length)),
         ),
         Result.isFailure,
@@ -864,7 +873,9 @@ describe("parseAttestationObject", () => {
 
 const toBytes = (value: bigint, length: number): Uint8Array => {
   const hex = value.toString(16).padStart(length * 2, "0");
-  return new Uint8Array(Arr.makeBy(length, (i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16)));
+  return new Uint8Array(
+    Array.makeBy(length, (index) => parseInt(hex.slice(index * 2, index * 2 + 2), 16)),
+  );
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services>) =>
@@ -899,7 +910,7 @@ describe("assertion signature verification", () => {
       );
       // Authenticators emit DER; Web Crypto emits raw r||s.
       const derInteger = (value: Uint8Array): Uint8Array => {
-        const firstNonZero = value.findIndex((b) => b !== 0);
+        const firstNonZero = value.findIndex((bound) => bound !== 0);
         const start = Math.max(0, firstNonZero === -1 ? value.length - 1 : firstNonZero);
         const trimmed = value.subarray(start);
         const content =

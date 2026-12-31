@@ -5,12 +5,12 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Auth from "@thomasfosterau/effect-auth";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
@@ -36,8 +36,8 @@ export type PresentKeys<A> = {
  * spells by leaving the key out.
  */
 export function presentKeys<const A extends object>(fields: A): PresentKeys<A>;
-export function presentKeys(fields: R.ReadonlyRecord<string, unknown>): object {
-  return R.filterMap(fields, (value) =>
+export function presentKeys(fields: Record.ReadonlyRecord<string, unknown>): object {
+  return Record.filterMap(fields, (value) =>
     Option.match(valueOption(value), {
       onNone: () => Result.failVoid,
       onSome: Result.succeed,
@@ -142,15 +142,16 @@ export const completeById = <Row extends { readonly id: string }, A, E>(
   fetchRows: (ids: Array<string>) => Effect.Effect<ReadonlyArray<Row>, E>,
   toValue: (row: Row) => A,
 ): Effect.Effect<void, E> =>
-  Effect.map(fetchRows(Arr.dedupe(entries.map((entry) => entry.request.id))), (rows) => {
+  Effect.map(fetchRows(Array.dedupe(entries.map((entry) => entry.request.id))), (rows) => {
     const byId = HashMap.fromIterable(rows.map((row) => [row.id, toValue(row)] as const));
-    Arr.forEach(entries, (entry) =>
+    Array.forEach(entries, (entry) =>
       entry.completeUnsafe(Exit.succeed(HashMap.get(byId, entry.request.id))),
     );
   });
 
 /** Whether a compare-and-set's `RETURNING` came back with a row. */
-export const landed = (rows: ReadonlyArray<unknown>): boolean => Arr.isReadonlyArrayNonEmpty(rows);
+export const landed = (rows: ReadonlyArray<unknown>): boolean =>
+  Array.isReadonlyArrayNonEmpty(rows);
 
 /**
  * Rows of a select over a mapping's columns, as the row type the store reads.

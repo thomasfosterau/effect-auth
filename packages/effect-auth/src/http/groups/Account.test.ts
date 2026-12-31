@@ -173,7 +173,9 @@ describe("identifier endpoints", () => {
 
     const statuses = await Promise.all(
       ids.map((id) => handler(deleteRequest(`/identifiers/${id}`, asCookie(sid)))),
-    ).then((responses) => responses.map((response) => response.status).toSorted((a, b) => a - b));
+    ).then((responses) =>
+      responses.map((response) => response.status).toSorted((first, index) => first - index),
+    );
     const left = await collectionBody(
       await handler(getRequest("/identifiers", asCookie(sid))),
       IdListBody,

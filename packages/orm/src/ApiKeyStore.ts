@@ -3,7 +3,7 @@
  * in one conditional update, so concurrent uses never overspend.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -20,7 +20,7 @@ import { tables as defaultTables } from "./Pg.ts";
 
 const asRows = rowsAs<ApiKeyRow>();
 
-const first = (rows: ReadonlyArray<unknown>) => Option.map(Arr.head(asRows(rows)), toApiKey);
+const first = (rows: ReadonlyArray<unknown>) => Option.map(Array.head(asRows(rows)), toApiKey);
 
 /** Options for {@link make}. */
 export interface MakeOptions {

@@ -9,7 +9,7 @@ import * as Exit from "effect/Exit";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { optionalSecret } from "./OptionalSecretConfig.ts";
 import { jwtServiceConfig } from "./Jwt.ts";
@@ -37,8 +37,8 @@ const failureMessage = (exit: Exit.Exit<unknown, unknown>) =>
 const run = <A>(config: Config.Config<A>, provider: ConfigProvider.ConfigProvider) =>
   Effect.exit(config.parse(provider));
 
-const env = (e: Record<string, string>, opts?: { preserveEmptyStrings?: boolean }) =>
-  ConfigProvider.fromEnv({ env: e, ...opts });
+const env = (entry: Record<string, string>, opts?: { preserveEmptyStrings?: boolean }) =>
+  ConfigProvider.fromEnv({ env: entry, ...opts });
 
 const value = (exit: Exit.Exit<Option.Option<Redacted.Redacted>, unknown>) =>
   Exit.isSuccess(exit) ? Option.getOrUndefined(Option.map(exit.value, Redacted.value)) : "FAILED";
@@ -79,7 +79,7 @@ describe("empty environment variables", () => {
       const jwt = yield* resolve(jwtServiceConfig, jwtEnv);
       const oauth = yield* resolve(oauthServiceOptionsConfig, {});
       const mf = yield* resolve(multiFactorConfig, mfEnv);
-      Arr.forEach([jwt, oauth, mf], (exit) => {
+      Array.forEach([jwt, oauth, mf], (exit) => {
         expect(exit._tag).toBe("Success");
       });
       assert(Exit.isSuccess(jwt));
@@ -118,36 +118,40 @@ describe("empty environment variables", () => {
   );
 
   describe("optionalSecret probe", () => {
-    const N = "TWO_FACTOR_ENCRYPT_SECRET";
+    const text = "TWO_FACTOR_ENCRYPT_SECRET";
 
     it.each([
-      [{ [`${N}_FILE`]: "/run/secrets/x" }],
-      [{ [`${N}_FILE`]: "" }],
-      [{ [`${N}_V2_X`]: "1" }],
-      [{ [`${N}_0`]: "k" }],
-      [{ [`${N}_1`]: "k" }],
-      [{ [`${N}_0`]: "a", [`${N}_1`]: "b" }],
-    ])("sibling variables sharing the prefix do not count as set-but-empty: %j", async (e) => {
-      expect(value(await Effect.runPromise(run(optionalSecret(N), env(e))))).toBeUndefined();
-      const mf = await Effect.runPromise(resolve(multiFactorConfig, { ...mfEnv, ...e }));
+      [{ [`${text}_FILE`]: "/run/secrets/x" }],
+      [{ [`${text}_FILE`]: "" }],
+      [{ [`${text}_V2_X`]: "1" }],
+      [{ [`${text}_0`]: "k" }],
+      [{ [`${text}_1`]: "k" }],
+      [{ [`${text}_0`]: "a", [`${text}_1`]: "b" }],
+    ])("sibling variables sharing the prefix do not count as set-but-empty: %j", async (entry) => {
+      expect(value(await Effect.runPromise(run(optionalSecret(text), env(entry))))).toBeUndefined();
+      const mf = await Effect.runPromise(resolve(multiFactorConfig, { ...mfEnv, ...entry }));
       expect(mf._tag).toBe("Success");
     });
 
     it.each([[""], ["   "], ["\n"], ["\t \n"]])(
       "a present value that is empty after trimming (%j) is a configuration error",
-      async (v) => {
-        const exit = await Effect.runPromise(run(optionalSecret(N), env({ [N]: v })));
+      async (innerValue) => {
+        const exit = await Effect.runPromise(
+          run(optionalSecret(text), env({ [text]: innerValue })),
+        );
         expect(exit._tag).toBe("Failure");
-        expect(failureMessage(exit)).toContain(N);
+        expect(failureMessage(exit)).toContain(text);
         expect(failureMessage(exit)).toContain("set but empty");
-        const mf = await Effect.runPromise(resolve(multiFactorConfig, { ...mfEnv, [N]: v }));
+        const mf = await Effect.runPromise(
+          resolve(multiFactorConfig, { ...mfEnv, [text]: innerValue }),
+        );
         expect(mf._tag).toBe("Failure");
       },
     );
 
     it.effect("a secret with surrounding spaces but non-space content is accepted untrimmed", () =>
       Effect.gen(function* () {
-        expect(value(yield* run(optionalSecret(N), env({ [N]: " x " })))).toBe(" x ");
+        expect(value(yield* run(optionalSecret(text), env({ [text]: " x " })))).toBe(" x ");
       }),
     );
 
@@ -155,37 +159,40 @@ describe("empty environment variables", () => {
       Effect.gen(function* () {
         // A future fix must flip this expectation deliberately.
         expect(
-          value(yield* run(optionalSecret(N), env({ [N]: "", [`${N}_FILE`]: "/x" }))),
+          value(yield* run(optionalSecret(text), env({ [text]: "", [`${text}_FILE`]: "/x" }))),
         ).toBeUndefined();
       }),
     );
 
     it.effect("honours .parse(provider)", () =>
       Effect.gen(function* () {
-        expect(value(yield* run(optionalSecret(N), env({ [N]: "x" })))).toBe("x");
-        expect((yield* run(optionalSecret(N), env({ [N]: "" })))._tag).toBe("Failure");
-        expect(value(yield* run(optionalSecret(N), env({})))).toBeUndefined();
+        expect(value(yield* run(optionalSecret(text), env({ [text]: "x" })))).toBe("x");
+        expect((yield* run(optionalSecret(text), env({ [text]: "" })))._tag).toBe("Failure");
+        expect(value(yield* run(optionalSecret(text), env({})))).toBeUndefined();
       }),
     );
 
     it.effect("honours Config.nested for the exported config and the helper", () =>
       Effect.gen(function* () {
-        const nested = optionalSecret(N).pipe(Config.nested("APP"));
-        expect(value(yield* run(nested, env({ [`APP_${N}`]: "x" })))).toBe("x");
-        expect(value(yield* run(nested, env({ [N]: "x" })))).toBeUndefined();
+        const nested = optionalSecret(text).pipe(Config.nested("APP"));
+        expect(value(yield* run(nested, env({ [`APP_${text}`]: "x" })))).toBe("x");
+        expect(value(yield* run(nested, env({ [text]: "x" })))).toBeUndefined();
         expect(value(yield* run(nested, env({})))).toBeUndefined();
-        const empty = yield* run(nested, env({ [`APP_${N}`]: "" }));
+        const empty = yield* run(nested, env({ [`APP_${text}`]: "" }));
         expect(empty._tag).toBe("Failure");
-        expect(failureMessage(empty)).toContain(N);
+        expect(failureMessage(empty)).toContain(text);
 
         const mf = multiFactorConfig.pipe(Config.nested("APP"));
-        const ok = yield* run(mf, env({ APP_TWO_FACTOR_ISSUER: "Acme", [`APP_${N}`]: "s3cret" }));
+        const ok = yield* run(
+          mf,
+          env({ APP_TWO_FACTOR_ISSUER: "Acme", [`APP_${text}`]: "s3cret" }),
+        );
         assert(Exit.isSuccess(ok) && ok.value.encryptSecret !== undefined);
         expect(Redacted.value(ok.value.encryptSecret.secret)).toBe("s3cret");
 
         const none = yield* run(mf, env({ APP_TWO_FACTOR_ISSUER: "Acme" }));
         expect(Exit.isSuccess(none) && none.value.encryptSecret).toBeUndefined();
-        const bad = yield* run(mf, env({ APP_TWO_FACTOR_ISSUER: "Acme", [`APP_${N}`]: "" }));
+        const bad = yield* run(mf, env({ APP_TWO_FACTOR_ISSUER: "Acme", [`APP_${text}`]: "" }));
         expect(bad._tag).toBe("Failure");
       }),
     );
@@ -197,8 +204,8 @@ describe("empty environment variables", () => {
           const seen = MutableHashSet.empty<string>();
           const key = Schema.String.check(
             Schema.makeFilter(
-              (k: string) => {
-                MutableHashSet.add(seen, k);
+              (innerKey: string) => {
+                MutableHashSet.add(seen, innerKey);
                 return true;
               },
               {
@@ -210,18 +217,18 @@ describe("empty environment variables", () => {
           );
           const probe = Config.schema(Schema.Record(key, Schema.UndefinedOr(Schema.String)), ["P"]);
           yield* probe.parse(env({ P_A: "1", P_B: "", P_C_D: "2" }));
-          expect(Arr.sort(Arr.fromIterable(seen), Order.String)).toEqual(["A", "B", "C"]);
+          expect(Array.sort(Array.fromIterable(seen), Order.String)).toEqual(["A", "B", "C"]);
         }),
     );
 
     it.effect("preserveEmptyStrings: an empty value is a failure", () =>
       Effect.gen(function* () {
         const exit = yield* run(
-          optionalSecret(N),
-          env({ [N]: "" }, { preserveEmptyStrings: true }),
+          optionalSecret(text),
+          env({ [text]: "" }, { preserveEmptyStrings: true }),
         );
         expect(exit._tag).toBe("Failure");
-        expect(failureMessage(exit)).toContain(N);
+        expect(failureMessage(exit)).toContain(text);
       }),
     );
   });

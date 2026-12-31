@@ -12,12 +12,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Digest, SecureRandom } from "effect/crypto";
 import { flow } from "effect/Function";
 import * as Errors from "./Errors.ts";
@@ -160,13 +160,13 @@ export const memoryScimConnectionStore = (
   getById: (id) => Effect.sync(() => MutableHashMap.get(records, id)),
   getByTokenHash: (tokenHash) =>
     Effect.sync(() =>
-      Arr.findFirst(MutableHashMap.values(records), (record) => record.tokenHash === tokenHash),
+      Array.findFirst(MutableHashMap.values(records), (record) => record.tokenHash === tokenHash),
     ),
   listByOrganization: (organizationId) =>
     Effect.sync(() =>
-      Arr.sort(
-        Arr.filter(
-          Arr.fromIterable(MutableHashMap.values(records)),
+      Array.sort(
+        Array.filter(
+          Array.fromIterable(MutableHashMap.values(records)),
           (record) => record.organizationId === organizationId,
         ),
         byCreatedAt,
@@ -605,22 +605,26 @@ const parseBooleanString = (value: string): Option.Option<boolean> => {
 /** SCIM sends booleans as JSON booleans; Entra ID sometimes sends strings. */
 const asBoolean = flow(
   Schema.decodeUnknownOption(Schema.Union([Schema.Boolean, Schema.String])),
-  Option.flatMap((value) => (P.isBoolean(value) ? Option.some(value) : parseBooleanString(value))),
+  Option.flatMap((value) =>
+    Predicate.isBoolean(value) ? Option.some(value) : parseBooleanString(value),
+  ),
   Option.getOrNull,
 );
 
 const asString = flow(
   Schema.decodeUnknownOption(Schema.String),
-  Option.map(Str.trim),
-  Option.filter(Str.isNonEmpty),
+  Option.map(String.trim),
+  Option.filter(String.isNonEmpty),
   Option.getOrNull,
 );
 
 /** One entry of a multi-valued patch value: a string, or an object with a string `value`. */
 const entryString = (entry: unknown): Option.Option<string> =>
-  P.isString(entry)
+  Predicate.isString(entry)
     ? Option.some(entry)
-    : P.isObjectOrArray(entry) && P.hasProperty(entry, "value") && P.isString(entry.value)
+    : Predicate.isObjectOrArray(entry) &&
+        Predicate.hasProperty(entry, "value") &&
+        Predicate.isString(entry.value)
       ? Option.some(entry.value)
       : Option.none();
 
@@ -634,14 +638,14 @@ const entryString = (entry: unknown): Option.Option<string> =>
 const readEntries = (
   value: unknown,
   attribute: string,
-  normalize: (value: string) => string = Str.trim,
+  normalize: (value: string) => string = String.trim,
 ): Effect.Effect<Option.Option<ReadonlyArray<string>>, ScimError> => {
   if (value === undefined) return Effect.succeedNone;
-  const entries: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
-  const strings = Arr.map(entries, (entry) => Option.map(entryString(entry), normalize));
-  return Arr.isReadonlyArrayNonEmpty(strings) &&
-    Arr.every(strings, (entry) => Option.isSome(entry) && Str.isNonEmpty(entry.value))
-    ? Effect.succeedSome(Arr.getSomes(strings))
+  const entries: ReadonlyArray<unknown> = globalThis.Array.isArray(value) ? value : [value];
+  const strings = Array.map(entries, (entry) => Option.map(entryString(entry), normalize));
+  return Array.isReadonlyArrayNonEmpty(strings) &&
+    Array.every(strings, (entry) => Option.isSome(entry) && String.isNonEmpty(entry.value))
+    ? Effect.succeedSome(Array.getSomes(strings))
     : Effect.fail(badRequest(`Unreadable ${attribute} value`, "invalidValue"));
 };
 
@@ -759,7 +763,7 @@ const toUserResource = (
   const emails = emailIdentifiers(all);
   const pinned = user.attributes[SCIM_USERNAME_ATTRIBUTE];
   const userName =
-    P.isString(pinned) && emails.some((e) => e.value === pinned)
+    Predicate.isString(pinned) && emails.some((email) => email.value === pinned)
       ? pinned
       : Option.getOrElse(Identifier.primaryEmailValue(all), () => emails[0]?.value ?? user.id);
   const externalId = user.attributes[SCIM_EXTERNAL_ID_ATTRIBUTE];
@@ -767,7 +771,7 @@ const toUserResource = (
     id: user.id,
     userName,
     ...(user.name !== undefined && { displayName: user.name }),
-    ...(P.isString(externalId) && { externalId }),
+    ...(Predicate.isString(externalId) && { externalId }),
     emails: emails.map((identifier) =>
       identifier.value === userName
         ? { value: identifier.value, primary: true, type: "work" }
@@ -847,7 +851,9 @@ export const make = (
         ? Effect.succeed(config.defaultRole)
         : Effect.map(organizationStore.getOrganizationById(organizationId), (organization) =>
             Option.getOrElse(
-              Option.flatMap(organization, (o) => Option.fromUndefinedOr(o.defaultRole)),
+              Option.flatMap(organization, (options) =>
+                Option.fromUndefinedOr(options.defaultRole),
+              ),
               () => "member",
             ),
           );
@@ -915,6 +921,7 @@ export const make = (
         ) {
           return yield* notFound(`Group "${groupId}" not found`);
         }
+
         const team = foundTeam.value;
         return team;
       });
@@ -966,6 +973,7 @@ export const make = (
         if (Option.isNone(foundMember)) return Option.none<ScimUserResource>();
         const member = foundMember.value;
         const resource = yield* memberResource(connection, member, domains);
+
         // The address may be one of the user's other emails, not its userName.
         return Option.filter(resource, (found) => found.userName.toLowerCase() === userName);
       });
@@ -1126,6 +1134,7 @@ export const make = (
           yield* sessions.invalidateUserSessions(user.id);
           yield* revokeStandingAccess(credentials, user.id);
         }
+
         return updated;
       });
 
@@ -1150,7 +1159,7 @@ export const make = (
           status: "inactive",
           previousRole: member.role,
           role: Option.getOrElse(
-            Option.flatMap(organization, (o) => Option.fromUndefinedOr(o.defaultRole)),
+            Option.flatMap(organization, (options) => Option.fromUndefinedOr(options.defaultRole)),
             () => "member",
           ),
         });
@@ -1168,7 +1177,7 @@ export const make = (
         );
         if (!owners.some((owner) => owner.userId === member.userId)) return false;
         const others = yield* Effect.filter(
-          Arr.filter(owners, (owner) => owner.userId !== member.userId),
+          Array.filter(owners, (owner) => owner.userId !== member.userId),
           (owner) =>
             Effect.flatMap(
               users.get(owner.userId),
@@ -1176,7 +1185,8 @@ export const make = (
             ),
           { concurrency: 1 },
         );
-        return Arr.isReadonlyArrayEmpty(others);
+
+        return Array.isReadonlyArrayEmpty(others);
       });
 
     /**
@@ -1210,6 +1220,7 @@ export const make = (
         if (!active) yield* guardLastOwner(target);
         if (target.managed) return withUser(target, yield* setAccountActive(target.user, active));
         const member = yield* setMembershipActive(target.member, active);
+
         return { ...target, member };
       });
 
@@ -1233,6 +1244,7 @@ export const make = (
         if (previous !== undefined && isOnDomains(previous.value, target.domains)) {
           yield* identifiers.delete(previous.id);
         }
+
         return withUser(
           target,
           yield* writeAttributes(user, { set: { [SCIM_USERNAME_ATTRIBUTE]: email } }),
@@ -1246,17 +1258,17 @@ export const make = (
     const restatesProfile = (user: Types.User, userName: string, input: ScimUserInput) =>
       Effect.map(identifiers.listByUser(user.id), (all) => {
         const current = toUserResource(user, all);
-        const sent = Arr.dedupe([
+        const sent = Array.dedupe([
           userName,
           ...(input.emails ?? [])
             .map((email) => normalizeEmail(email.value))
-            .filter((e) => e !== ""),
+            .filter((entry) => entry !== ""),
         ]);
         const held = current.emails.map((email) => email.value);
         const sameEmails =
           input.emails === undefined ||
-          (Arr.isReadonlyArrayEmpty(Arr.difference(sent, held)) &&
-            Arr.isReadonlyArrayEmpty(Arr.difference(held, sent)));
+          (Array.isReadonlyArrayEmpty(Array.difference(sent, held)) &&
+            Array.isReadonlyArrayEmpty(Array.difference(held, sent)));
         return (
           current.userName === userName &&
           (input.displayName === undefined || input.displayName === current.displayName) &&
@@ -1299,13 +1311,13 @@ export const make = (
         const existing = yield* teamStore.listTeamMembers(teamId);
         const missing = yield* Effect.reduce(
           existing,
-          () => Arr.dedupe(desiredIds),
+          () => Array.dedupe(desiredIds),
           (remaining, member) =>
             Effect.as(
-              Arr.contains(remaining, member.userId)
+              Array.contains(remaining, member.userId)
                 ? Effect.void
                 : teamStore.removeTeamMember(teamId, member.userId),
-              Arr.filter(remaining, (id) => id !== member.userId),
+              Array.filter(remaining, (id) => id !== member.userId),
             ),
         );
         yield* Effect.forEach(
@@ -1319,6 +1331,7 @@ export const make = (
     const patchExternalId = (target: ScimTarget, op: PatchOp, { value }: PatchEntry) =>
       Effect.gen(function* () {
         yield* requireManaged(target);
+
         const externalId = asString(value);
         return withUser(
           target,
@@ -1341,7 +1354,7 @@ export const make = (
         const all = yield* identifiers.listByUser(target.user.id);
         const userName = toUserResource(target.user, all).userName;
         yield* Effect.forEach(
-          Arr.filter(
+          Array.filter(
             emailIdentifiers(all),
             (identifier) =>
               // Never unclaim the address `userName` resolves to — that
@@ -1434,6 +1447,7 @@ export const make = (
               onSome: (selected) => email === selected,
             }),
         );
+
         return target;
       });
 
@@ -1467,6 +1481,7 @@ export const make = (
             updatedAt: yield* DateTime.now,
           }),
         );
+
         return withUser(target, updated);
       });
 
@@ -1496,12 +1511,12 @@ export const make = (
         // Expand it so both dialects go through one code path.
         const expanded: ReadonlyArray<PatchEntry> =
           operation.path === undefined || operation.path.trim() === ""
-            ? P.isObject(operation.value)
-              ? R.collect(operation.value, (path, value) => ({ path, value }))
+            ? Predicate.isObject(operation.value)
+              ? Record.collect(operation.value, (path, value) => ({ path, value }))
               : []
             : [{ path: operation.path.trim(), value: operation.value }];
 
-        if (Arr.isReadonlyArrayEmpty(expanded)) {
+        if (Array.isReadonlyArrayEmpty(expanded)) {
           return yield* badRequest("PATCH operation has no usable path", "invalidPath");
         }
 
@@ -1521,6 +1536,7 @@ export const make = (
           updatedAt: yield* DateTime.now,
         });
         if (Option.isNone(foundRenamed)) return yield* notFound(`Group "${groupId}" not found`);
+
         const renamed = foundRenamed.value;
         return renamed;
       });
@@ -1531,7 +1547,7 @@ export const make = (
         // Only `remove` with no value at all clears the membership.
         const targets = Option.isSome(ids)
           ? ids.value
-          : Arr.map(yield* teamStore.listTeamMembers(team.id), (member) => member.userId);
+          : Array.map(yield* teamStore.listTeamMembers(team.id), (member) => member.userId);
         yield* Effect.forEach(targets, (userId) => teamStore.removeTeamMember(team.id, userId), {
           concurrency: 1,
           discard: true,
@@ -1549,8 +1565,8 @@ export const make = (
         // `replace` with an empty list is the one way to send "no members".
         const ids =
           op === "replace" &&
-          Array.isArray(operation.value) &&
-          Arr.isReadonlyArrayEmpty(operation.value)
+          globalThis.Array.isArray(operation.value) &&
+          Array.isReadonlyArrayEmpty(operation.value)
             ? Option.some<ReadonlyArray<string>>([])
             : yield* readEntries(operation.value, "members");
         if (op === "remove") {
@@ -1570,12 +1586,13 @@ export const make = (
                 discard: true,
               },
             );
+
         return team;
       });
 
     /** Apply a path-less PATCH operation (an attribute map) to a team. */
     const patchTeamAttributes = (groupId: string, team: Team, { value }: ScimPatchOperation) => {
-      if (!P.isObject(value)) {
+      if (!Predicate.isObject(value)) {
         return Effect.fail(badRequest("PATCH operation has no usable path", "invalidPath"));
       }
       const displayName = asString(value["displayName"]);
@@ -1639,6 +1656,7 @@ export const make = (
           tokenHash: yield* hashToken(token),
           createdAt: yield* DateTime.now,
         };
+
         return { connection: yield* connections.create(connection), token };
       }),
 
@@ -1673,6 +1691,7 @@ export const make = (
         yield* connections
           .update({ ...connection, lastUsedAt: yield* DateTime.now })
           .pipe(Effect.ignore);
+
         return connection;
       }),
 
@@ -1684,7 +1703,7 @@ export const make = (
         if (userName === "") {
           return yield* badRequest("userName is required", "invalidValue");
         }
-        const extras = Arr.dedupe(
+        const extras = Array.dedupe(
           (input.emails ?? [])
             .map((email) => normalizeEmail(email.value))
             .filter((email) => email !== "" && email !== userName),
@@ -1730,7 +1749,7 @@ export const make = (
           return yield* adoptUser(connection, input, {
             ...adoptee.value,
             extras: extras.filter((_, index) => Option.isNone(held[index + 1] ?? Option.none())),
-            ownExtras: Arr.getSomes(held.slice(1)),
+            ownExtras: Array.getSomes(held.slice(1)),
             attributes,
             domains,
           });
@@ -1788,7 +1807,7 @@ export const make = (
         }
 
         if (parsed !== null) {
-          const members = Arr.sort(
+          const members = Array.sort(
             yield* memberStore.listMembersByOrganization(organizationId),
             byCreatedAt,
           );
@@ -1810,7 +1829,7 @@ export const make = (
               ),
             { concurrency: 1 },
           );
-          return paginate(Arr.getSomes(matched), query);
+          return paginate(Array.getSomes(matched), query);
         }
 
         // Unfiltered: read one page of memberships, and only that page's users.
@@ -1822,9 +1841,9 @@ export const make = (
             ? []
             : memberStore.listMembersByOrganizationPage !== undefined
               ? yield* memberStore.listMembersByOrganizationPage(organizationId, page)
-              : Arr.take(
-                  Arr.drop(
-                    Arr.sort(
+              : Array.take(
+                  Array.drop(
+                    Array.sort(
                       yield* memberStore.listMembersByOrganization(organizationId),
                       byCreatedAt,
                     ),
@@ -1832,13 +1851,14 @@ export const make = (
                   ),
                   page.limit,
                 );
-        const resources = Arr.getSomes(
+        const resources = Array.getSomes(
           yield* Effect.forEach(
-            Arr.take(members, count),
+            Array.take(members, count),
             (member) => memberResource(connection, member, domains),
             { concurrency: 1 },
           ),
         );
+
         return { totalResults, startIndex, itemsPerPage: resources.length, resources };
       }),
 
@@ -1863,18 +1883,20 @@ export const make = (
         const desired =
           input.emails === undefined
             ? undefined
-            : Arr.dedupe([
+            : Array.dedupe([
                 userName,
-                ...input.emails.map((email) => normalizeEmail(email.value)).filter((e) => e !== ""),
+                ...input.emails
+                  .map((email) => normalizeEmail(email.value))
+                  .filter((entry) => entry !== ""),
               ]);
         if (desired !== undefined) {
           // Check every address it would claim before writing anything.
-          const held = Arr.map(
+          const held = Array.map(
             emailIdentifiers(yield* identifiers.listByUser(target.user.id)),
             (identifier) => identifier.value,
           );
           yield* Effect.forEach(
-            Arr.filter(desired, (email) => !Arr.contains(held, email)),
+            Array.filter(desired, (email) => !Array.contains(held, email)),
             (email) => requireOnDomains(email, target.domains),
             { concurrency: 1, discard: true },
           );
@@ -1890,11 +1912,11 @@ export const make = (
             () => desired,
             (remaining, identifier) =>
               Effect.as(
-                Arr.contains(remaining, identifier.value) ||
+                Array.contains(remaining, identifier.value) ||
                   !isOnDomains(identifier.value, current.domains)
                   ? Effect.void
                   : identifiers.delete(identifier.id),
-                Arr.filter(remaining, (email) => email !== identifier.value),
+                Array.filter(remaining, (email) => email !== identifier.value),
               ),
           );
           yield* Effect.forEach(missing, (email) => claimEmail(owner, email), {
@@ -1987,18 +2009,22 @@ export const make = (
           query?.filter === undefined ? null : yield* parseFilter(query.filter, ["displayName"]);
 
         const teams = yield* teamStore.listTeams(connection.organizationId);
-        const ordered = Arr.sort(teams, byCreatedAt);
+        const ordered = Array.sort(teams, byCreatedAt);
 
         // `displayName` is `caseExact: false` in this server's schema.
         const wanted = parsed?.value.toLowerCase();
         const page = paginate(
-          Arr.filter(ordered, (team) => wanted === undefined || team.name.toLowerCase() === wanted),
+          Array.filter(
+            ordered,
+            (team) => wanted === undefined || team.name.toLowerCase() === wanted,
+          ),
           query,
         );
         // Members are read for the page only.
         const resources = yield* Effect.forEach(page.resources, (team) => toGroupResource(team), {
           concurrency: 1,
         });
+
         return { ...page, resources };
       }),
 

@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as HttpServer from "./HttpServer.ts";
 import * as Root from "../index.ts";
@@ -163,7 +163,7 @@ describe("client IP at the HTTP boundary", () => {
         expect(
           (yield* Effect.promise(() => forwardedAttempt(handler, "203.0.113.9"))).status,
         ).not.toBe(429);
-        expect(Arr.fromIterable(keys).some((key) => key.endsWith("203.0.113.9"))).toBe(true);
+        expect(Array.fromIterable(keys).some((key) => key.endsWith("203.0.113.9"))).toBe(true);
         expect((yield* Effect.promise(() => forwardedAttempt(handler, "203.0.113.9"))).status).toBe(
           429,
         );
@@ -174,12 +174,12 @@ describe("client IP at the HTTP boundary", () => {
       const { handler } = limitedHandler({ trustedProxy: { hopCount: 1 } });
 
       expect((await forwardedAttempt(handler, "10.9.9.0, 203.0.113.9")).status).not.toBe(429);
-      const statuses = await Arr.reduce(
-        Arr.range(1, 12),
+      const statuses = await Array.reduce(
+        Array.range(1, 12),
         Promise.resolve<ReadonlyArray<number>>([]),
-        async (previous, i) => [
+        async (previous, index) => [
           ...(await previous),
-          (await forwardedAttempt(handler, `10.9.9.${i}, 203.0.113.9`)).status,
+          (await forwardedAttempt(handler, `10.9.9.${index}, 203.0.113.9`)).status,
         ],
       );
       expect(statuses.every((status) => status === 429)).toBe(true);
@@ -192,7 +192,7 @@ describe("client IP at the HTTP boundary", () => {
         expect(
           (yield* Effect.promise(() => forwardedAttempt(handler, "garbage, 203.0.113.9"))).status,
         ).not.toBe(429);
-        expect(Arr.fromIterable(keys).some((key) => key.includes("garbage"))).toBe(false);
+        expect(Array.fromIterable(keys).some((key) => key.includes("garbage"))).toBe(false);
         expect(
           (yield* Effect.promise(() => forwardedAttempt(handler, "other, 203.0.113.9"))).status,
         ).toBe(429);
@@ -206,7 +206,7 @@ describe("client IP at the HTTP boundary", () => {
         expect(
           (yield* Effect.promise(() => forwardedAttempt(handler, "203.0.113.9, garbage"))).status,
         ).toBe(429);
-        expect(Arr.fromIterable(keys)).toEqual([]);
+        expect(Array.fromIterable(keys)).toEqual([]);
       }),
     );
   });
@@ -283,7 +283,9 @@ describe("client IP at the HTTP boundary", () => {
         handler(authRequest("sign-up", { email: "a@b.com", password: PW }, from)),
       );
       expect(signUpResponse.status).toBe(429);
-      expect(Arr.fromIterable(keys).filter((key) => key.includes("203.0.113.30"))).toHaveLength(1);
+      expect(Array.fromIterable(keys).filter((key) => key.includes("203.0.113.30"))).toHaveLength(
+        1,
+      );
     }),
   );
 
@@ -335,7 +337,7 @@ describe("client IP at the HTTP boundary", () => {
     const { handler, keys } = limitedHandler({ trustedProxy: ClientIP.cloudflare });
 
     // Two address-less sign-ins: both refused, neither counted under a shared bucket.
-    await Arr.reduce(Arr.range(1, 2), Promise.resolve(), async (previous) => {
+    await Array.reduce(Array.range(1, 2), Promise.resolve(), async (previous) => {
       await previous;
       const res = await handler(
         authRequest("password", { email: "nobody@example.com", password: PW }),
@@ -345,7 +347,7 @@ describe("client IP at the HTTP boundary", () => {
         message: expect.stringContaining("Client address unavailable"),
       });
     });
-    expect(Arr.fromIterable(keys)).toEqual([]);
+    expect(Array.fromIterable(keys)).toEqual([]);
 
     // An endpoint with no rule is not limited, so it needs no address.
     const session = await handler(getRequest(CURRENT_SESSION));
@@ -371,14 +373,14 @@ describe("client IP at the HTTP boundary", () => {
           handler(authRequest("password", { email: "nobody@example.com", password: PW })),
         );
         expect(bare.status).toBe(429);
-        expect(Arr.fromIterable(keys)).toEqual([]);
+        expect(Array.fromIterable(keys)).toEqual([]);
 
         // A valid address is still keyed on its own: the refusals used no bucket.
         expect(
           (yield* Effect.promise(() => attempt(handler, "203.0.113.1", "6.6.6.6"))).status,
         ).not.toBe(429);
         expect(MutableHashSet.size(keys)).toBeGreaterThan(0);
-        Arr.forEach(keys, (key) => {
+        Array.forEach(keys, (key) => {
           expect(key.endsWith("203.0.113.1")).toBe(true);
         });
       }),
@@ -493,8 +495,12 @@ describe("the IP limit holds for every spelling of a limited path", () => {
 
   it("refuses each path variant once the limit is spent, on every limited endpoint", async () => {
     const handler = ipLimitedHandler(oncePerRule);
-    const cases = LIMITED_ENDPOINTS.flatMap(([method, path], e) =>
-      pathVariants(path).map((variant, v) => ({ method, variant, ip: `198.18.${e}.${v}` })),
+    const cases = LIMITED_ENDPOINTS.flatMap(([method, path], index) =>
+      pathVariants(path).map((variant, value) => ({
+        method,
+        variant,
+        ip: `198.18.${index}.${value}`,
+      })),
     );
     const outcomes: Array<string> = [];
     await inSequence(cases, async ({ method, variant, ip }) => {
@@ -510,7 +516,7 @@ describe("the IP limit holds for every spelling of a limited path", () => {
     const handler = ipLimitedHandler(oncePerRule);
     const outcomes: Array<string> = [];
     await inSequence(
-      LIMITED_ENDPOINTS.map((endpoint, e) => ({ endpoint, ip: `198.19.0.${e}` })),
+      LIMITED_ENDPOINTS.map((endpoint, index) => ({ endpoint, ip: `198.19.0.${index}` })),
       async ({ endpoint: [method, path], ip }) => {
         expect((await handler(fromAddress(method, path, ip))).status).not.toBe(429);
         await inSequence(pathVariants(path), async (variant) => {
@@ -546,7 +552,7 @@ describe("the IP limit holds for every spelling of a limited path", () => {
           { "cf-connecting-ip": ip },
         );
         const statuses: Array<number> = [];
-        await inSequence(Arr.range(1, 12), async () => {
+        await inSequence(Array.range(1, 12), async () => {
           const res = await handler(new Request(`http://test${path}`, signInRequest.clone()));
           statuses.push(res.status);
         });
@@ -652,7 +658,7 @@ describe("an IP limit rule that counts refusals", () => {
     ["a persistence", persistence],
   ])("blocks an address after its refusals, over %s limiter", async (_name, rateLimiter) => {
     const handler = refusalsHandler(rateLimiter);
-    const guesses = Arr.makeBy(3, () => readSession("203.0.113.50"));
+    const guesses = Array.makeBy(3, () => readSession("203.0.113.50"));
     expect(await statusesOf(handler, guesses)).toEqual([401, 401, 429]);
     const blocked = await handler(readSession("203.0.113.50"));
     // The hour's block, not what is left of the minute's window.
@@ -662,7 +668,7 @@ describe("an IP limit rule that counts refusals", () => {
 
   it("serves a request with no client address, uncounted", async () => {
     const handler = refusalsHandler(memoryRateLimiterLayer());
-    const guesses = Arr.makeBy(3, () => new Request("http://test/sessions/current"));
+    const guesses = Array.makeBy(3, () => new Request("http://test/sessions/current"));
     expect(await statusesOf(handler, guesses)).toEqual([401, 401, 401]);
   });
 });

@@ -5,7 +5,7 @@
  *
  * @module oidc-logout
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
@@ -75,7 +75,7 @@ export const memoryOidcSessionClientStore = (): typeof OidcSessionClientStore.Se
   const records = MutableHashMap.empty<string, OidcSessionClient>();
   const prune = amortizedPrune(records);
   const where = (matches: (record: OidcSessionClient) => boolean) =>
-    Arr.filter(Arr.fromIterable(MutableHashMap.values(records)), matches);
+    Array.filter(Array.fromIterable(MutableHashMap.values(records)), matches);
   const takeWhere = (matches: (record: OidcSessionClient) => boolean) =>
     Effect.sync(() => {
       const taken = where(matches);

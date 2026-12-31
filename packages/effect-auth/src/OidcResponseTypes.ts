@@ -3,10 +3,10 @@
  * reaches the client: OAuth 2.0 Multiple Response Types, OIDC Core §3.2 and
  * §3.3, and Form Post Response Mode. `OidcProvider` re-exports the public part.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
@@ -78,9 +78,9 @@ const VALUES = ["code", "id_token", "token"];
 /** `value` as one of {@link OIDC_RESPONSE_TYPES}, whatever order its words come in. */
 export const parseResponseType = (value: string): Option.Option<OidcResponseType> => {
   const words = value.split(" ");
-  const canonical = Arr.filter(VALUES, (word) => Arr.contains(words, word));
+  const canonical = Array.filter(VALUES, (word) => Array.contains(words, word));
   return words.length === canonical.length
-    ? Arr.findFirst(OIDC_RESPONSE_TYPES, (type) => type === canonical.join(" "))
+    ? Array.findFirst(OIDC_RESPONSE_TYPES, (type) => type === canonical.join(" "))
     : Option.none();
 };
 
@@ -88,9 +88,9 @@ export const parseResponseType = (value: string): Option.Option<OidcResponseType
 export const issuedBy = (type: OidcResponseType) => {
   const words = type.split(" ");
   return {
-    code: Arr.contains(words, "code"),
-    idToken: Arr.contains(words, "id_token"),
-    accessToken: Arr.contains(words, "token"),
+    code: Array.contains(words, "code"),
+    idToken: Array.contains(words, "id_token"),
+    accessToken: Array.contains(words, "token"),
   };
 };
 
@@ -99,11 +99,11 @@ export const isLegacy = (type: OidcResponseType): boolean => type !== "code";
 
 /** The response types a provider with `support` answers. */
 export const supportedTypes = (support: Support): ReadonlyArray<OidcResponseType> =>
-  Arr.filter(OIDC_RESPONSE_TYPES, (type) => support.legacy || !isLegacy(type));
+  Array.filter(OIDC_RESPONSE_TYPES, (type) => support.legacy || !isLegacy(type));
 
 /** The response modes a provider with `support` answers in. */
 export const supportedModes = (support: Support): ReadonlyArray<OidcResponseMode> =>
-  Arr.filter(
+  Array.filter(
     OIDC_RESPONSE_MODES,
     (mode) =>
       mode === "query" ||
@@ -120,19 +120,19 @@ export const allowedType = (
   Option.filter(
     parseResponseType(request.responseType),
     (type) =>
-      Arr.contains(supportedTypes(support), type) &&
-      Arr.some(registered, (entry) => Option.contains(parseResponseType(entry), type)),
+      Array.contains(supportedTypes(support), type) &&
+      Array.some(registered, (entry) => Option.contains(parseResponseType(entry), type)),
   );
 
 type ModeRequest = Pick<OidcAuthorizationParameters, "responseType" | "responseMode">;
 
 /** Whether `request` asks for more than a code, in words the provider may not know. */
 const asksForTokens = (request: ModeRequest) =>
-  Arr.some(request.responseType.split(" "), (word) => word === "token" || word === "id_token");
+  Array.some(request.responseType.split(" "), (word) => word === "token" || word === "id_token");
 
 /** The mode `request` names, unless it is unknown, off, or would put a token in a query. */
 const requestedMode = (support: Support, request: ModeRequest) =>
-  Arr.findFirst(
+  Array.findFirst(
     supportedModes(support),
     (mode) => mode === request.responseMode && !(mode === "query" && asksForTokens(request)),
   );
@@ -156,7 +156,7 @@ const decodeModeClaim = Schema.decodeUnknownOption(
 
 /** The `response_mode` a request object names. */
 const objectMode = (requestObject: string): Option.Option<string> =>
-  Arr.get(requestObject.split("."), 1).pipe(
+  Array.get(requestObject.split("."), 1).pipe(
     Option.flatMap((payload) => Result.getSuccess(Base64Url.decodeString(payload))),
     Option.flatMap(decodeModeClaim),
     Option.map((claims) => claims.response_mode),
@@ -189,8 +189,8 @@ export const deliver = (
   }
   if (mode === "query") return { redirectTo: buildRedirect(redirectUri, params) };
   // `%20`, not `+`: a client that only percent-decodes its fragment reads it too.
-  const fragment = Arr.map(
-    R.toEntries(params),
+  const fragment = Array.map(
+    Record.toEntries(params),
     ([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
   ).join("&");
   return { redirectTo: `${redirectUri}#${fragment}` };
@@ -231,7 +231,7 @@ export const bindingClaims =
         Base64Url.encode(bytes.subarray(0, bytes.length / 2)),
       );
     return Effect.all(
-      R.getSomes({
+      Record.getSomes({
         at_hash: Option.map(beside.accessToken, halfHash),
         c_hash: Option.map(beside.code, halfHash),
       }),

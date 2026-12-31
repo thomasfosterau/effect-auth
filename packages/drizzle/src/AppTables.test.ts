@@ -270,6 +270,7 @@ describe("an application's own API key and token tables", () => {
       const after = yield* run(
         Effect.gen(function* () {
           const keys = yield* Auth.ApiKey.ApiKeyStore;
+
           return {
             keys: yield* keys.listByUserId(userId),
             kept: Option.getOrNull(yield* keys.get(kept.id)),

@@ -23,12 +23,12 @@
  *
  * @since 0.9.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
@@ -151,7 +151,7 @@ const readCapped = (
   return response.stream.pipe(
     // A bodiless answer (a 202 or 204) is an empty body, not a failed read.
     Stream.catchIf(
-      (error) => P.isTagged(error.reason, "EmptyBodyError"),
+      (error) => Predicate.isTagged(error.reason, "EmptyBodyError"),
       () => Stream.empty,
     ),
     Stream.mapError(
@@ -163,7 +163,7 @@ const readCapped = (
         }),
     ),
     Stream.runFoldEffect(
-      () => ({ chunks: Arr.empty<Uint8Array>(), size: 0 }),
+      () => ({ chunks: Array.empty<Uint8Array>(), size: 0 }),
       (acc, chunk) =>
         acc.size + chunk.byteLength > maxBodyBytes
           ? Effect.fail(tooLarge(maxBodyBytes))

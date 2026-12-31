@@ -1,6 +1,6 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -199,7 +199,7 @@ const interop: ReadonlyArray<
   [JERRY, false, false, false],
 ];
 
-const interopCases = Arr.flatMap(interop, ([user, create, others, own]) => {
+const interopCases = Array.flatMap(interop, ([user, create, others, own]) => {
   const other = user === RICK ? MORTY : RICK;
   return [
     [evaluation(user, "can_read_user", { type: "user", id: BETH }), true],
@@ -608,7 +608,7 @@ describe("searchResource", () => {
         { concurrency: 1 },
       );
       expect(refusals.map((refusal) => failureOf(refusal))).toMatchObject(
-        Arr.makeBy(4, () => ({ code: "NOT_ENUMERABLE" })),
+        Array.makeBy(4, () => ({ code: "NOT_ENUMERABLE" })),
       );
       const response = yield* call(
         app(),
@@ -830,6 +830,7 @@ const network = (answers: Readonly<Record<string, readonly [status: number, body
           }),
         });
       }
+
       return HttpClientResponse.fromWeb(sending, new Response(answer[1], { status: answer[0] }));
     }),
   );
@@ -860,7 +861,7 @@ describe("remote", () => {
         Effect.provide(layer),
       );
       expect(decision.allowed).toBe(true);
-      const asked = Arr.getUnsafe(sent, 1);
+      const asked = Array.getUnsafe(sent, 1);
       expect(asked.url).toBe(`${REMOTE}/access/v1/evaluation`);
       expect(asked.request.headers.get("authorization")).toBe("Bearer s3cret");
       expect(yield* json(asked.request)).toEqual({

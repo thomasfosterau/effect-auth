@@ -272,7 +272,9 @@ export const generateOtp = (
 ): Effect.Effect<string> => {
   const symbols = ALPHABETS[alphabet];
   return Effect.replicateEffect(
-    Effect.map(crypto.intBetween(0, symbols.length, { halfOpen: true }), (i) => symbols.charAt(i)),
+    Effect.map(crypto.intBetween(0, symbols.length, { halfOpen: true }), (index) =>
+      symbols.charAt(index),
+    ),
     Math.max(0, Math.ceil(length)),
     { concurrency: 1 },
   ).pipe(Effect.map((chars) => chars.join("")));
@@ -311,6 +313,7 @@ export const issueCode = (
     const drawnId = yield* randomBase64UrlToken(crypto);
     const attemptId = options.bound ? Option.some(drawnId) : Option.none<string>();
     const now = yield* DateTime.now;
+
     return {
       code,
       attemptId,

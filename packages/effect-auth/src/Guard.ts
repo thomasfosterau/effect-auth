@@ -51,9 +51,9 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as Authorizer from "./Authorizer.ts";
 import * as Condition from "./Condition.ts";
 import type * as Errors from "./Errors.ts";
@@ -269,7 +269,7 @@ export interface GuardOptions<Id, User extends Viewer, Rung extends string> {
   readonly ownedType?: string;
 }
 
-const axisName = (min: string | Ladder.Axis): string => (P.isString(min) ? min : min.name);
+const axisName = (min: string | Ladder.Axis): string => (Predicate.isString(min) ? min : min.name);
 
 /** Thrown by {@link make} for a `principalType` it refuses. */
 class ReservedPrincipalTypeError extends Schema.TaggedError<
@@ -373,7 +373,7 @@ export const make = <Id, User extends Viewer, Rung extends string>(
   // gate passes for it and no owned row with an empty owner is its own.
   const viewer: Effect.Effect<Option.Option<User>, never, Id> = Effect.map(
     options.viewer,
-    Option.filter((user) => Str.isNonEmpty(user.id)),
+    Option.filter((user) => String.isNonEmpty(user.id)),
   );
 
   const requireUser: Effect.Effect<User, Unauthorized, Id> = Effect.flatMap(
@@ -508,5 +508,6 @@ export const requireSystem = (
       .check(input)
       .pipe(Authorizer.CurrentPrincipal.provide(principal));
     if (!allowed) return yield* new Forbidden({ message: "Forbidden" });
+
     return principal;
   });

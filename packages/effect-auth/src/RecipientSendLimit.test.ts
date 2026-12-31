@@ -15,9 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { KeyValueStore } from "effect/persistence";
 import * as TestClock from "effect/testing/TestClock";
 import * as EmailOtp from "./email/EmailOtp.ts";
@@ -246,7 +246,7 @@ const run = <A, E>(
 /** `count` sends to `recipient`, each outcome as its tag and message (`"ok"` on success). */
 const sendTimes = (send: Send, recipient: string, count: number) =>
   Effect.forEach(
-    Arr.range(1, count),
+    Array.range(1, count),
     () =>
       Effect.result(send(recipient)).pipe(
         Effect.map((outcome) =>
@@ -279,25 +279,26 @@ describe.each(paths)("recipient send cap: $name", (path) => {
   it.effect("refuses the 6th send in the window with a RateLimitError carrying retryAfter", () =>
     Effect.gen(function* () {
       const { result, world } = yield* Effect.promise(() =>
-        run((w) =>
+        run((writer) =>
           Effect.gen(function* () {
-            const send = yield* path.make(w, noCooldown);
+            const send = yield* path.make(writer, noCooldown);
             const outcomes = yield* sendTimes(send, path.known, 5);
             const refused = yield* Effect.flip(send(path.known));
+
             return { outcomes, refused };
           }),
         ),
       );
       expect(result.outcomes).toEqual(ok5);
-      assert(P.isTagged(result.refused, "RateLimitError"));
+      assert(Predicate.isTagged(result.refused, "RateLimitError"));
       assert(isRecipientSendCapped(result.refused));
-      const retryAfter = P.hasProperty(result.refused, "retryAfter")
+      const retryAfter = Predicate.hasProperty(result.refused, "retryAfter")
         ? result.refused.retryAfter
         : undefined;
       assert(Duration.isDuration(retryAfter));
       expect(Duration.toMillis(retryAfter)).toBe(HOUR);
       // Five messages went to the known recipient; the refused one sent nothing.
-      expect(world.sent).toEqual(Arr.makeBy(5, () => path.known));
+      expect(world.sent).toEqual(Array.makeBy(5, () => path.known));
       expect(entryCount(world, path.purpose, path.known)).toEqual(Option.some(6));
     }),
   );
@@ -307,9 +308,10 @@ describe.each(paths)("recipient send cap: $name", (path) => {
     () =>
       Effect.gen(function* () {
         const { result, world } = yield* Effect.promise(() =>
-          run((w) =>
+          run((writer) =>
             Effect.gen(function* () {
-              const send = yield* path.make(w, noCooldown);
+              const send = yield* path.make(writer, noCooldown);
+
               return {
                 known: yield* sendTimes(send, path.known, 7),
                 unknown: yield* sendTimes(send, path.unknown, 7),
@@ -334,12 +336,13 @@ describe.each(paths)("recipient send cap: $name", (path) => {
   it.effect("opens again when the window ends", () =>
     Effect.gen(function* () {
       const { result } = yield* Effect.promise(() =>
-        run((w) =>
+        run((writer) =>
           Effect.gen(function* () {
-            const send = yield* path.make(w, noCooldown);
+            const send = yield* path.make(writer, noCooldown);
             const first = yield* sendTimes(send, path.known, 6);
             yield* TestClock.adjust(Duration.millis(HOUR));
             const next = yield* sendTimes(send, path.known, 6);
+
             return { first, next };
           }),
         ),
@@ -352,12 +355,12 @@ describe.each(paths)("recipient send cap: $name", (path) => {
   it.effect("counts every send the cooldown lets through, under the defaults", () =>
     Effect.gen(function* () {
       const { result } = yield* Effect.promise(() =>
-        run((w) =>
+        run((writer) =>
           Effect.gen(function* () {
             // The default cooldown (none for the reset) and the default cap.
-            const send = yield* path.make(w, { resendCooldown: 60_000 });
+            const send = yield* path.make(writer, { resendCooldown: 60_000 });
             return yield* Effect.forEach(
-              Arr.range(1, 6),
+              Array.range(1, 6),
               () =>
                 sendTimes(send, path.known, 1).pipe(
                   Effect.tap(() => TestClock.adjust(Duration.seconds(61))),
@@ -374,21 +377,22 @@ describe.each(paths)("recipient send cap: $name", (path) => {
   it.effect("takes its own limit, and counts nothing under false", () =>
     Effect.gen(function* () {
       const { result, world } = yield* Effect.promise(() =>
-        run((w) =>
+        run((writer) =>
           Effect.gen(function* () {
-            const two = yield* path.make(w, {
+            const two = yield* path.make(writer, {
               ...noCooldown,
               recipientSendLimit: { max: 2, window: 10 * 60_000 },
             });
             const limited = yield* sendTimes(two, path.unknown, 3);
-            const off = yield* path.make(w, { ...noCooldown, recipientSendLimit: false });
+            const off = yield* path.make(writer, { ...noCooldown, recipientSendLimit: false });
             const unlimited = yield* sendTimes(off, path.known, 12);
+
             return { limited, unlimited };
           }),
         ),
       );
       expect(result.limited).toEqual(["ok", "ok", capped]);
-      expect(result.unlimited).toEqual(Arr.makeBy(12, () => "ok"));
+      expect(result.unlimited).toEqual(Array.makeBy(12, () => "ok"));
       expect(entryCount(world, path.purpose, path.known)).toEqual(Option.none());
     }),
   );
@@ -396,16 +400,16 @@ describe.each(paths)("recipient send cap: $name", (path) => {
   it.effect("keys the count on the recipient's digest, never the raw address", () =>
     Effect.gen(function* () {
       const { world } = yield* Effect.promise(() =>
-        run((w) =>
+        run((writer) =>
           Effect.gen(function* () {
-            const send = yield* path.make(w, noCooldown);
+            const send = yield* path.make(writer, noCooldown);
             yield* send(path.known);
             yield* send(path.unknown);
             if (path.knownSpelling !== undefined) yield* send(path.knownSpelling);
           }),
         ),
       );
-      const keys = Arr.fromIterable(MutableHashMap.keys(world.rateLimits));
+      const keys = Array.fromIterable(MutableHashMap.keys(world.rateLimits));
       expect(keys.toSorted()).toEqual(
         [
           `recipient-send:${path.purpose}:${sha256Hex(path.known)}`,
@@ -442,13 +446,14 @@ describe("recipient send cap: email verification resend", () => {
             const first = yield* sendTimes(resend, unverifiedEmail, 6);
             yield* TestClock.adjust(Duration.millis(HOUR));
             const next = yield* sendTimes(resend, unverifiedEmail, 1);
+
             return { first, next };
           }),
         ),
       );
       expect(result.first).toEqual([...ok5, capped]);
       expect(result.next).toEqual(["ok"]);
-      expect(Arr.fromIterable(MutableHashMap.keys(world.rateLimits))).toEqual([
+      expect(Array.fromIterable(MutableHashMap.keys(world.rateLimits))).toEqual([
         `recipient-send:email-verification:${sha256Hex(unverifiedEmail)}`,
       ]);
     }),
@@ -464,7 +469,7 @@ describe("recipient send cap: email verification resend", () => {
           }),
         ),
       );
-      expect(result).toEqual(Arr.makeBy(8, () => "ok"));
+      expect(result).toEqual(Array.makeBy(8, () => "ok"));
       expect(MutableHashMap.size(world.rateLimits)).toBe(0);
     }),
   );

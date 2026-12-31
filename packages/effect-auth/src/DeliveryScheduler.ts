@@ -84,6 +84,7 @@ export class DeliveryScheduler extends Context.Service<
             Effect.timeoutOption(options.shutdownTimeout ?? DEFAULT_SHUTDOWN_TIMEOUT),
           ),
         );
+
         return {
           // Started later, as `forkDetach` is, so none of the send runs on
           // the response path.

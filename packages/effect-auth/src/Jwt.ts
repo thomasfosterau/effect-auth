@@ -8,7 +8,7 @@
  */
 
 import * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -20,7 +20,7 @@ import * as Redacted from "effect/Redacted";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -472,7 +472,7 @@ const reasonMessage = (reason: JoseError.JoseErrorReason): string =>
 /** Whether verification failed only because the token's `exp` has passed. */
 const isExpiry = (error: JoseJwt.JwtError): boolean =>
   JoseError.isJoseError(error) &&
-  P.isTagged(error.reason, "ClaimValidationFailed") &&
+  Predicate.isTagged(error.reason, "ClaimValidationFailed") &&
   error.reason.claim === "exp";
 
 /** A JOSE or claims-schema failure as a {@link JwtError}. */
@@ -503,6 +503,7 @@ export const generateKeyPair = (
           }),
       ),
     );
+
     return {
       id,
       algorithm,
@@ -514,7 +515,7 @@ export const generateKeyPair = (
 
 /** The key set {@link JwtService.getJwks} serves for `keys`. */
 const keySetOf = (keys: ReadonlyArray<Signer.SignerKey>): Jwks => ({
-  keys: Arr.map(keys, Signer.publicJwk),
+  keys: Array.map(keys, Signer.publicJwk),
 });
 
 /**
@@ -524,8 +525,8 @@ const keySetOf = (keys: ReadonlyArray<Signer.SignerKey>): Jwks => ({
 const verifyingAlgorithms = (
   keys: ReadonlyArray<Signer.SignerKey>,
 ): ReadonlyArray<Jwk.AsymmetricAlgorithm> =>
-  Arr.isReadonlyArrayNonEmpty(keys)
-    ? Arr.dedupe(Arr.map(keys, (key) => key.algorithm))
+  Array.isReadonlyArrayNonEmpty(keys)
+    ? Array.dedupe(Array.map(keys, (key) => key.algorithm))
     : JWT_ALGORITHMS;
 
 /** The JWE key for stored private keys: the purpose's key, as a `dir` secret. */
@@ -625,6 +626,7 @@ export const keyStoreSigner = (
           kid: pair.id,
           cty: PRIVATE_KEY_CONTENT_TYPE,
         });
+
         return Redacted.value(token);
       }).pipe(Effect.mapError(encryptionFailed), Effect.provideContext(context));
 
@@ -634,7 +636,7 @@ export const keyStoreSigner = (
         if (cipher === undefined && isCompactJwe(pair.privateKey)) {
           // A key that did not seal it fails authentication, so the first to open it is the one.
           const opened = yield* Effect.firstSuccessOf(
-            (yield* keys).map((k) => Jwe.decrypt(pair.privateKey, k)),
+            (yield* keys).map((secretKey) => Jwe.decrypt(pair.privateKey, secretKey)),
           );
           // The protected header is authenticated: a JWE moved to another key id is refused.
           if (opened.protectedHeader.kid !== pair.id) {
@@ -671,7 +673,7 @@ export const keyStoreSigner = (
         onSome: Effect.succeed,
         onNone: () =>
           Effect.gen(function* () {
-            const pair = Arr.findFirst(yield* store.list, (stored) => stored.id === keyId);
+            const pair = Array.findFirst(yield* store.list, (stored) => stored.id === keyId);
             if (Option.isNone(pair)) {
               return yield* new JwtError({
                 code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
@@ -679,6 +681,7 @@ export const keyStoreSigner = (
               });
             }
             const imported = yield* importSigningKey(pair.value);
+
             MutableHashMap.set(signingKeys, keyId, imported);
             return imported;
           }),
@@ -720,7 +723,7 @@ export const keyStoreSigner = (
 
     return Signer.Signer.of({
       activeKey: getOrCreateActiveKey().pipe(Effect.map(signerKeyOf), asSignerError),
-      keys: Effect.map(store.list, Arr.map(signerKeyOf)),
+      keys: Effect.map(store.list, Array.map(signerKeyOf)),
       sign: (keyId, data) =>
         Effect.gen(function* () {
           const signingKey = yield* signingKeyOf(keyId);
@@ -741,6 +744,7 @@ export const keyStoreSigner = (
         if (Option.isSome(previous) && previous.value.id !== pair.id) {
           yield* store.retire(previous.value.id, yield* DateTime.now);
         }
+
         return signerKeyOf(pair);
       }).pipe(asSignerError),
     });
@@ -751,7 +755,7 @@ const asAuthError = <A, R>(
   self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
 ): Effect.Effect<A, Errors.AuthError, R> =>
   Effect.mapError(self, (error) =>
-    P.isTagged(error, "SignerError")
+    Predicate.isTagged(error, "SignerError")
       ? new Errors.AuthError({ message: error.message, cause: error })
       : error,
   );
@@ -761,7 +765,7 @@ const asJwtError = <A, R>(
   self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
 ): Effect.Effect<A, JwtError | Errors.AuthError, R> =>
   Effect.mapError(self, (error) =>
-    P.isTagged(error, "SignerError")
+    Predicate.isTagged(error, "SignerError")
       ? // The key-store signer's own failure keeps its code.
         error.cause instanceof JwtError
         ? error.cause
@@ -777,7 +781,9 @@ const asJwtError = <A, R>(
 const asSignerError = <A, R>(
   self: Effect.Effect<A, JwtError | Errors.AuthError, R>,
 ): Effect.Effect<A, Signer.SignerError | Errors.AuthError, R> =>
-  Effect.mapError(self, (error) => (P.isTagged(error, "JwtError") ? toSignerError(error) : error));
+  Effect.mapError(self, (error) =>
+    Predicate.isTagged(error, "JwtError") ? toSignerError(error) : error,
+  );
 
 /**
  * Create a JWT service over the {@link Signer.Signer} in context: the keys,
@@ -811,10 +817,10 @@ export const makeWithSigner = (
      * keys (in a KMS, say) are known only when asked for.
      */
     const profileAlgorithms = (algorithms: ReadonlyArray<Jwk.AsymmetricAlgorithm>) => {
-      const allowed = Arr.filter(algorithms, (algorithm) =>
+      const allowed = Array.filter(algorithms, (algorithm) =>
         CryptoProfile.allowsJwsAlgorithm(profile, algorithm),
       );
-      return Arr.isReadonlyArrayNonEmpty(allowed)
+      return Array.isReadonlyArrayNonEmpty(allowed)
         ? Effect.succeed(allowed)
         : Effect.fail(
             new JwtError({
@@ -830,7 +836,8 @@ export const makeWithSigner = (
      */
     const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
       const now = yield* DateTime.now;
-      return Arr.filter(
+
+      return Array.filter(
         yield* asAuthError(signer.keys),
         (key) =>
           key.retiredAt === undefined ||
@@ -858,12 +865,13 @@ export const makeWithSigner = (
     const keySetFor = Effect.fn("JwtService.keySetFor")(function* (
       keys: ReadonlyArray<Signer.SignerKey>,
     ) {
-      const fingerprint = Arr.map(keys, (key) => `${key.id}|${key.algorithm}`).join(";");
+      const fingerprint = Array.map(keys, (key) => `${key.id}|${key.algorithm}`).join(";");
       const cached = MutableRef.get(keySetCache);
       if (cached.fingerprint === fingerprint && Option.isSome(cached.keySet)) {
         return cached.keySet.value;
       }
       const keySet = yield* JoseJwks.makeLocal(keySetOf(keys));
+
       MutableRef.set(keySetCache, { fingerprint, keySet: Option.some(keySet) });
       return keySet;
     });
@@ -921,11 +929,12 @@ export const makeWithSigner = (
           Effect.provideService(JoseJwks.Jwks, keySet),
           Effect.provideContext(context),
         );
+
         return verified.claims;
       });
 
     return {
-      signingAlgorithms: Arr.filter(JWT_ALGORITHMS, (algorithm) =>
+      signingAlgorithms: Array.filter(JWT_ALGORITHMS, (algorithm) =>
         CryptoProfile.allowsJwsAlgorithm(profile, algorithm),
       ),
 
@@ -987,9 +996,10 @@ export const makeWithSigner = (
 
       getJwks: Effect.gen(function* () {
         const keys = yield* verifyingKeys();
-        if (Arr.some(keys, (key) => key.retiredAt === undefined)) return keySetOf(keys);
+        if (Array.some(keys, (key) => key.retiredAt === undefined)) return keySetOf(keys);
         // Publish the key before its first signature: a verifier may cache this answer.
         yield* asAuthError(signer.activeKey);
+
         return keySetOf(yield* verifyingKeys());
       }).pipe(Effect.withSpan("JwtService.getJwks")),
 
@@ -1124,6 +1134,7 @@ export const remoteJwksVerifier = (
       "RemoteJwksConfig.algorithms",
       config.algorithms ?? JWT_ALGORITHMS,
     );
+
     const options: JoseJwt.VerifyWithKeySetOptions = {
       ...(config.tokenType !== false && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),
       algorithms,

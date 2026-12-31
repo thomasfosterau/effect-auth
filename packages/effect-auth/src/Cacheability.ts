@@ -8,9 +8,9 @@
  * @module cacheability
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Entity from "./Entity.ts";
 import type * as Guard from "./Guard.ts";
 import type * as Ladder from "./Ladder.ts";
@@ -52,7 +52,7 @@ export type ServeableAxis =
 export const publiclyServeable =
   (axes: ReadonlyArray<ServeableAxis>) =>
   (attributes: unknown): boolean => {
-    if (!P.isObject(attributes)) {
+    if (!Predicate.isObject(attributes)) {
       return false;
     }
     const record = attributes;
@@ -176,12 +176,12 @@ export const publicReach = (
     action: options.action ?? Entity.ref("Action", "read"),
     slice: Entity.slice([principal]),
   });
-  if (P.isTagged(compiled, "Inexact")) {
+  if (Predicate.isTagged(compiled, "Inexact")) {
     return { _tag: "Undecided", reasons: compiled.reasons };
   }
   const { scope } = compiled;
-  if (P.isTagged(scope, "AllowAll")) return { _tag: "All" };
-  if (P.isTagged(scope, "Deny")) return { _tag: "None" };
+  if (Predicate.isTagged(scope, "AllowAll")) return { _tag: "All" };
+  if (Predicate.isTagged(scope, "Deny")) return { _tag: "None" };
   return { _tag: "Some", scope };
 };
 
@@ -197,8 +197,8 @@ export const publicReachByType = (
   bindings: ReadonlyArray<ReadScope.Binding>,
   options: PublicReachOptions = {},
 ): Readonly<Record<string, PublicReach["_tag"]>> =>
-  R.fromEntries(
-    Arr.map(bindings, (binding) => [
+  Record.fromEntries(
+    Array.map(bindings, (binding) => [
       binding.resourceType,
       publicReach(policies, binding, options)._tag,
     ]),

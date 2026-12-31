@@ -11,8 +11,8 @@ import type { PGlite } from "@electric-sql/pglite";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import { SqlClient } from "effect/sql";
 import { afterAll, assert, beforeAll, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -35,13 +35,13 @@ beforeAll(async () => {
     INSERT INTO follows VALUES ('u-other', 'u-member'), ('u-other', 'u-admin');
   `);
   // One statement for the whole corpus: five parameters per row.
-  const placeholders = Arr.map(corpus, (_, index) => {
+  const placeholders = Array.map(corpus, (_, index) => {
     const base = index * 5;
     return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`;
   }).join(", ");
   await database.query(
     `INSERT INTO owned VALUES ${placeholders}`,
-    Arr.flatMap(corpus, (row) => [row.id, row.owner, row.visibility, row.draft, row.score]),
+    Array.flatMap(corpus, (row) => [row.id, row.owner, row.visibility, row.draft, row.score]),
   );
 }, SETUP_TIMEOUT);
 
@@ -57,12 +57,12 @@ interface CorpusRow {
   readonly score: number | null;
 }
 
-const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap(
+const corpus: ReadonlyArray<CorpusRow> = Array.flatMap(
   ["u-admin", "u-member", "u-other", null],
   (owner) =>
-    Arr.flatMap(["public", "followers", "private", null], (visibility) =>
-      Arr.flatMap([false, true, null], (draft) =>
-        Arr.map([0, 10, null], (score) => ({
+    Array.flatMap(["public", "followers", "private", null], (visibility) =>
+      Array.flatMap([false, true, null], (draft) =>
+        Array.map([0, 10, null], (score) => ({
           id: `${owner ?? "none"}/${visibility ?? "none"}/${String(draft)}/${String(score)}`,
           owner,
           visibility,
@@ -135,16 +135,16 @@ const compiled = (viewer: string | null): ReadScope.ReadScope => {
     action: Entity.ref("Action", "read"),
     slice: Entity.slice([principal]),
   });
-  assert(P.isTagged(result, "Exact"));
+  assert(Predicate.isTagged(result, "Exact"));
   return result.scope;
 };
 
 /** The kernel's own decision on every corpus row: the specification. */
 const kernel = (viewer: string | null) => {
   const principal = principalOf(viewer);
-  return Arr.sort(
-    Arr.map(
-      Arr.filter(corpus, (row) => {
+  return Array.sort(
+    Array.map(
+      Array.filter(corpus, (row) => {
         const resource = Entity.entity(Entity.ref("Owned", row.id), {
           attributes: {
             ...definedKeys({
@@ -193,21 +193,23 @@ const listed = (scope: ReadScope.ReadScope, viewer: string | null, withSets: boo
         }),
       });
       const rows = yield* sql<{ readonly id: string }>`SELECT id FROM owned WHERE ${where}`;
-      return Arr.sort(
-        Arr.map(rows, (row) => row.id),
+
+      return Array.sort(
+        Array.map(rows, (row) => row.id),
         Order.String,
       );
     }).pipe(Effect.provide(PgliteClient.layer({ liveClient: database }))),
   );
 
 const expected = (scope: ReadScope.ReadScope, viewer: string | null, withSets: boolean) =>
-  Arr.sort(
-    Arr.map(
-      Arr.filter(corpus, (row) =>
+  Array.sort(
+    Array.map(
+      Array.filter(corpus, (row) =>
         ReadScope.matches(
           withSets ? scope : ReadScope.withoutSets(scope, () => false),
           { owner: row.owner, visibility: row.visibility, draft: row.draft, score: row.score },
-          (_set, value) => viewer !== null && P.isString(value) && followsEdge(viewer, value),
+          (_set, value) =>
+            viewer !== null && Predicate.isString(value) && followsEdge(viewer, value),
         ),
       ),
       (row) => row.id,
@@ -226,10 +228,10 @@ describe("readScopeWhere over PostgreSQL (PGlite)", () => {
   it("is AllowAll-with-forbids for the moderator and a bounded filter for everyone else", () => {
     // The moderator's permit is unconditional, so only the forbid remains.
     const moderator = compiled("u-moderator");
-    assert(P.isTagged(moderator, "Filter"));
+    assert(Predicate.isTagged(moderator, "Filter"));
     expect(ReadScope.attributes(moderator.predicate)).toEqual(["score"]);
     const member = compiled("u-member");
-    assert(P.isTagged(member, "Filter"));
+    assert(Predicate.isTagged(member, "Filter"));
     expect(member.sets).toEqual(["following"]);
   });
 
@@ -238,7 +240,7 @@ describe("readScopeWhere over PostgreSQL (PGlite)", () => {
     const narrowed = await listed(scope, viewer, false);
     expect(narrowed).toEqual(expected(scope, viewer, false));
     const full = await listed(scope, viewer, true);
-    expect(Arr.difference(narrowed, full)).toEqual([]);
+    expect(Array.difference(narrowed, full)).toEqual([]);
   });
 
   it.effect("renders a column the binding lacks as deny-all", () =>

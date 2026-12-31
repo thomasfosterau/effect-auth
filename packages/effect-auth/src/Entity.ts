@@ -8,12 +8,12 @@
  */
 import * as HashMap from "effect/HashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 
 // ---------------------------------------------------------------------------
 // Entity references
@@ -63,23 +63,24 @@ export const ref = (type: string, id: string): EntityRef => ({ type, id });
  * A reference that names none is refused by the decision procedure and equals
  * nothing.
  */
-export const namesEntity = (r: EntityRef): boolean =>
-  Str.isNonEmpty(r.type) && Str.isNonEmpty(r.id);
+export const namesEntity = (result: EntityRef): boolean =>
+  String.isNonEmpty(result.type) && String.isNonEmpty(result.id);
 
 /**
  * Structural equality on entity references. A reference with an empty type
  * or id names no entity, so it equals nothing, itself included.
  */
-export const refEquals = (a: EntityRef, b: EntityRef): boolean =>
-  namesEntity(a) && a.type === b.type && a.id === b.id;
+export const refEquals = (left: EntityRef, right: EntityRef): boolean =>
+  namesEntity(left) && left.type === right.type && left.id === right.id;
 
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 /** Format a reference in Cedar display syntax: `User::"u1"`. */
-export const formatRef = (r: EntityRef): string => `${r.type}::${encodeJsonString(r.id)}`;
+export const formatRef = (result: EntityRef): string =>
+  `${result.type}::${encodeJsonString(result.id)}`;
 
 /** Stable map key for a reference. */
-export const refKey = (r: EntityRef): string => `${r.type}\u0000${r.id}`;
+export const refKey = (result: EntityRef): string => `${result.type}\u0000${result.id}`;
 
 // ---------------------------------------------------------------------------
 // Attribute values
@@ -97,7 +98,7 @@ export const EntityValue = Schema.Struct({
 export type EntityValue = typeof EntityValue.Type;
 
 /** Wrap a reference as an attribute value. */
-export const entityValue = (r: EntityRef): EntityValue => ({ __entity: r });
+export const entityValue = (result: EntityRef): EntityValue => ({ __entity: result });
 
 /**
  * The value space for entity attributes and request context: JSON values
@@ -128,57 +129,57 @@ export const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
 
 /** Narrow an {@link AttributeValue} to an entity value. */
 export const isEntityValue = (value: AttributeValue): value is EntityValue =>
-  P.isObject(value) &&
+  Predicate.isObject(value) &&
   "__entity" in value &&
   // `typeof x === "object"`: an object, an array, or `null`.
-  (value.__entity === null || P.isObjectOrArray(value.__entity));
+  (value.__entity === null || Predicate.isObjectOrArray(value.__entity));
 
 /** The `typeof` of an attribute value: `"object"` for `null`, arrays and records. */
 const typeName = (value: AttributeValue): string =>
-  P.isString(value)
+  Predicate.isString(value)
     ? "string"
-    : P.isNumber(value)
+    : Predicate.isNumber(value)
       ? "number"
-      : P.isBoolean(value)
+      : Predicate.isBoolean(value)
         ? "boolean"
         : "object";
 
 /** Whether a value is an entity value whose reference names no entity (an empty id). */
 const namesNoEntity = (value: AttributeValue): boolean =>
-  isEntityValue(value) && P.isObject(value.__entity) && !namesEntity(value.__entity);
+  isEntityValue(value) && Predicate.isObject(value.__entity) && !namesEntity(value.__entity);
 
 // An entity value is a record too: one holding `__entity`.
 const isAttributeRecord = (
   value: AttributeValue,
 ): value is { readonly [key: string]: AttributeValue } =>
-  P.isObject(value) && !Array.isArray(value);
+  Predicate.isObject(value) && !globalThis.Array.isArray(value);
 
 /**
  * Deep structural equality over {@link AttributeValue}s. An entity value
  * whose type or id is empty equals nothing, itself included, at
  * any depth.
  */
-export const attributeValueEquals = (a: AttributeValue, b: AttributeValue): boolean => {
-  if (namesNoEntity(a) || namesNoEntity(b)) return false;
-  if (a === b) return true;
-  if (typeName(a) !== typeName(b)) return false;
-  if (!P.isObjectOrArray(a) || b === null) return false;
-  const arrayA = Array.isArray(a);
-  const arrayB = Array.isArray(b);
+export const attributeValueEquals = (left: AttributeValue, right: AttributeValue): boolean => {
+  if (namesNoEntity(left) || namesNoEntity(right)) return false;
+  if (left === right) return true;
+  if (typeName(left) !== typeName(right)) return false;
+  if (!Predicate.isObjectOrArray(left) || right === null) return false;
+  const arrayA = globalThis.Array.isArray(left);
+  const arrayB = globalThis.Array.isArray(right);
   if (arrayA !== arrayB) return false;
   if (arrayA && arrayB) {
     return (
-      a.length === b.length &&
-      Arr.every(Arr.zip(a, b), ([itemA, itemB]) => attributeValueEquals(itemA, itemB))
+      left.length === right.length &&
+      Array.every(Array.zip(left, right), ([itemA, itemB]) => attributeValueEquals(itemA, itemB))
     );
   }
-  if (!isAttributeRecord(a) || !isAttributeRecord(b)) return false;
-  const recordA: { readonly [key: string]: AttributeValue } = a;
-  const recordB: { readonly [key: string]: AttributeValue } = b;
-  const entriesA = R.toEntries(recordA);
-  if (entriesA.length !== R.keys(recordB).length) return false;
-  return Arr.every(entriesA, ([key, valueA]) =>
-    Option.exists(R.get(recordB, key), (valueB) => attributeValueEquals(valueA, valueB)),
+  if (!isAttributeRecord(left) || !isAttributeRecord(right)) return false;
+  const recordA: { readonly [key: string]: AttributeValue } = left;
+  const recordB: { readonly [key: string]: AttributeValue } = right;
+  const entriesA = Record.toEntries(recordA);
+  if (entriesA.length !== Record.keys(recordB).length) return false;
+  return Array.every(entriesA, ([key, valueA]) =>
+    Option.exists(Record.get(recordB, key), (valueB) => attributeValueEquals(valueA, valueB)),
   );
 };
 
@@ -199,13 +200,13 @@ export type Entity = typeof Entity.Type;
 
 /** Construct an {@link Entity} with empty defaults. */
 export const entity = (
-  r: EntityRef,
+  result: EntityRef,
   options: {
     readonly attributes?: Readonly<Record<string, AttributeValue>>;
     readonly parents?: ReadonlyArray<EntityRef>;
   } = {},
 ): Entity => ({
-  ref: r,
+  ref: result,
   attributes: options.attributes ?? {},
   parents: options.parents ?? [],
 });
@@ -226,23 +227,25 @@ export interface EntitySlice {
 
 /** Build an {@link EntitySlice} from a list of entities (later wins on duplicate refs). */
 export const slice = (entities: ReadonlyArray<Entity> = []): EntitySlice => ({
-  entities: HashMap.fromIterable(Arr.map(entities, (e) => [refKey(e.ref), e] as const)),
+  entities: HashMap.fromIterable(
+    Array.map(entities, (entry) => [refKey(entry.ref), entry] as const),
+  ),
 });
 
 /** An empty slice (every entity unknown: no attributes, no parents). */
 export const emptySlice: EntitySlice = slice();
 
 /** Look up an entity in the slice, or `None` when it is not present. */
-export const getEntity = (s: EntitySlice, r: EntityRef): Option.Option<Entity> =>
-  HashMap.get(s.entities, refKey(r));
+export const getEntity = (entitySlice: EntitySlice, result: EntityRef): Option.Option<Entity> =>
+  HashMap.get(entitySlice.entities, refKey(result));
 
 /** Read an entity's attribute from the slice (`None` when absent). */
 export const getAttribute = (
-  s: EntitySlice,
-  r: EntityRef,
+  entitySlice: EntitySlice,
+  result: EntityRef,
   name: string,
 ): Option.Option<AttributeValue> =>
-  Option.flatMap(getEntity(s, r), (found) =>
+  Option.flatMap(getEntity(entitySlice, result), (found) =>
     Object.hasOwn(found.attributes, name)
       ? Option.fromUndefinedOr(found.attributes[name])
       : Option.none(),
@@ -255,19 +258,23 @@ export const getAttribute = (
  * never grants beyond the visited set). Never true when either side has an
  * empty type or id: such a reference names no entity, so it is in nothing.
  */
-export const entityIn = (s: EntitySlice, child: EntityRef, ancestor: EntityRef): boolean => {
+export const entityIn = (
+  entitySlice: EntitySlice,
+  child: EntityRef,
+  ancestor: EntityRef,
+): boolean => {
   if (!namesEntity(child) || !namesEntity(ancestor)) return false;
   if (refEquals(child, ancestor)) return true;
   const visited = MutableHashSet.empty<string>();
   // Depth-first over a stack of pending refs. Each step pops one ref and emits
   // whether one of its parents is `ancestor`; a hit empties the stack, ending
   // the walk.
-  const steps = Arr.unfold([child], (queue) =>
+  const steps = Array.unfold([child], (queue) =>
     Option.map(Option.fromUndefinedOr(queue.pop()), (current): readonly [boolean, EntityRef[]] => {
       const key = refKey(current);
       if (MutableHashSet.has(visited, key)) return [false, queue];
       MutableHashSet.add(visited, key);
-      const found = Option.getOrUndefined(HashMap.get(s.entities, key));
+      const found = Option.getOrUndefined(HashMap.get(entitySlice.entities, key));
       if (found === undefined) return [false, queue];
       if (found.parents.some((parent) => refEquals(parent, ancestor))) return [true, []];
       queue.push(...found.parents);

@@ -2,7 +2,7 @@
  * The two protocols that reach a client through the user's browser:
  * Front-Channel Logout and Session Management, over the HTTP handler.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -102,7 +102,7 @@ const claimsOf = (jwt: string) =>
 
 /** The `src` of every iframe on a page, as the browser reads it. */
 const framesOf = (page: string) =>
-  Arr.map(Arr.fromIterable(page.matchAll(/<iframe [^>]*src="([^"]*)"/g)), ([, src = ""]) =>
+  Array.map(Array.fromIterable(page.matchAll(/<iframe [^>]*src="([^"]*)"/g)), ([, src = ""]) =>
     src.replaceAll("&amp;", "&"),
   );
 
@@ -212,7 +212,7 @@ const check = (cookie: string, data: Schema.Json, origin = "https://rp.test") =>
     const source = { postMessage: (status: string) => void answers.push(status) };
     listeners.forEach((listener) => listener({ data, origin, source }));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    return Arr.head(answers);
+    return Array.head(answers);
   });
 
 describe("Session Management", () => {
@@ -250,7 +250,7 @@ describe("Session Management", () => {
         (answer) => answer,
         { concurrency: 1 },
       );
-      expect(unjudged).toEqual(Arr.replicate(Option.some("error"), 4));
+      expect(unjudged).toEqual(Array.replicate(Option.some("error"), 4));
       expect(yield* check(stateCookie(state), message, "null")).toEqual(Option.none());
     }),
   );

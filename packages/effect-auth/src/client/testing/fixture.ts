@@ -33,7 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { FetchHttpClient } from "effect/http";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -386,25 +386,33 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   };
 
   const emailVerificationStore: typeof Auth.Email.EmailVerificationStore.Service = {
-    create: (v) => Effect.sync(() => (MutableHashMap.set(verifications, v.token, v), v)),
+    create: (emailVerification) =>
+      Effect.sync(
+        () => (
+          MutableHashMap.set(verifications, emailVerification.token, emailVerification),
+          emailVerification
+        ),
+      ),
     get: (token) => Effect.sync(() => MutableHashMap.get(verifications, token)),
     consume: (token) => Effect.sync(() => take(verifications, token)),
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(verifications, token)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(verifications, (v, token) => {
-          if (v.userId === userId) MutableHashMap.remove(verifications, token);
+        MutableHashMap.forEach(verifications, (verification, token) => {
+          if (verification.userId === userId) MutableHashMap.remove(verifications, token);
         });
       }),
     getLatestByUserId: (userId) =>
       Effect.sync(() => {
         let latest = Option.none<Auth.Email.EmailVerification>();
-        MutableHashMap.forEach(verifications, (v) => {
+        MutableHashMap.forEach(verifications, (verification) => {
           if (
-            v.userId === userId &&
-            !Option.exists(latest, (l) => DateTime.isGreaterThanOrEqualTo(l.createdAt, v.createdAt))
+            verification.userId === userId &&
+            !Option.exists(latest, (emailVerification) =>
+              DateTime.isGreaterThanOrEqualTo(emailVerification.createdAt, verification.createdAt),
+            )
           ) {
-            latest = Option.some(v);
+            latest = Option.some(verification);
           }
         });
         return latest;
@@ -504,8 +512,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     delete: (token) => Effect.sync(() => void MutableHashMap.remove(accountTokens, token)),
     deleteByUserId: (userId) =>
       Effect.sync(() => {
-        MutableHashMap.forEach(accountTokens, (rec, t) => {
-          if (rec.userId === userId) MutableHashMap.remove(accountTokens, t);
+        MutableHashMap.forEach(accountTokens, (rec, text) => {
+          if (rec.userId === userId) MutableHashMap.remove(accountTokens, text);
         });
       }),
   };
@@ -602,7 +610,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const teams = MutableHashMap.empty<string, Auth.Organization.Team>();
   const teamMembers: Auth.Organization.TeamMember[] = [];
   const removeTeamMembers = (teamId: string): void => {
-    const kept = teamMembers.filter((m) => m.teamId !== teamId);
+    const kept = teamMembers.filter((teamMember) => teamMember.teamId !== teamId);
     teamMembers.splice(0, teamMembers.length, ...kept);
   };
   const orgRoles = MutableHashMap.empty<string, Auth.Organization.OrgRole>();
@@ -614,7 +622,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     createOrganization: (org) => Effect.sync(() => (MutableHashMap.set(orgs, org.id, org), org)),
     getOrganizationById: (id) => Effect.succeed(MutableHashMap.get(orgs, id)),
     getOrganizationBySlug: (slug) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(orgs), (o) => o.slug === slug)),
+      Effect.succeed(Array.findFirst(MutableHashMap.values(orgs), (value) => value.slug === slug)),
     updateOrganization: (org) => Effect.sync(() => (MutableHashMap.set(orgs, org.id, org), org)),
     deleteOrganization: (id) =>
       Effect.sync(() => {
@@ -631,25 +639,30 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     createMember: (member) => Effect.sync(() => (members.push(member), member)),
     getMember: (organizationId, userId) =>
       Effect.succeed(
-        Arr.findFirst(members, (m) => m.organizationId === organizationId && m.userId === userId),
+        Array.findFirst(
+          members,
+          (member) => member.organizationId === organizationId && member.userId === userId,
+        ),
       ),
-    getMemberById: (memberId) => Effect.succeed(Arr.findFirst(members, (m) => m.id === memberId)),
+    getMemberById: (memberId) =>
+      Effect.succeed(Array.findFirst(members, (member) => member.id === memberId)),
     updateMember: (member) =>
       Effect.sync(() => {
-        const index = members.findIndex((m) => m.id === member.id);
+        const index = members.findIndex((match) => match.id === member.id);
         if (index >= 0) members[index] = member;
         return member;
       }),
     deleteMember: (memberId) =>
       Effect.sync(() => {
-        const index = members.findIndex((m) => m.id === memberId);
+        const index = members.findIndex((member) => member.id === memberId);
         if (index >= 0) members.splice(index, 1);
       }),
     listMembersByOrganization: (organizationId) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId)),
-    listMembersByUser: (userId) => Effect.succeed(members.filter((m) => m.userId === userId)),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId)),
+    listMembersByUser: (userId) =>
+      Effect.succeed(members.filter((member) => member.userId === userId)),
     countMembersByOrganization: (organizationId) =>
-      Effect.succeed(members.filter((m) => m.organizationId === organizationId).length),
+      Effect.succeed(members.filter((member) => member.organizationId === organizationId).length),
     createInvitation: (invitation) =>
       Effect.sync(() => (MutableHashMap.set(invitations, invitation.id, invitation), invitation)),
     getInvitation: (id) => Effect.succeed(MutableHashMap.get(invitations, id)),
@@ -657,13 +670,15 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       Effect.sync(() => (MutableHashMap.set(invitations, invitation.id, invitation), invitation)),
     listInvitationsByOrganization: (organizationId) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(invitations)).filter(
-          (i) => i.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(invitations)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     listInvitationsByEmail: (email) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(invitations)).filter((i) => i.email === email),
+        Array.fromIterable(MutableHashMap.values(invitations)).filter(
+          (value) => value.email === email,
+        ),
       ),
     createTeam: (team) => Effect.sync(() => (MutableHashMap.set(teams, team.id, team), team)),
     getTeam: (teamId) => Effect.succeed(MutableHashMap.get(teams, teamId)),
@@ -680,27 +695,30 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       }),
     listTeams: (organizationId) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(teams)).filter(
-          (t) => t.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(teams)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     addTeamMember: (teamMember) => Effect.sync(() => (teamMembers.push(teamMember), teamMember)),
     getTeamMemberById: (teamMemberId) =>
-      Effect.succeed(Arr.findFirst(teamMembers, (m) => m.id === teamMemberId)),
+      Effect.succeed(Array.findFirst(teamMembers, (teamMember) => teamMember.id === teamMemberId)),
     removeTeamMember: (teamId, userId) =>
       Effect.sync(() => {
-        const index = teamMembers.findIndex((m) => m.teamId === teamId && m.userId === userId);
+        const index = teamMembers.findIndex(
+          (teamMember) => teamMember.teamId === teamId && teamMember.userId === userId,
+        );
         if (index >= 0) teamMembers.splice(index, 1);
       }),
-    listTeamMembers: (teamId) => Effect.succeed(teamMembers.filter((m) => m.teamId === teamId)),
+    listTeamMembers: (teamId) =>
+      Effect.succeed(teamMembers.filter((teamMember) => teamMember.teamId === teamId)),
     listTeamsForMember: (organizationId, userId) =>
       Effect.succeed(
         teamMembers
-          .filter((m) => m.userId === userId)
-          .map((m) => Option.getOrUndefined(MutableHashMap.get(teams, m.teamId)))
+          .filter((teamMember) => teamMember.userId === userId)
+          .map((teamMember) => Option.getOrUndefined(MutableHashMap.get(teams, teamMember.teamId)))
           .filter(
-            (t): t is Auth.Organization.Team =>
-              t !== undefined && t.organizationId === organizationId,
+            (team): team is Auth.Organization.Team =>
+              team !== undefined && team.organizationId === organizationId,
           ),
       ),
     upsertOrgRole: (role) =>
@@ -710,11 +728,13 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     getOrgRole: (organizationId, role) =>
       Effect.succeed(MutableHashMap.get(orgRoles, `${organizationId} ${role}`)),
     getOrgRoleById: (orgRoleId) =>
-      Effect.succeed(Arr.findFirst(MutableHashMap.values(orgRoles), (r) => r.id === orgRoleId)),
+      Effect.succeed(
+        Array.findFirst(MutableHashMap.values(orgRoles), (value) => value.id === orgRoleId),
+      ),
     listOrgRoles: (organizationId) =>
       Effect.succeed(
-        Arr.fromIterable(MutableHashMap.values(orgRoles)).filter(
-          (r) => r.organizationId === organizationId,
+        Array.fromIterable(MutableHashMap.values(orgRoles)).filter(
+          (value) => value.organizationId === organizationId,
         ),
       ),
     deleteOrgRole: (organizationId, role) =>
@@ -921,13 +941,13 @@ export const makeCookieJarFetch = (
     if (MutableHashMap.size(jar) > 0) {
       request.headers.set(
         "cookie",
-        Arr.fromIterable(jar)
+        Array.fromIterable(jar)
           .map(([name, value]) => `${name}=${value}`)
           .join("; "),
       );
     }
     const response = await handler(request);
-    Arr.forEach(response.headers.getSetCookie(), (setCookie) => {
+    Array.forEach(response.headers.getSetCookie(), (setCookie) => {
       const [pair = ""] = setCookie.split(";");
       const eq = pair.indexOf("=");
       if (eq <= 0) return;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Entity from "./Entity.ts";
 import * as Condition from "./Condition.ts";
 import * as Policy from "./Policy.ts";
@@ -30,8 +30,12 @@ const baseModel: AuthorizationModel.Model = AuthorizationModel.make({
 describe("actionEntities", () => {
   it("turns declared actions into Action entities with memberOf as parents", () => {
     const entities = AuthorizationModel.actionEntities(baseModel);
-    const read = entities.find((e) => Entity.refEquals(e.ref, Entity.ref("Action", "doc:read")));
-    const del = entities.find((e) => Entity.refEquals(e.ref, Entity.ref("Action", "doc:delete")));
+    const read = entities.find((entity) =>
+      Entity.refEquals(entity.ref, Entity.ref("Action", "doc:read")),
+    );
+    const del = entities.find((entity) =>
+      Entity.refEquals(entity.ref, Entity.ref("Action", "doc:delete")),
+    );
     expect(read).toBeDefined();
     expect(read?.parents).toEqual([]);
     expect(del).toBeDefined();
@@ -40,12 +44,14 @@ describe("actionEntities", () => {
 
   it("synthesizes group entities for groups that are not themselves declared actions", () => {
     const entities = AuthorizationModel.actionEntities(baseModel);
-    const group = entities.find((e) => Entity.refEquals(e.ref, Entity.ref("Action", "doc:all")));
+    const group = entities.find((entity) =>
+      Entity.refEquals(entity.ref, Entity.ref("Action", "doc:all")),
+    );
     expect(group).toBeDefined();
     expect(group?.parents).toEqual([]);
     // Exactly one entity for the group (not duplicated).
     expect(
-      entities.filter((e) => Entity.refEquals(e.ref, Entity.ref("Action", "doc:all"))),
+      entities.filter((entity) => Entity.refEquals(entity.ref, Entity.ref("Action", "doc:all"))),
     ).toHaveLength(1);
   });
 
@@ -61,8 +67,8 @@ describe("actionEntities", () => {
       },
     });
     const entities = AuthorizationModel.actionEntities(model);
-    const matches = entities.filter((e) =>
-      Entity.refEquals(e.ref, Entity.ref("Action", "doc:all")),
+    const matches = entities.filter((entity) =>
+      Entity.refEquals(entity.ref, Entity.ref("Action", "doc:all")),
     );
     expect(matches).toHaveLength(1);
     // It's the declared action entity (memberOf empty for doc:all itself).
@@ -212,8 +218,8 @@ describe("validatePolicies", () => {
     const bad2 = Policy.permit({ id: "bad-2", resource: Policy.isType("Alien") });
     const issues = AuthorizationModel.validatePolicies(baseModel, [good, bad1, bad2]);
     expect(
-      Arr.sort(
-        issues.map((i) => i.policyId),
+      Array.sort(
+        issues.map((issue) => issue.policyId),
         Order.String,
       ),
     ).toEqual(["bad-1", "bad-2"]);

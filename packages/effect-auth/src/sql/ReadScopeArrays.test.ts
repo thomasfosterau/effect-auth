@@ -15,9 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Stream from "effect/Stream";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError, Statement, type SqlConnection } from "effect/sql";
@@ -42,9 +42,9 @@ interface CorpusRow {
   readonly releasableTo: ReadonlyArray<string> | null;
 }
 
-const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap([null, 1, 3], (classification) =>
-  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
-    Arr.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
+const corpus: ReadonlyArray<CorpusRow> = Array.flatMap([null, 1, 3], (classification) =>
+  Array.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
+    Array.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
       id: `${String(classification)}/${encodeJson(compartments)}/${encodeJson(releasableTo)}`,
       classification,
       compartments,
@@ -115,16 +115,16 @@ const compiled = (viewer: Entity.Entity): ReadScope.ReadScope => {
     action: read,
     slice: Entity.slice([viewer]),
   });
-  assert(P.isTagged(result, "Exact"), result._tag);
+  assert(Predicate.isTagged(result, "Exact"), result._tag);
   return result.scope;
 };
 
-const sorted = (ids: ReadonlyArray<string>) => Arr.sort(ids, Order.String);
+const sorted = (ids: ReadonlyArray<string>) => Array.sort(ids, Order.String);
 
 const kernel = (viewer: Entity.Entity) =>
   sorted(
-    Arr.map(
-      Arr.filter(corpus, (row) => {
+    Array.map(
+      Array.filter(corpus, (row) => {
         const document = Entity.entity(Entity.ref("Document", row.id), {
           attributes: definedKeys({
             classification: row.classification ?? undefined,
@@ -144,8 +144,8 @@ const kernel = (viewer: Entity.Entity) =>
 
 const matched = (scope: ReadScope.ReadScope) =>
   sorted(
-    Arr.map(
-      Arr.filter(corpus, (row) =>
+    Array.map(
+      Array.filter(corpus, (row) =>
         ReadScope.matches(scope, {
           classification: row.classification,
           compartments: row.compartments,
@@ -178,7 +178,8 @@ const listed = (scope: ReadScope.ReadScope) =>
       },
     });
     const rows = yield* sql<{ readonly id: string }>`SELECT id FROM documents WHERE ${where}`;
-    return sorted(Arr.map(rows, (row) => row.id));
+
+    return sorted(Array.map(rows, (row) => row.id));
   });
 
 // A minimal SqlClient over an in-memory better-sqlite3 database.
@@ -186,7 +187,7 @@ const driverError = (cause: unknown): SqlError.SqlError =>
   new SqlError.SqlError({
     reason: new SqlError.UnknownError({
       cause,
-      message: P.isError(cause) ? cause.message : "sqlite error",
+      message: Predicate.isError(cause) ? cause.message : "sqlite error",
     }),
   });
 
@@ -275,16 +276,16 @@ describe("read scopes over array attributes", () => {
   );
 
   it("lists something for each cleared viewer and nothing quarantined", () => {
-    const allowed = kernel(Arr.getUnsafe(viewers, 0));
+    const allowed = kernel(Array.getUnsafe(viewers, 0));
     expect(allowed.length).toBeGreaterThan(0);
     expect(allowed.some((id) => id.includes('"C"'))).toBe(false);
   });
 
   it("compiles each set operator to an ArrayOp", () => {
-    const scope = compiled(Arr.getUnsafe(viewers, 0));
-    assert(P.isTagged(scope, "Filter"));
+    const scope = compiled(Array.getUnsafe(viewers, 0));
+    assert(Predicate.isTagged(scope, "Filter"));
     const ops = encodeJson(scope.predicate);
-    Arr.forEach(["containsAll", "containsAny", "within"], (op) => {
+    Array.forEach(["containsAll", "containsAny", "within"], (op) => {
       expect(ops).toContain(`"${op}"`);
     });
   });
@@ -313,19 +314,19 @@ const TAGS = [null, [], ["a"], ["1", "a"], ["A", null], ['"', "é"]] as const;
 const LEVELS = [null, [], [1], [0, 2]] as const;
 const FLAGS = [null, [], [true], [false, true]] as const;
 const at = <A>(values: ReadonlyArray<A>, index: number): A =>
-  Arr.getUnsafe(values, index % values.length);
+  Array.getUnsafe(values, index % values.length);
 
 /** The lists' lengths are not multiples of each other, so their values meet in many ways. */
-const items: ReadonlyArray<Item> = Arr.makeBy(120, (n) => ({
-  id: `item-${n}`,
-  owner: at([null, "ada", "bob"], n),
-  name: at(NAMES, n),
-  count: at(COUNTS, Math.floor(n / 2)),
-  ratio: at(RATIOS, Math.floor(n / 3)),
-  draft: at([null, true, false], Math.floor(n / 5)),
-  tags: at(TAGS, Math.floor(n / 7)),
-  levels: at(LEVELS, Math.floor(n / 11)),
-  flags: at(FLAGS, Math.floor(n / 13)),
+const items: ReadonlyArray<Item> = Array.makeBy(120, (index) => ({
+  id: `item-${index}`,
+  owner: at([null, "ada", "bob"], index),
+  name: at(NAMES, index),
+  count: at(COUNTS, Math.floor(index / 2)),
+  ratio: at(RATIOS, Math.floor(index / 3)),
+  draft: at([null, true, false], Math.floor(index / 5)),
+  tags: at(TAGS, Math.floor(index / 7)),
+  levels: at(LEVELS, Math.floor(index / 11)),
+  flags: at(FLAGS, Math.floor(index / 13)),
 }));
 
 const itemBinding: ReadScope.Binding = {
@@ -387,13 +388,13 @@ const ATTRIBUTES = ["owner", "name", "count", "ratio", "draft", "tags", "levels"
 
 const oneOf = <A>(...choices: ReadonlyArray<Arbitrary.Arbitrary<A>>): Arbitrary.Arbitrary<A> =>
   Arbitrary.flatMap(
-    Arbitrary.schema(Schema.Literals(Arr.map(choices, (_, index) => index))),
-    (index) => Arr.getUnsafe(choices, index),
+    Arbitrary.schema(Schema.Literals(Array.map(choices, (_, index) => index))),
+    (index) => Array.getUnsafe(choices, index),
   );
 
 const literal = Arbitrary.map(
-  Arbitrary.schema(Schema.Literals(Arr.map(LITERALS, (_, index) => index))),
-  (index) => Arr.getUnsafe(LITERALS, index),
+  Arbitrary.schema(Schema.Literals(Array.map(LITERALS, (_, index) => index))),
+  (index) => Array.getUnsafe(LITERALS, index),
 );
 const rowAttribute = Arbitrary.map(Arbitrary.schema(Schema.Literals(ATTRIBUTES)), resource);
 // Equality with a whole array is reported inexact, never compiled.
@@ -452,7 +453,7 @@ const itemPolicies = Arbitrary.map(
   Arbitrary.all([conditions(2), Arbitrary.array(conditions(1), { maxLength: 1 })]),
   ([permit, forbids]): ReadonlyArray<Policy.DeclarativePolicy> => [
     Policy.permit({ id: "permit", when: permit }),
-    ...Arr.map(forbids, (when) => Policy.forbid({ id: "forbid", when })),
+    ...Array.map(forbids, (when) => Policy.forbid({ id: "forbid", when })),
   ],
 );
 
@@ -470,16 +471,17 @@ const itemAttributes = (row: Item) =>
 
 /** The ids of the items `keep` holds for. */
 const itemIds = (keep: (row: Item) => boolean) =>
-  sorted(Arr.map(Arr.filter(items, keep), (row) => row.id));
+  sorted(Array.map(Array.filter(items, keep), (row) => row.id));
 
 const listedItems = (scope: ReadScope.ReadScope) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const where = yield* readScopeWhere(scope, {
-      columns: R.fromEntries(Arr.map(ATTRIBUTES, (name) => [name, sql(name)] as const)),
+      columns: Record.fromEntries(Array.map(ATTRIBUTES, (name) => [name, sql(name)] as const)),
     });
     const rows = yield* sql<{ readonly id: string }>`SELECT id FROM items WHERE ${where}`;
-    return sorted(Arr.map(rows, (row) => row.id));
+
+    return sorted(Array.map(rows, (row) => row.id));
   });
 
 describe("read scopes over generated conditions", () => {
@@ -494,7 +496,7 @@ describe("read scopes over generated conditions", () => {
           action: read,
           slice: Entity.slice([viewer]),
         });
-        assert(P.isTagged(result, "Exact"), result._tag);
+        assert(Predicate.isTagged(result, "Exact"), result._tag);
         const expected = itemIds((row) => {
           const item = Entity.entity(Entity.ref("Item", row.id), {
             attributes: itemAttributes(row),

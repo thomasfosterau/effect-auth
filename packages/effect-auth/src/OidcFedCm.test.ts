@@ -32,6 +32,7 @@ const signedIn = {
 
 const enabled = Effect.fnUntraced(function* (config: Partial<OidcProviderConfig> = {}) {
   const service = yield* makeOidcProvider({ config: { fedCm: {}, ...config } });
+
   assert(Option.isSome(service.fedCm), "FedCM is on");
   return { fedCm: service.fedCm.value, service };
 });

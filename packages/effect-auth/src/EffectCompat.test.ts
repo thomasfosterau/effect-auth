@@ -8,8 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { JwtKeyStore, JwtService, jwtServiceConfig } from "./Jwt.ts";
 import { TrustedDeviceService, TrustedDeviceStore, trustedDeviceConfig } from "./TrustedDevice.ts";
 import { multiFactorConfig } from "./multifactor/MultiFactor.ts";
@@ -54,7 +54,7 @@ const withEnv = (env: Record<string, string>) =>
   ConfigProvider.layer(ConfigProvider.fromEnv({ env }));
 
 describe("Effect floor compatibility", () => {
-  Arr.forEach(R.toEntries(entryPoints), ([name, load]) => {
+  Array.forEach(Record.toEntries(entryPoints), ([name, load]) => {
     it(
       `imports the ${name} entry point`,
       async () => {

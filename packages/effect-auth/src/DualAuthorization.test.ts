@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -99,9 +99,9 @@ const run = <A, E>(
 const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flip(effect).pipe(
     Effect.map((error): string =>
-      P.hasProperty(error, "code") && P.isString(error.code)
+      Predicate.hasProperty(error, "code") && Predicate.isString(error.code)
         ? error.code
-        : P.hasProperty(error, "_tag") && P.isString(error._tag)
+        : Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag)
           ? error._tag
           : "unknown",
     ),
@@ -140,7 +140,9 @@ describe("DualAuthorizationService", () => {
           // One approval: the policy's quorum refuses, and nothing runs.
           expect(
             yield* failure(
-              service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
+              service
+                .execute(held.id, () => Ref.update(counter, (count) => count + 1))
+                .pipe(as(alice)),
             ),
           ).toBe("AuthorizationDeniedError");
           const approved = yield* service.approve(held.id).pipe(as(dave));
@@ -151,14 +153,16 @@ describe("DualAuthorizationService", () => {
 
           const result = yield* service
             .execute(held.id, (request) =>
-              Ref.updateAndGet(counter, (n) => n + 1).pipe(Effect.as(request.status)),
+              Ref.updateAndGet(counter, (count) => count + 1).pipe(Effect.as(request.status)),
             )
             .pipe(as(alice));
           expect(result).toBe("executed");
           // A second execution is refused, so the action ran once.
           expect(
             yield* failure(
-              service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
+              service
+                .execute(held.id, () => Ref.update(counter, (count) => count + 1))
+                .pipe(as(alice)),
             ),
           ).toBe("NOT_PENDING");
           return yield* Ref.get(counter);
@@ -179,6 +183,7 @@ describe("DualAuthorizationService", () => {
           const repeat = yield* failure(service.approve(held.id).pipe(as(bob)));
           const uncleared = yield* failure(service.approve(held.id).pipe(as(carol)));
           const stored = yield* service.get(held.id);
+
           return { self, repeat, uncleared, approvals: stored.approvals.length };
         }),
       );
@@ -227,6 +232,7 @@ describe("DualAuthorizationService", () => {
           const selfReject = yield* failure(service.reject(cancelled.id).pipe(as(alice)));
           const done = yield* service.cancel(cancelled.id).pipe(as(alice));
           const pending = yield* service.listPending;
+
           return {
             status: settled.status,
             reason: settled.reason,
@@ -260,6 +266,7 @@ describe("DualAuthorizationService", () => {
         yield* service.approve(held.id).pipe(as(bob));
         yield* service.approve(held.id).pipe(as(dave));
         yield* TestClock.adjust(60_001);
+
         return [
           yield* failure(service.execute(held.id, () => Effect.void).pipe(as(alice))),
           yield* failure(service.reject(held.id).pipe(as(bob))),
@@ -296,6 +303,7 @@ describe("DualAuthorizationService", () => {
           const held = yield* service
             .request({ ...transfer, context: { amount: 100, approvalCount: 9 } })
             .pipe(as(alice));
+
           return held.context;
         }),
       );
@@ -320,6 +328,7 @@ describe("DualAuthorizationService", () => {
           const approved = yield* service
             .approve(held.id)
             .pipe(as(bob), Effect.provideService(CurrentSession, session));
+
           return approved.approvals[0];
         }),
       );
@@ -356,6 +365,7 @@ describe("DualAuthorizationService", () => {
             as(dave),
             Authorizer.provideAuthentication(Option.some({ at: 0, methods: ["passkey"] })),
           );
+
         return { withPassword, methods: approved.approvals[0]?.authenticationMethods };
       }).pipe(
         Effect.provide(
@@ -386,6 +396,7 @@ describe("DualAuthorizationService", () => {
         Effect.gen(function* () {
           const service = yield* DualAuthorizationService;
           const held = yield* service.request(transfer).pipe(as(alice));
+
           return [
             yield* failure(
               service
@@ -425,6 +436,7 @@ describe("DualAuthorizationService", () => {
           yield* service.approve(held.id).pipe(as(dave));
           yield* service.execute(held.id, () => Effect.void).pipe(as(alice));
         }).pipe(Effect.provide(services(events)));
+
         return (yield* Ref.get(events)).map((event) =>
           [event.step, event.principal.id, event.reason ?? ""].join(":"),
         );

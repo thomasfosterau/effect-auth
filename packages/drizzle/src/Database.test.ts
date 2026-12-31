@@ -26,7 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
@@ -109,7 +109,7 @@ beforeEach(async () => {
 
 describe("databaseLayer doors", () => {
   it("accepts each documented handle shape", () => {
-    expect(P.isFunction(doorAccepts)).toBe(true);
+    expect(Predicate.isFunction(doorAccepts)).toBe(true);
   });
 
   it.effect("binds a drizzle Effect driver, with no Promise boundary", () =>
@@ -128,6 +128,7 @@ describe("databaseLayer doors", () => {
           const created = yield* sessions.create(makeSession("effect-driver", "user-1"));
           const read = yield* sessions.get("effect-driver");
           yield* sessions.delete("effect-driver");
+
           return { created, read, afterDelete: yield* sessions.get("effect-driver") };
         }).pipe(Effect.provide(storesLayer(tables).pipe(Layer.provide(effectDatabaseLayer(db)))));
       }).pipe(
@@ -221,6 +222,7 @@ describe("overlapping requests", () => {
             yield* Latch.open(arrived);
             yield* other.await;
             const after = yield* sessions.get("shared");
+
             return [before, after];
           }).pipe(Effect.provide(Context.make(RequestDatabase, db)));
 

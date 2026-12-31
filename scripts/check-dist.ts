@@ -727,14 +727,14 @@ try {
   );
 
   const groups = new Map<string, Array<Packed>>();
-  for (const p of packed) {
-    const version = effectFor(p);
-    if (version !== undefined) groups.set(version, [...(groups.get(version) ?? []), p]);
+  for (const part of packed) {
+    const version = effectFor(part);
+    if (version !== undefined) groups.set(version, [...(groups.get(version) ?? []), part]);
   }
   if (groups.size === 0) throw new Error(`no package's effect peer range admits ${requested}`);
 
   const ordered = [...groups];
-  ordered.sort(([a], [b]) => semver.compare(a, b));
+  ordered.sort(([left], [right]) => semver.compare(left, right));
   for (const [effectVersion, group] of ordered) {
     const names = group.map(({ manifest }) => manifest.name);
     console.log(`effect ${effectVersion}: ${names.join(", ")}`);

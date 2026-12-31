@@ -204,13 +204,13 @@ const carry = (error: Exclude<HttpError, S.InternalServerError>) => ({
 export function fromHttpError<E extends HttpError>(error: E): FromHttpError<E>;
 export function fromHttpError(error: HttpError): FromHttpError<HttpError> {
   return Match.valueTags(error, {
-    Unauthorized: (e) => new Unauthorized(carry(e)),
-    Forbidden: (e) => new Forbidden(carry(e)),
-    NotFound: (e) => new NotFound(carry(e)),
-    BadRequest: (e) => new BadRequest(carry(e)),
-    Conflict: (e) => new Conflict(carry(e)),
-    TooManyRequests: (e) => new TooManyRequests(carry(e)),
-    InternalServerError: (e) => new InternalServerError({ message: e.message }),
+    Unauthorized: (unauthorized) => new Unauthorized(carry(unauthorized)),
+    Forbidden: (forbidden) => new Forbidden(carry(forbidden)),
+    NotFound: (notFound) => new NotFound(carry(notFound)),
+    BadRequest: (badRequest) => new BadRequest(carry(badRequest)),
+    Conflict: (conflict) => new Conflict(carry(conflict)),
+    TooManyRequests: (tooManyRequests) => new TooManyRequests(carry(tooManyRequests)),
+    InternalServerError: (entry) => new InternalServerError({ message: entry.message }),
   });
 }
 

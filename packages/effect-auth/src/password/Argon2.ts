@@ -7,11 +7,11 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import { CryptoError, Kdf, Password as CryptoPassword, SecureRandom } from "effect/crypto";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import {
@@ -151,7 +151,7 @@ export const checkArgon2Config = (
   costs: Argon2Profile,
   limits: Argon2VerifyLimits,
 ): Result.Result<void, Argon2ConfigError> => {
-  const invalid = Arr.findFirst(
+  const invalid = Array.findFirst(
     [
       ["memoryCost", costs.memoryCost],
       ["timeCost", costs.timeCost],
@@ -175,7 +175,7 @@ export const checkArgon2Config = (
     ["timeCost", costs.timeCost, "maxIterations", limits.maxIterations],
     ["parallelism", costs.parallelism, "maxParallelism", limits.maxParallelism],
   ] as const;
-  const over = Arr.findFirst(checks, ([, value, , max]) => value > max);
+  const over = Array.findFirst(checks, ([, value, , max]) => value > max);
   if (Option.isSome(over)) {
     const [cost, value, limit, max] = over.value;
     return Result.fail(
@@ -212,8 +212,8 @@ const argon2Variant = (name: string): Option.Option<Argon2Variant> =>
 const permutations = (values: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> =>
   values.length < 2
     ? [values]
-    : Arr.flatMap(values, (value, index) =>
-        Arr.map(permutations([...values.slice(0, index), ...values.slice(index + 1)]), (rest) => [
+    : Array.flatMap(values, (value, index) =>
+        Array.map(permutations([...values.slice(0, index), ...values.slice(index + 1)]), (rest) => [
           value,
           ...rest,
         ]),
@@ -232,10 +232,10 @@ const decodeHeader = (
     return Effect.succeedNone;
   }
   const parts = Option.all({
-    variant: Arr.get(segments, 1),
-    parameters: Arr.get(segments, 3),
-    salt: Arr.get(segments, 4),
-    digest: Arr.get(segments, 5),
+    variant: Array.get(segments, 1),
+    parameters: Array.get(segments, 3),
+    salt: Array.get(segments, 4),
+    digest: Array.get(segments, 5),
   });
   if (Option.isNone(parts)) return Effect.succeedNone;
   const variant = argon2Variant(parts.value.variant);
@@ -245,7 +245,7 @@ const decodeHeader = (
   const { salt, digest } = parts.value;
   return Effect.map(
     Effect.firstSuccessOf(
-      Arr.map(permutations(parameters), (ordered) =>
+      Array.map(permutations(parameters), (ordered) =>
         CryptoPassword.decode(`$argon2id$v=19$${ordered.join(",")}$${salt}$${digest}`),
       ),
     ),
@@ -273,7 +273,7 @@ export const readArgon2Header = (
     if (Option.isNone(read)) return yield* fail(invalidHeader);
     const { variant, decoded } = read.value;
     const { algorithm } = decoded;
-    if (!P.isTagged(algorithm, "Argon2id")) {
+    if (!Predicate.isTagged(algorithm, "Argon2id")) {
       return yield* fail(`Invalid Argon2 hash: unsupported algorithm "${algorithm.name}"`);
     }
     const costs = {
@@ -281,7 +281,7 @@ export const readArgon2Header = (
       timeCost: algorithm.passes,
       parallelism: algorithm.parallelism,
     };
-    if (!Arr.every([costs.memoryCost, costs.timeCost, costs.parallelism], isPositiveInteger)) {
+    if (!Array.every([costs.memoryCost, costs.timeCost, costs.parallelism], isPositiveInteger)) {
       return yield* fail("Invalid Argon2 hash: costs must be positive integers");
     }
     const over = overCeiling(costs, limits);
@@ -298,6 +298,7 @@ export const readArgon2Header = (
         `Invalid Argon2 hash: digest must be ${MIN_HASH_BYTES} to ${MAX_HASH_BYTES} bytes`,
       );
     }
+
     return { variant, costs, decoded };
   });
 
@@ -311,12 +312,13 @@ const readStored = (
     if (header.variant !== ARGON2ID) {
       return yield* fail(`Invalid Argon2 hash: unsupported algorithm "${header.variant}"`);
     }
+
     return CryptoPassword.encode(header.decoded);
   });
 
 const kdfFailure = (action: string) => (error: CryptoError.CryptoError) =>
   fail(
-    P.isTagged(error.reason, "Unsupported")
+    Predicate.isTagged(error.reason, "Unsupported")
       ? "Argon2id is not available on this Kdf layer (it needs NodeCrypto.layerKdf on Node.js 24.7+ or Bun 1.4+)"
       : `Failed to ${action} with Argon2id`,
     error,
@@ -365,6 +367,7 @@ export const argon2idHasher = (
         const hash = yield* passwords
           .hash(password)
           .pipe(Effect.catchTag("CryptoError", kdfFailure("hash")));
+
         return { hash, algorithm: ARGON2ID };
       },
     ),
@@ -419,6 +422,7 @@ export const argon2idHasherLayer = (
     PasswordHasher,
     Effect.gen(function* () {
       const hasher = argon2idHasher(yield* CryptoPassword.Password, options);
+
       const concurrency = options?.concurrency;
       if (concurrency === false) return hasher;
       return concurrency === undefined

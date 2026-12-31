@@ -9,12 +9,12 @@
  */
 
 import { and, eq } from "drizzle-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { resolveSchema, type SchemaInput, type UserSchema, writeValues } from "./Columns.ts";
@@ -39,7 +39,7 @@ export const make = (
     const toUser = userFromRow(users);
     const keys = promotedKeys(users);
     // Every promoted column, cleared: what a user without that attribute writes.
-    const cleared = R.fromEntries(R.values(keys).map((key) => [key, null] as const));
+    const cleared = Record.fromEntries(Record.values(keys).map((key) => [key, null] as const));
 
     const writeWhole: (typeof Auth.User.UserServiceStore.Service)["update"] = (user) =>
       Effect.gen(function* () {
@@ -65,6 +65,7 @@ export const make = (
             .where(eq(column.id, user.id))
             .execute(),
         );
+
         return user;
       });
 
@@ -107,17 +108,17 @@ export const make = (
         const found = yield* read(userId, label);
         if (Option.isNone(found)) return Option.none();
         const current = found.value;
-        const named = [...(update.remove ?? []), ...R.keys(update.set ?? {})];
+        const named = [...(update.remove ?? []), ...Record.keys(update.set ?? {})];
         const next = Auth.User.applyAttributesUpdate(current, update);
         const { columns, bag } = yield* splitAttributes(users, keys, next.attributes, label);
-        const namedColumns = R.fromEntries(
-          Arr.filterMap(named, (name) =>
-            R.has(keys, name)
+        const namedColumns = Record.fromEntries(
+          Array.filterMap(named, (name) =>
+            Record.has(keys, name)
               ? Result.succeed([keys[name] ?? name, columns[keys[name] ?? name] ?? null] as const)
               : Result.failVoid,
           ),
         );
-        const touchesBag = Arr.some(named, (name) => !R.has(keys, name));
+        const touchesBag = Array.some(named, (name) => !Record.has(keys, name));
         const updatedAt = toColumn(
           touchesBag
             ? DateTime.max(update.updatedAt, DateTime.add(current.updatedAt, { milliseconds: 1 }))

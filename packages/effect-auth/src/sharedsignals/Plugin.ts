@@ -2,7 +2,7 @@
  * The hook plugin that sends sign-outs and credential changes to the Shared
  * Signals receivers.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Hooks from "../Hooks.ts";
@@ -75,7 +75,7 @@ export const SharedSignalsPlugin = Hooks.makePlugin(
       const subjects: ReadonlyArray<SsfEmitSubject> =
         event.scope === "user"
           ? [{ userId }]
-          : Arr.map(event.sessionIds, (sessionId) => ({ userId, sessionId }));
+          : Array.map(event.sessionIds, (sessionId) => ({ userId, sessionId }));
       yield* Effect.forEach(subjects, (subject) => send(revoked, subject), {
         concurrency: 1,
         discard: true,

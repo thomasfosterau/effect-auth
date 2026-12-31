@@ -6,10 +6,10 @@
 import * as cedar from "@cedar-policy/cedar-wasm/nodejs";
 import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { assert, describe, expect } from "vite-plus/test";
@@ -54,29 +54,30 @@ const REPLACEMENTS: ReadonlyArray<Schema.Json> = [
 ];
 
 const isMembers = (value: Schema.Json): value is Readonly<Record<string, Schema.Json>> =>
-  P.isObject(value) && !Array.isArray(value);
-const isItems = (value: Schema.Json): value is ReadonlyArray<Schema.Json> => Array.isArray(value);
+  Predicate.isObject(value) && !globalThis.Array.isArray(value);
+const isItems = (value: Schema.Json): value is ReadonlyArray<Schema.Json> =>
+  globalThis.Array.isArray(value);
 
 /** `value` with the node `path` leads to replaced, removed or repeated. */
 const edited = (value: Schema.Json, path: ReadonlyArray<number>, change: number): Schema.Json => {
   const [step, ...rest] = path;
-  const here = () => Arr.getUnsafe(REPLACEMENTS, change % REPLACEMENTS.length);
+  const here = () => Array.getUnsafe(REPLACEMENTS, change % REPLACEMENTS.length);
   if (step === undefined) return here();
   if (isItems(value)) {
     const at = step % Math.max(1, value.length);
-    return Arr.flatMap(value, (item, index) => {
+    return Array.flatMap(value, (item, index) => {
       if (index !== at) return [item];
-      return Arr.match(rest, {
+      return Array.match(rest, {
         onEmpty: () => (change % 3 === 0 ? [] : change % 3 === 1 ? [item, item] : [here()]),
         onNonEmpty: (deeper) => [edited(item, deeper, change)],
       });
     });
   }
   if (!isMembers(value)) return here();
-  const entries = R.toEntries(value);
+  const entries = Record.toEntries(value);
   const at = step % Math.max(1, entries.length);
-  return R.fromEntries(
-    Arr.map(entries, ([key, member], index) => [
+  return Record.fromEntries(
+    Array.map(entries, ([key, member], index) => [
       key,
       index === at ? edited(member, rest, change) : member,
     ]),
@@ -103,7 +104,7 @@ const decideAs = (
         const answer = engine.isAuthorized(
           Object.assign({}, call, { policies: { staticPolicies: { policy0: json } } }),
         );
-        accepted.is = P.hasProperty(answer, "type") && answer.type === "success";
+        accepted.is = Predicate.hasProperty(answer, "type") && answer.type === "success";
         return answer;
       },
     },
@@ -118,11 +119,11 @@ describe("edited Cedar JSON", () => {
     "is refused, or imported as the policy Cedar reads in it",
     [policySet, edits, situation],
     ([policies, changes, { request, slice }]) => {
-      Arr.forEach(policies, (policy) => {
+      Array.forEach(policies, (policy) => {
         const json = Schema.decodeSync(jsonString)(
           encodeJson(succeeded(Cedar.toCedarJson(policy))),
         );
-        const mutant = Arr.reduce(changes, json, (value, { path, change }) =>
+        const mutant = Array.reduce(changes, json, (value, { path, change }) =>
           edited(value, path, change),
         );
         const imported = Cedar.fromCedarJson(mutant);

@@ -6,7 +6,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -14,8 +14,8 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { type Digest, KeyAgreement, SecureRandom, type Signature } from "effect/crypto";
@@ -104,7 +104,7 @@ export interface PresentationPurpose {
 export interface PresentationRequest {
   /** Opaque and single-use; hand it back with the response. */
   readonly state: string;
-  readonly requests: Arr.NonEmptyReadonlyArray<DigitalCredentialRequest>;
+  readonly requests: Array.NonEmptyReadonlyArray<DigitalCredentialRequest>;
   readonly expiresAt: DateTime.Utc;
 }
 
@@ -133,18 +133,18 @@ export interface DigitalCredentialVerifierConfig {
    * its answer to the page's origin; the first is assumed when `begin` is
    * given none.
    */
-  readonly origins: Arr.NonEmptyReadonlyArray<string>;
+  readonly origins: Array.NonEmptyReadonlyArray<string>;
   /** The formats accepted, each with its trust list: `mdoc(...)`, `sdJwtVc(...)`. */
-  readonly formats: Arr.NonEmptyReadonlyArray<
+  readonly formats: Array.NonEmptyReadonlyArray<
     Effect.Effect<CredentialFormat, DigitalCredentialError, Signature.Signature | Digest.Digest>
   >;
   /** What may be asked for, by name. A client names a policy and never its claims. */
-  readonly requests: R.ReadonlyRecord<string, RequestPolicy>;
+  readonly requests: Record.ReadonlyRecord<string, RequestPolicy>;
   /**
    * The protocols offered, in order. Default both; `org-iso-mdoc` is offered
    * only when a policy accepts an mdoc.
    */
-  readonly protocols?: Arr.NonEmptyReadonlyArray<DigitalCredentialProtocol>;
+  readonly protocols?: Array.NonEmptyReadonlyArray<DigitalCredentialProtocol>;
   /** How long the user has to answer. Default 5 minutes. */
   readonly requestLifetime?: Duration.Input;
 }
@@ -230,21 +230,24 @@ const answersAnother = () =>
 
 /** The one entry of `vp_token`, a single presentation of a single query. */
 const onlyPresentation = (vpToken: Types.Json) =>
-  P.isObject(vpToken) && !Arr.isArray(vpToken)
+  Predicate.isObject(vpToken) && !Array.isArray(vpToken)
     ? Option.gen(function* () {
-        const [entry, ...others] = R.toEntries(vpToken);
-        if (entry === undefined || Arr.isReadonlyArrayNonEmpty(others)) return yield* Option.none();
+        const [entry, ...others] = Record.toEntries(vpToken);
+        if (entry === undefined || Array.isReadonlyArrayNonEmpty(others))
+          return yield* Option.none();
         const [id, presentations] = entry;
-        if (!Arr.isArray(presentations) || presentations.length !== 1) return yield* Option.none();
+        if (!Array.isArray(presentations) || presentations.length !== 1)
+          return yield* Option.none();
+
         const presentation = presentations[0];
-        return P.isString(presentation) ? { id, presentation } : yield* Option.none();
+        return Predicate.isString(presentation) ? { id, presentation } : yield* Option.none();
       })
     : Option.none();
 
 /** The HPKE message of an Annex C response. */
 const sealedResponse = (response: Uint8Array) =>
   Option.flatMap(Result.getSuccess(Cbor.decode(response)), (value) => {
-    if (!Arr.isArray(value) || value.length !== 2 || value[0] !== "dcapi") return Option.none();
+    if (!Array.isArray(value) || value.length !== 2 || value[0] !== "dcapi") return Option.none();
     const body: unknown = value[1];
     if (!(body instanceof Map)) return Option.none();
     const enc: unknown = body.get("enc");
@@ -255,7 +258,7 @@ const sealedResponse = (response: Uint8Array) =>
   });
 
 const mdocsOf = (policy: RequestPolicy) =>
-  Arr.filter(policy.credentials, (credential) => credential.format === MSO_MDOC);
+  Array.filter(policy.credentials, (credential) => credential.format === MSO_MDOC);
 
 /** The base64url `encryptionInfo`, the same whenever it is built from one state. */
 const isoEncryptionInfo = (nonce: string, key: Encryption.EncryptionKey): string =>
@@ -274,16 +277,16 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         }),
       );
     }
-    const badOrigin = Arr.findFirst(config.origins, (origin) => !isOrigin(origin));
+    const badOrigin = Array.findFirst(config.origins, (origin) => !isOrigin(origin));
     if (Option.isSome(badOrigin)) {
       return yield* fail("config", `${badOrigin.value} is not an origin`);
     }
     const formats = yield* Effect.forEach(config.formats, (format) => format, { concurrency: 1 });
-    const formatNames = Arr.map(formats, (format) => format.format);
-    if (Arr.dedupe(formatNames).length !== formatNames.length) {
+    const formatNames = Array.map(formats, (format) => format.format);
+    if (Array.dedupe(formatNames).length !== formatNames.length) {
       return yield* fail("config", "Two formats verify the same credentials");
     }
-    const problem = Arr.findFirst(R.toEntries(config.requests), ([name, policy]) =>
+    const problem = Array.findFirst(Record.toEntries(config.requests), ([name, policy]) =>
       Option.map(policyProblem(policy, formatNames), (what) => `Request ${name}: ${what}`),
     );
     if (Option.isSome(problem)) return yield* fail("config", problem.value);
@@ -317,8 +320,8 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         Effect.orDie,
       );
 
-    const capabilities = R.fromEntries(
-      Arr.map(formats, (format) => [format.format, format.capabilities]),
+    const capabilities = Record.fromEntries(
+      Array.map(formats, (format) => [format.format, format.capabilities]),
     );
 
     const openid4vpRequest = (
@@ -338,7 +341,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
             keys: [{ ...Encryption.publicJwk(key.publicKey), use: "enc", alg: "ECDH-ES", kid }],
           },
           encrypted_response_enc_values_supported: Encryption.CONTENT_ENCRYPTIONS,
-          vp_formats_supported: R.filter(capabilities, (_, format) =>
+          vp_formats_supported: Record.filter(capabilities, (_, format) =>
             policy.credentials.some((credential) => credential.format === format),
           ),
         },
@@ -373,6 +376,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
           key: `digital-credential:${opened.nonce}`,
           expiresAt: DateTime.makeUnsafe(opened.expiresAt),
         });
+
         return isFirstUse ? opened : yield* fail("state", "The request was already answered");
       });
 
@@ -383,7 +387,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
     ) =>
       Effect.flatMap(
         Effect.fromOption(
-          Arr.findFirst(formats, (format) => format.format === credential.format),
+          Array.findFirst(formats, (format) => format.format === credential.format),
           answersAnother,
         ),
         (format) =>
@@ -403,13 +407,13 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         const plaintext = yield* Encryption.decryptJwe(response, key);
         const { id, presentation } = yield* Effect.fromOption(
           Encryption.jsonObject(plaintext).pipe(
-            Option.flatMap(R.get("vp_token")),
+            Option.flatMap(Record.get("vp_token")),
             Option.flatMap(onlyPresentation),
           ),
           answersAnother,
         );
         const credential = yield* Effect.fromOption(
-          Arr.findFirst(policy.credentials, (candidate) => candidate.id === id),
+          Array.findFirst(policy.credentials, (candidate) => candidate.id === id),
           answersAnother,
         );
         const thumbprint = yield* Effect.fromResult(
@@ -446,7 +450,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         );
         const docType = Mdoc.presentedDocType(plaintext);
         const credential = yield* Effect.fromOption(
-          Arr.findFirst(mdocsOf(policy), (candidate) =>
+          Array.findFirst(mdocsOf(policy), (candidate) =>
             Option.exists(docType, (type) => candidate.types.includes(type)),
           ),
           () => fail("format", "The wallet presented a document that was not asked for"),
@@ -454,7 +458,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         return yield* verifyWith(credential, Base64Url.encode(plaintext), binding);
       });
 
-    const policyOf = (request: string) => R.get(config.requests, request);
+    const policyOf = (request: string) => Record.get(config.requests, request);
 
     const requirePolicy = (request: string) =>
       Effect.fromOption(policyOf(request), () => fail("request", "No such request policy"));
@@ -473,14 +477,14 @@ const make = (config: DigitalCredentialVerifierConfig) =>
         const key = yield* Effect.provide(Encryption.generateKey, services);
         const nonce = Base64Url.encode(yield* random.randomBytes(32));
         const kid = yield* thumbprintOf(key);
-        const offered = Arr.flatMap(protocols, (protocol) =>
+        const offered = Array.flatMap(protocols, (protocol) =>
           protocol === OPENID4VP
             ? [openid4vpRequest(policy, nonce, key, kid)]
-            : Arr.isReadonlyArrayNonEmpty(mdocsOf(policy))
+            : Array.isReadonlyArrayNonEmpty(mdocsOf(policy))
               ? [isoRequest(policy, nonce, key)]
               : [],
         );
-        if (!Arr.isReadonlyArrayNonEmpty(offered)) {
+        if (!Array.isReadonlyArrayNonEmpty(offered)) {
           return yield* fail("request", "No offered protocol carries the policy's credentials");
         }
         const expiresAt = (yield* Clock.currentTimeMillis) + lifetimeMs;
@@ -496,6 +500,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
           }),
           SEAL_ROW,
         );
+
         return { state, requests: offered, expiresAt: DateTime.makeUnsafe(expiresAt) };
       }),
       complete: Effect.fn("DigitalCredentialVerifier.complete")(function* (
@@ -510,7 +515,10 @@ const make = (config: DigitalCredentialVerifierConfig) =>
           Effect.mapError(() => fail("state", "The request state is not one this server issued")),
         );
         const sealed = response.data["response"];
-        if (!P.isString(sealed) || !protocols.some((protocol) => protocol === response.protocol)) {
+        if (
+          !Predicate.isString(sealed) ||
+          !protocols.some((protocol) => protocol === response.protocol)
+        ) {
           return yield* answersAnother();
         }
         const verified = yield* (response.protocol === OPENID4VP ? completeOpenid4vp : completeIso)(
@@ -519,6 +527,7 @@ const make = (config: DigitalCredentialVerifierConfig) =>
           key,
           sealed,
         ).pipe(Effect.provide(services));
+
         return { request: opened.request, ...verified };
       }),
     } satisfies typeof DigitalCredentialVerifier.Service;

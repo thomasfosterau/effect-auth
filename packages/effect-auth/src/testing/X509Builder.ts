@@ -4,7 +4,7 @@
  * fixture shaped exactly as it needs. Internal test support: not exported
  * from `./testing`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { KeyFormat, Signature } from "effect/crypto";
@@ -35,7 +35,7 @@ const sequence = (...parts: ReadonlyArray<Uint8Array>) => tlv(0x30, ...parts);
 
 const base128 = (value: number): ReadonlyArray<number> => {
   const groups = digits(value, 128);
-  return groups.map((group, i) => (i < groups.length - 1 ? group | 0x80 : group));
+  return groups.map((group, index) => (index < groups.length - 1 ? group | 0x80 : group));
 };
 
 /** An OBJECT IDENTIFIER from its dotted form. */
@@ -184,6 +184,7 @@ export const makeSigner = (
     const signature = yield* Signature.Signature;
     const keys = yield* Effect.orDie(signature.generateKeyPair(curve));
     const spki = yield* Effect.orDie(KeyFormat.encode(KeyFormat.spki, keys.publicKey));
+
     return { name: name(commonName), keys, spki };
   });
 
@@ -209,6 +210,7 @@ export const signDer = (
 ): Effect.Effect<Uint8Array, never, Signature.Signature> =>
   Effect.gen(function* () {
     const signature = yield* Signature.Signature;
+
     return derSignature(yield* Effect.orDie(signature.sign(signer.keys.privateKey, message)));
   });
 
@@ -228,6 +230,7 @@ const signed = (
   Effect.gen(function* () {
     const signature = yield* Signature.Signature;
     const raw = yield* Effect.orDie(signature.sign(issuer.keys.privateKey, body));
+
     return sequence(body, sequence(oid(algorithm)), tlv(0x03, Uint8Array.of(0), derSignature(raw)));
   });
 
@@ -264,7 +267,7 @@ export const certificate = (
 
 /** `items` as a SEQUENCE under `tag`, or nothing when there are none. */
 const wrapped = (tag: number, items: ReadonlyArray<Uint8Array>): ReadonlyArray<Uint8Array> =>
-  Arr.match(items, { onEmpty: () => [], onNonEmpty: (all) => [tlv(tag, sequence(...all))] });
+  Array.match(items, { onEmpty: () => [], onNonEmpty: (all) => [tlv(tag, sequence(...all))] });
 
 export interface CrlOptions {
   readonly issuer: Signer;
@@ -300,7 +303,7 @@ export const crl = (options: CrlOptions): Effect.Effect<Uint8Array, never, Signa
     options.issuerName ?? options.issuer.name,
     time(options.thisUpdate),
     ...(options.nextUpdate === undefined ? [] : [time(options.nextUpdate)]),
-    ...Arr.match(revoked, {
+    ...Array.match(revoked, {
       onEmpty: () => [],
       onNonEmpty: (serials) => [
         sequence(...serials.map((serial) => sequence(integer(serial), time(options.thisUpdate)))),

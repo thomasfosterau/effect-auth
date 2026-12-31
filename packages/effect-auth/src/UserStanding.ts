@@ -6,10 +6,10 @@
  *
  * @module user-standing
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
 
@@ -66,7 +66,7 @@ export const requirePermittedMethods = (
   methods: ReadonlyArray<string>,
 ): Effect.Effect<void, Errors.PhishingResistantRequiredError> =>
   !isPhishingResistantOnly(user) ||
-  methods.some((method) => Arr.contains(PHISHING_RESISTANT_METHODS, method))
+  methods.some((method) => Array.contains(PHISHING_RESISTANT_METHODS, method))
     ? Effect.void
     : Effect.fail(
         new Errors.PhishingResistantRequiredError({
@@ -97,7 +97,7 @@ export const isBanned = (user: Types.User): Effect.Effect<boolean> => {
     return Effect.succeed(false);
   }
   const banExpires = user.attributes["banExpires"];
-  if (!P.isNumber(banExpires)) {
+  if (!Predicate.isNumber(banExpires)) {
     return Effect.succeed(true);
   }
   return Effect.map(Clock.currentTimeMillis, (now) => banExpires > now);
@@ -105,7 +105,7 @@ export const isBanned = (user: Types.User): Effect.Effect<boolean> => {
 
 /** Whether a user is in good standing: neither currently banned nor SCIM-deactivated. */
 export const isInGoodStanding = (user: Types.User): Effect.Effect<boolean> =>
-  isScimDeactivated(user) ? Effect.succeed(false) : Effect.map(isBanned(user), (b) => !b);
+  isScimDeactivated(user) ? Effect.succeed(false) : Effect.map(isBanned(user), (flag) => !flag);
 
 /**
  * Succeed when `user` is in good standing; otherwise fail with

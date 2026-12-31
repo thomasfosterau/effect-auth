@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
@@ -149,6 +149,7 @@ describe("ApiKeyService", () => {
               metadata: { env: "test" },
             });
             const verified = yield* service.verify(created.key);
+
             return { created, verified };
           }),
         ),
@@ -179,6 +180,7 @@ describe("ApiKeyService", () => {
             MutableHashMap.set(users.users, "user-gone", { ...fixtureUser(), id: "user-gone" });
             const created = yield* service.create("user-gone");
             const before = yield* service.verify(created.key);
+
             // The user row goes without the purge (a raw `UserServiceStore.delete`).
             MutableHashMap.remove(users.users, "user-gone");
             return {
@@ -220,6 +222,7 @@ describe("ApiKeyService", () => {
               rateLimit: { maxRequests: 1, windowMs: 60_000 },
             });
             yield* setOwner(attributes);
+
             return {
               verify: yield* service.verify(created.key),
               verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
@@ -248,6 +251,7 @@ describe("ApiKeyService", () => {
             Effect.gen(function* () {
               yield* setOwner({ banned: true, banExpires: 0 });
               const created = yield* service.create("user-standing");
+
               return {
                 verify: yield* service.verify(created.key),
                 verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
@@ -346,6 +350,7 @@ describe("ApiKeyService", () => {
             const first = yield* service.verify(key);
             const second = yield* service.verify(key);
             const third = yield* service.verify(key);
+
             return { first, second, third };
           }),
         ),
@@ -371,6 +376,7 @@ describe("ApiKeyService", () => {
               const third = yield* Effect.result(service.create("user-1"));
               // Other users are unaffected
               const otherUser = yield* Effect.result(service.create("user-2"));
+
               return { third, otherUser };
             }),
           { maxKeysPerUser: 2 },
@@ -394,6 +400,7 @@ describe("ApiKeyService", () => {
             const disabled = yield* service.verify(key);
             yield* service.update("user-1", apiKey.id, { enabled: true });
             const reEnabled = yield* service.verify(key);
+
             return { disabled, reEnabled };
           }),
         ),
@@ -470,6 +477,7 @@ describe("ApiKeyService", () => {
 
             const deleted = yield* service.deleteAllExpired("user-1");
             const remaining = yield* service.list("user-1");
+
             return { deleted, remaining };
           }),
         ),
@@ -494,6 +502,7 @@ describe("ApiKeyService", () => {
           const first = yield* service.verifyWithRateLimit(key);
           const second = yield* service.verifyWithRateLimit(key);
           const third = yield* service.verifyWithRateLimit(key);
+
           return { first, second, third };
         }),
         testContext,
@@ -523,6 +532,7 @@ describe("ApiKeyService", () => {
             const firstDisabled = yield* service.verifyWithRateLimit(disabled.key);
             const firstExhausted = yield* service.verifyWithRateLimit(exhausted.key);
             yield* service.update("user-1", disabled.apiKey.id, { enabled: false });
+
             return {
               firstDisabled,
               firstExhausted,
@@ -564,6 +574,7 @@ describe("ApiKeyService", () => {
             });
 
             const afterRefill = yield* service.verify(key);
+
             return { exhausted, afterRefill };
           }),
         ),
@@ -601,6 +612,7 @@ describe("ApiKeyService", () => {
             });
 
             const afterRefill = yield* service.verify(key);
+
             return { exhausted, afterRefill };
           }),
         ),
@@ -633,6 +645,7 @@ describe("ApiKeyService", () => {
             });
 
             const afterRefill = yield* service.verify(key);
+
             return { afterRefill };
           }),
         ),
@@ -663,6 +676,7 @@ describe("ApiKeyService", () => {
             });
 
             const afterRefill = yield* service.verify(key);
+
             // Key is already at max (5), no uses consumed yet before update
             // After 2 ticks: 5 + 2 = 7 but capped at 5; then -1 = 4
             return { afterRefill };
@@ -692,8 +706,10 @@ describe("ApiKeyService", () => {
         ),
       );
 
-      expect(result.every((r) => r.valid)).toBe(true);
-      expect(result.every((r) => r.apiKey?.remaining === undefined)).toBe(true);
+      expect(result.every((apiKeyVerifyResult) => apiKeyVerifyResult.valid)).toBe(true);
+      expect(
+        result.every((apiKeyVerifyResult) => apiKeyVerifyResult.apiKey?.remaining === undefined),
+      ).toBe(true);
     }),
   );
 
@@ -734,6 +750,7 @@ describe("ApiKeyService", () => {
               const stored = yield* service.get(apiKey.id);
               const verified = yield* service.verify(key);
               const afterSpent = yield* service.check(key);
+
               return { apiKey, checks, stored, verified, afterSpent };
             }),
           ),
@@ -744,7 +761,7 @@ describe("ApiKeyService", () => {
             checked.apiKey?.id,
             checked.apiKey?.remaining,
           ]),
-        ).toEqual(Arr.replicate([true, result.apiKey.id, 1], 3));
+        ).toEqual(Array.replicate([true, result.apiKey.id, 1], 3));
         expect(result.stored.remaining).toBe(1);
         expect(result.stored.lastUsedAt).toBeUndefined();
         expect(result.stored.updatedAt).toBe(result.apiKey.updatedAt);
@@ -788,6 +805,7 @@ describe("ApiKeyService", () => {
               const accepted = yield* service.check(deleted.key);
               yield* service.delete("user-1", deleted.apiKey.id);
               const narrow = yield* service.create("user-1", { permissions: { posts: ["read"] } });
+
               return {
                 unknown: yield* service.check("ak_does-not-exist"),
                 disabled: yield* service.check(disabled.key),
@@ -828,6 +846,7 @@ describe("ApiKeyService", () => {
                 banned: yield* service.check(banned.key),
                 scim: yield* service.check(scim.key),
               };
+
               MutableHashMap.set(users.users, "user-banned", {
                 ...fixtureUser(),
                 id: "user-banned",
@@ -872,11 +891,12 @@ describe("ApiKeyService", () => {
               const { key, apiKey } = yield* service.create("user-1", { remaining: 1 });
               const slow = yield* withSlowReads();
               const verdicts = yield* Effect.all(
-                Arr.makeBy(4, () => slow.verify(key)),
+                Array.makeBy(4, () => slow.verify(key)),
                 {
                   concurrency: "unbounded",
                 },
               );
+
               return { verdicts, stored: yield* service.get(apiKey.id) };
             }),
           ),
@@ -922,6 +942,7 @@ describe("ApiKeyService", () => {
             get: (id) => Effect.tap(apiKeyStore.get(id), () => apiKeyStore.delete(id)),
           });
           const edit = yield* Effect.flip(interrupted.update("user-1", apiKey.id, { name: "new" }));
+
           return { edit, stored: yield* apiKeyStore.get(apiKey.id) };
         }),
       );
@@ -950,6 +971,7 @@ describe("ApiKeyService", () => {
           yield* Deferred.await(read);
           yield* service.update("user-1", apiKey.id, { enabled: false });
           yield* Deferred.succeed(proceed, undefined);
+
           return { verdict: yield* Fiber.join(verifying), stored: yield* service.get(apiKey.id) };
         }),
       );
@@ -974,11 +996,12 @@ describe("ApiKeyService", () => {
               });
               const slow = yield* withSlowReads();
               const verdicts = yield* Effect.all(
-                Arr.makeBy(3, () => slow.verify(key)),
+                Array.makeBy(3, () => slow.verify(key)),
                 {
                   concurrency: "unbounded",
                 },
               );
+
               return { verdicts, stored: yield* service.get(apiKey.id) };
             }),
           ),

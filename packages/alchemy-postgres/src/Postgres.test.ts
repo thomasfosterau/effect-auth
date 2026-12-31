@@ -65,6 +65,7 @@ describe.skipIf(skipWithoutServer)("effect-auth on Postgres over @effect/sql-pg"
           });
           const loaded = yield* sessions.get(id);
           yield* sessions.delete(id);
+
           return { user, loaded };
         }).pipe(Effect.provide(Postgres.layer(hyperdrive, { maxConnections: 1 })));
         expect(result.user.attributes).toEqual({ plan: "pro" });

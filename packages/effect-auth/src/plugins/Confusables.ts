@@ -11,7 +11,7 @@
  * @module plugins/confusables
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -35,20 +35,20 @@ let confusableTable: Option.Option<HashMap.HashMap<number, string>> = Option.non
 /** The table, decoded on first use. */
 const confusables = (): HashMap.HashMap<number, string> => {
   if (Option.isSome(confusableTable)) return confusableTable.value;
-  const entries = Arr.filterMap(CONFUSABLES.split(","), (entry) => {
+  const entries = Array.filterMap(CONFUSABLES.split(","), (entry) => {
     const match = ENTRY.exec(entry);
     if (match === null) return Result.failVoid;
-    return Option.match(Option.all({ delta: Arr.get(match, 1), targets: Arr.get(match, 2) }), {
+    return Option.match(Option.all({ delta: Array.get(match, 1), targets: Array.get(match, 2) }), {
       onNone: () => Result.failVoid,
       onSome: ({ delta, targets }) =>
         Result.succeed([
           Number.parseInt(delta, 36),
-          String.fromCodePoint(...Arr.map(targets.split("."), (cp) => Number.parseInt(cp, 36))),
+          String.fromCodePoint(...Array.map(targets.split("."), (cp) => Number.parseInt(cp, 36))),
         ] as const),
     });
   });
   // Each source is a delta from the previous one.
-  const [, pairs] = Arr.mapAccum(entries, 0, (source, [delta, target]) => [
+  const [, pairs] = Array.mapAccum(entries, 0, (source, [delta, target]) => [
     source + delta,
     [source + delta, target] as const,
   ]);
@@ -58,7 +58,7 @@ const confusables = (): HashMap.HashMap<number, string> => {
 };
 
 /** The code points of `input`, one string each. */
-const codePoints = (input: string): ReadonlyArray<string> => Arr.fromIterable(input);
+const codePoints = (input: string): ReadonlyArray<string> => Array.fromIterable(input);
 
 const codePointOf = (char: string): number => {
   const codePoint = char.codePointAt(0);
@@ -87,7 +87,7 @@ const ASCII = /^\p{ASCII}*$/u;
  */
 export const skeleton = (input: string): string => {
   const table = confusables();
-  return Arr.map(codePoints(input.normalize("NFD")), (char) =>
+  return Array.map(codePoints(input.normalize("NFD")), (char) =>
     Option.getOrElse(HashMap.get(table, codePointOf(char)), () => char),
   )
     .join("")
@@ -143,7 +143,7 @@ let scriptTests: Option.Option<ReadonlyArray<readonly [string, RegExp]>> = Optio
 /** One test per script the runtime's Unicode knows; newer scripts are skipped. */
 const scriptRegExps = (): ReadonlyArray<readonly [string, RegExp]> => {
   if (Option.isSome(scriptTests)) return scriptTests.value;
-  const tests = Arr.filterMap(SCRIPTS, (code) =>
+  const tests = Array.filterMap(SCRIPTS, (code) =>
     Option.match(scriptTest(code), {
       onNone: () => Result.failVoid,
       onSome: (test) => Result.succeed([code, test] as const),
@@ -173,33 +173,37 @@ const augmentOf = (code: string): ReadonlyArray<string> =>
 const scriptsOf = (char: string): ScriptSet => {
   if (/^[A-Za-z]$/.test(char)) return Option.some(["Latn"]);
   if (codePointOf(char) < 0x80 || COMMON_OR_INHERITED.test(char)) return Option.none();
-  const found = Arr.flatMap(scriptRegExps(), ([code, test]) =>
+  const found = Array.flatMap(scriptRegExps(), ([code, test]) =>
     test.test(char) ? [code, ...augmentOf(code)] : [],
   );
-  return Option.some(Arr.isArrayNonEmpty(found) ? Arr.dedupe(found) : ["Zzzz"]);
+  return Option.some(Array.isArrayNonEmpty(found) ? Array.dedupe(found) : ["Zzzz"]);
 };
 
 /** The identity of {@link intersect}. */
 const everyScript = (): ScriptSet => Option.none();
 
-const intersect = (a: ScriptSet, b: ScriptSet): ScriptSet =>
-  Option.isNone(a) ? b : Option.isNone(b) ? a : Option.some(Arr.intersection(a.value, b.value));
+const intersect = (left: ScriptSet, right: ScriptSet): ScriptSet =>
+  Option.isNone(left)
+    ? right
+    : Option.isNone(right)
+      ? left
+      : Option.some(Array.intersection(left.value, right.value));
 
 /** The resolved script set of `input` (UTS 39 §5.1), skipping characters in `ignore`. */
 const resolvedScripts = (input: string, ignore?: string): ScriptSet =>
-  Arr.reduce(
+  Array.reduce(
     codePoints(input.normalize("NFD")),
     everyScript(),
     (resolved: ScriptSet, char): ScriptSet => {
       const scripts = scriptsOf(char);
-      return ignore !== undefined && Option.isSome(scripts) && Arr.contains(scripts.value, ignore)
+      return ignore !== undefined && Option.isSome(scripts) && Array.contains(scripts.value, ignore)
         ? resolved
         : intersect(resolved, scripts);
     },
   );
 
 const isEmpty = (set: ScriptSet): boolean =>
-  Option.isSome(set) && !Arr.isReadonlyArrayNonEmpty(set.value);
+  Option.isSome(set) && !Array.isReadonlyArrayNonEmpty(set.value);
 
 /**
  * The UTS 39 §5.2 restriction level of `input`; see {@link RestrictionLevel}.
@@ -223,10 +227,10 @@ export const restrictionLevel = (input: string): RestrictionLevel => {
   const resolvedWithoutLatin = resolvedScripts(input, "Latn");
   if (Option.isNone(resolvedWithoutLatin)) return "single-script";
   const withoutLatin = resolvedWithoutLatin.value;
-  const has = (code: string) => Arr.contains(withoutLatin, code);
+  const has = (code: string) => Array.contains(withoutLatin, code);
   if (has("Zzzz")) return "minimally-restrictive";
-  if (Arr.some(["Jpan", "Kore", "Hanb"], has)) return "highly-restrictive";
-  if (Arr.isReadonlyArrayNonEmpty(withoutLatin) && !Arr.some(["Cyrl", "Grek", "Cher"], has)) {
+  if (Array.some(["Jpan", "Kore", "Hanb"], has)) return "highly-restrictive";
+  if (Array.isReadonlyArrayNonEmpty(withoutLatin) && !Array.some(["Cyrl", "Grek", "Cher"], has)) {
     return "moderately-restrictive";
   }
   return "minimally-restrictive";
@@ -307,13 +311,16 @@ export const confusableEmailReason = (
   const parts = addressParts(email.trim());
   if (
     restriction !== false &&
-    Arr.some(parts, (part) => LEVELS.indexOf(restrictionLevel(part)) > LEVELS.indexOf(restriction))
+    Array.some(
+      parts,
+      (part) => LEVELS.indexOf(restrictionLevel(part)) > LEVELS.indexOf(restriction),
+    )
   ) {
     return Option.some("mixed-script");
   }
   if (
     asciiLookalikes &&
-    Arr.some(parts, (part) => !ASCII.test(part) && ASCII.test(skeleton(part)))
+    Array.some(parts, (part) => !ASCII.test(part) && ASCII.test(skeleton(part)))
   ) {
     return Option.some("ascii-lookalike");
   }
@@ -351,7 +358,7 @@ export const ConfusablesPlugin = (config: ConfusablesConfig = {}) => {
   const flows = config.flows ?? ["sign-up", "email-change"];
   return Hooks.makePlugin({
     beforeClaimEmail: (args: Hooks.ClaimEmailArgs) => {
-      if (!Arr.contains(flows, args.flow)) return Effect.succeed(args);
+      if (!Array.contains(flows, args.flow)) return Effect.succeed(args);
       return Option.match(confusableEmailReason(args.email, config), {
         onNone: () => Effect.succeed(args),
         onSome: (reason) =>

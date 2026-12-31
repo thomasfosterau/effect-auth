@@ -8,7 +8,7 @@
  * @since 0.13.0
  */
 import * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -124,6 +124,7 @@ export const signCompact = (
       Effect.map(encodeJson(value), (json) => Base64Url.encode(encoder.encode(json)));
     const signingInput = `${yield* encode(header)}.${yield* encode(payload)}`;
     const signature = yield* signer.sign(key.id, encoder.encode(signingInput));
+
     return `${signingInput}.${Base64Url.encode(signature)}`;
   }).pipe(
     Effect.catchTag("SchemaError", (cause) =>
@@ -155,7 +156,7 @@ const readInteger = (
 
 /** `value` as an unsigned big-endian integer of exactly `size` bytes. */
 const fixedWidth = (value: Uint8Array, size: number): Option.Option<Uint8Array> => {
-  const leadingZeros = Arr.findFirstIndex(value, (byte) => byte !== 0);
+  const leadingZeros = Array.findFirstIndex(value, (byte) => byte !== 0);
   const trimmed = value.subarray(Option.getOrElse(leadingZeros, () => value.length));
   if (trimmed.length > size) return Option.none();
   const out = new Uint8Array(size);
@@ -180,12 +181,13 @@ const parseEcdsaDer = (der: Uint8Array, size: number): Option.Option<Uint8Array>
     return Option.none();
   }
   return Option.gen(function* () {
-    const r = yield* readInteger(der, bodyStart);
-    const s = yield* readInteger(der, r.next);
-    if (s.next !== der.length) return yield* Option.none();
+    const firstInteger = yield* readInteger(der, bodyStart);
+    const secondInteger = yield* readInteger(der, firstInteger.next);
+    if (secondInteger.next !== der.length) return yield* Option.none();
     const out = new Uint8Array(size * 2);
-    out.set(yield* fixedWidth(r.value, size), 0);
-    out.set(yield* fixedWidth(s.value, size), size);
+    out.set(yield* fixedWidth(firstInteger.value, size), 0);
+    out.set(yield* fixedWidth(secondInteger.value, size), size);
+
     return out;
   });
 };
@@ -226,16 +228,17 @@ export const fromPrivateKeys = (
 ): Effect.Effect<typeof Signer.Service, SignerError, Signature.Signature> =>
   Effect.gen(function* () {
     const signature = yield* Signature.Signature;
-    const active = Arr.findFirst(keys, (entry) => entry.key.retiredAt === undefined);
+    const active = Array.findFirst(keys, (entry) => entry.key.retiredAt === undefined);
     if (Option.isNone(active)) {
       return yield* new SignerError({ message: "No key that is not retired" });
     }
+
     return Signer.of({
       activeKey: Effect.succeed(active.value.key),
-      keys: Effect.succeed(Arr.map(keys, (entry) => entry.key)),
+      keys: Effect.succeed(Array.map(keys, (entry) => entry.key)),
       sign: (keyId, data) =>
         Option.match(
-          Arr.findFirst(keys, (entry) => entry.key.id === keyId),
+          Array.findFirst(keys, (entry) => entry.key.id === keyId),
           {
             onNone: () => Effect.fail(new SignerError({ message: "Unknown signing key" })),
             onSome: (entry) =>

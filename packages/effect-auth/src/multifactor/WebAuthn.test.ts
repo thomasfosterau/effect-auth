@@ -19,7 +19,7 @@ import {
   type MultiFactorChangeEvent,
 } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Digest, Signature } from "effect/crypto";
@@ -128,17 +128,20 @@ const mockCredentialStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() => {
-      const credentials = Array.from(MutableHashMap.values(mockCredentialStore.credentials)).filter(
-        (c) => c.userId === userId,
-      );
+      const credentials = globalThis.Array.from(
+        MutableHashMap.values(mockCredentialStore.credentials),
+      ).filter((webAuthnCredential) => webAuthnCredential.userId === userId);
       return credentials;
     }),
 
   deleteByUserId: (userId: string) =>
     Effect.sync(() => {
-      Array.from(MutableHashMap.values(mockCredentialStore.credentials))
-        .filter((c) => c.userId === userId)
-        .forEach((c) => void MutableHashMap.remove(mockCredentialStore.credentials, c.id));
+      globalThis.Array.from(MutableHashMap.values(mockCredentialStore.credentials))
+        .filter((webAuthnCredential) => webAuthnCredential.userId === userId)
+        .forEach(
+          (webAuthnCredential) =>
+            void MutableHashMap.remove(mockCredentialStore.credentials, webAuthnCredential.id),
+        );
     }),
 };
 
@@ -237,7 +240,9 @@ describe("WebAuthn Service", () => {
         );
 
         // Verify challenge was stored with userId
-        const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        const stored = globalThis.Array.from(
+          MutableHashMap.values(mockChallengeStore.challenges),
+        )[0];
         assert(stored !== undefined);
         expect(stored.userId).toBe(testUser.id);
       }),
@@ -255,7 +260,9 @@ describe("WebAuthn Service", () => {
         expect(result.challenge.length).toBe(32);
 
         // Verify challenge was stored WITHOUT userId
-        const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        const stored = globalThis.Array.from(
+          MutableHashMap.values(mockChallengeStore.challenges),
+        )[0];
         assert(stored !== undefined);
         expect(stored.userId).toBeUndefined();
       }),
@@ -450,7 +457,7 @@ describe("WebAuthn Service", () => {
       Effect.gen(function* () {
         const service = yield* WebAuthn.make(config);
         const result = yield* service.generateRegistrationChallenge(testUser);
-        expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual(
+        expect(result.pubKeyCredParams.map((pubKeyCredParam) => pubKeyCredParam.alg)).toEqual(
           mlDsaAvailable ? [-49, -48, -50, -7, -257, -8] : [-7, -257, -8],
         );
         expect(result.authenticatorSelection).toEqual({
@@ -532,8 +539,8 @@ describe("WebAuthn Service", () => {
         const list = yield* service.listCredentials(testUser.id);
         expect(list.length).toBe(2);
         expect(
-          Arr.sort(
-            list.map((c) => c.id),
+          Array.sort(
+            list.map((webAuthnCredential) => webAuthnCredential.id),
             Order.String,
           ),
         ).toEqual(["cred-a", "cred-b"]);
@@ -677,30 +684,39 @@ describe("WebAuthn Service", () => {
 // --- Multi-algorithm registration + authentication round trips ---------------
 
 /** Minimal deterministic CBOR encoder (enough for COSE keys + attestation). */
-const cborHead = (major: number, n: number): number[] => {
+const cborHead = (major: number, count: number): number[] => {
   const type = major << 5;
-  if (n < 24) return [type | n];
-  if (n < 256) return [type | 24, n];
-  if (n < 65536) return [type | 25, (n >> 8) & 0xff, n & 0xff];
-  return [type | 26, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+  if (count < 24) return [type | count];
+  if (count < 256) return [type | 24, count];
+  if (count < 65536) return [type | 25, (count >> 8) & 0xff, count & 0xff];
+  return [
+    type | 26,
+    (count >>> 24) & 0xff,
+    (count >>> 16) & 0xff,
+    (count >>> 8) & 0xff,
+    count & 0xff,
+  ];
 };
-const cborUint = (n: number): number[] => cborHead(0, n);
-const cborNegInt = (n: number): number[] => cborHead(1, -1 - n);
-const cborBytes = (b: Uint8Array): number[] => [...cborHead(2, b.length), ...b];
-const cborText = (s: string): number[] => {
-  const b = Buffer.from(s, "utf8");
-  return [...cborHead(3, b.length), ...b];
+const cborUint = (count: number): number[] => cborHead(0, count);
+const cborNegInt = (count: number): number[] => cborHead(1, -1 - count);
+const cborBytes = (bytes: Uint8Array): number[] => [...cborHead(2, bytes.length), ...bytes];
+const cborText = (text: string): number[] => {
+  const buffer = Buffer.from(text, "utf8");
+  return [...cborHead(3, buffer.length), ...buffer];
 };
 const cborMap = (entries: ReadonlyArray<readonly [number[], number[]]>): number[] => {
-  return [...cborHead(5, entries.length), ...Arr.flatMap(entries, ([k, v]) => [...k, ...v])];
+  return [
+    ...cborHead(5, entries.length),
+    ...Array.flatMap(entries, ([key, value]) => [...key, ...value]),
+  ];
 };
 
 const concatBytes = (...arrays: Uint8Array[]): Uint8Array => {
-  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const total = arrays.reduce((sum, array) => sum + array.length, 0);
   const out = new Uint8Array(total);
-  Arr.reduce(arrays, 0, (offset, a) => {
-    out.set(a, offset);
-    return offset + a.length;
+  Array.reduce(arrays, 0, (offset, array) => {
+    out.set(array, offset);
+    return offset + array.length;
   });
   return out;
 };
@@ -768,16 +784,16 @@ const buildKey = async (
     const jwk = Schema.decodeUnknownSync(Ec2Jwk)(
       await globalThis.crypto.subtle.exportKey("jwk", publicKey),
     );
-    const x = new Uint8Array(Buffer.from(jwk.x, "base64url"));
-    const y = new Uint8Array(Buffer.from(jwk.y, "base64url"));
+    const firstBytes = new Uint8Array(Buffer.from(jwk.x, "base64url"));
+    const secondBytes = new Uint8Array(Buffer.from(jwk.y, "base64url"));
     return {
       privateKey,
       cose: cborMap([
         [cborUint(1), cborUint(2)],
         [cborUint(3), cborNegInt(algorithmLabel)],
         [cborNegInt(-1), cborUint(curve)],
-        [cborNegInt(-2), cborBytes(x)],
-        [cborNegInt(-3), cborBytes(y)],
+        [cborNegInt(-2), cborBytes(firstBytes)],
+        [cborNegInt(-3), cborBytes(secondBytes)],
       ]),
     };
   }
@@ -785,29 +801,29 @@ const buildKey = async (
     const jwk = Schema.decodeUnknownSync(RsaJwk)(
       await globalThis.crypto.subtle.exportKey("jwk", publicKey),
     );
-    const n = new Uint8Array(Buffer.from(jwk.n, "base64url"));
-    const e = new Uint8Array(Buffer.from(jwk.e, "base64url"));
+    const firstBytes = new Uint8Array(Buffer.from(jwk.n, "base64url"));
+    const secondBytes = new Uint8Array(Buffer.from(jwk.e, "base64url"));
     return {
       privateKey,
       cose: cborMap([
         [cborUint(1), cborUint(3)],
         [cborUint(3), cborNegInt(algorithmLabel)],
-        [cborNegInt(-1), cborBytes(n)],
-        [cborNegInt(-2), cborBytes(e)],
+        [cborNegInt(-1), cborBytes(firstBytes)],
+        [cborNegInt(-2), cborBytes(secondBytes)],
       ]),
     };
   }
   const jwk = Schema.decodeUnknownSync(OkpJwk)(
     await globalThis.crypto.subtle.exportKey("jwk", publicKey),
   );
-  const x = new Uint8Array(Buffer.from(jwk.x, "base64url"));
+  const bytes = new Uint8Array(Buffer.from(jwk.x, "base64url"));
   return {
     privateKey,
     cose: cborMap([
       [cborUint(1), cborUint(1)],
       [cborUint(3), cborNegInt(algorithmLabel)],
       [cborNegInt(-1), cborUint(6)],
-      [cborNegInt(-2), cborBytes(x)],
+      [cborNegInt(-2), cborBytes(bytes)],
     ]),
   };
 };
@@ -914,7 +930,7 @@ const signCounter = (counter: number): Uint8Array =>
  * bit is set, so it isn't misread as negative).
  */
 const derInteger = (bytes: Uint8Array): Uint8Array => {
-  const firstNonZero = bytes.findIndex((b) => b !== 0);
+  const firstNonZero = bytes.findIndex((byte) => byte !== 0);
   const start = Math.max(0, firstNonZero === -1 ? bytes.length - 1 : firstNonZero);
   const trimmed = bytes.subarray(start);
   const needsPad = ((trimmed[0] ?? 0) & 0x80) !== 0;
@@ -928,9 +944,9 @@ const derInteger = (bytes: Uint8Array): Uint8Array => {
  * IEEE-P1363 `r || s`, so convert P-256 signatures (64 bytes: r[32] || s[32]).
  */
 const p1363ToDer = (signature: Uint8Array): Uint8Array => {
-  const r = derInteger(signature.subarray(0, 32));
-  const s = derInteger(signature.subarray(32, 64));
-  const body = concatBytes(r, s);
+  const firstBytes = derInteger(signature.subarray(0, 32));
+  const secondBytes = derInteger(signature.subarray(32, 64));
+  const body = concatBytes(firstBytes, secondBytes);
   return concatBytes(new Uint8Array([0x30, body.length]), body);
 };
 
@@ -1013,6 +1029,7 @@ describe.each<{ name: string; alg: Alg }>([
             clientDataJSON: clientData,
             signature,
           });
+
           expect(result.newCounter).toBe(1);
           return result;
         }),
@@ -1084,7 +1101,7 @@ describe.each<{ name: string; alg: Alg }>([
 
           // Usernameless authentication — no userId passed.
           const auth = yield* service.generateAuthenticationChallenge();
-          const storedChallenge = Array.from(
+          const storedChallenge = globalThis.Array.from(
             MutableHashMap.values(mockChallengeStore.challenges),
           )[0];
           expect(storedChallenge?.userId).toBeUndefined();
@@ -1219,7 +1236,7 @@ describe("WebAuthn algorithm support", () => {
             Effect.flatMap(WebAuthn.make({ ...config, postQuantum: false }), (service) =>
               service.generateRegistrationChallenge(testUser),
             ),
-            (challenge) => challenge.pubKeyCredParams.map((p) => p.alg),
+            (challenge) => challenge.pubKeyCredParams.map((pubKeyCredParam) => pubKeyCredParam.alg),
           ),
           dependencies,
         ),
@@ -1348,6 +1365,7 @@ const assertion = (
       try: () => signAssertion(-7, privateKey, authenticatorData, clientData),
       catch: (cause) => new SignAssertionError({ cause }),
     });
+
     return { credentialId, authenticatorData, clientDataJSON: clientData, signature };
   }).pipe(Effect.orDie);
 
@@ -1541,6 +1559,7 @@ describe("WebAuthn user verification", () => {
               flags: UP | UV | BE | BS,
             });
             const authentication = yield* service.verifyAuthentication(login.challenge, response);
+
             return { registration, authentication };
           }),
         { userVerification: "preferred" },
@@ -1753,13 +1772,14 @@ describe("WebAuthn spends each challenge and counter once", () => {
         const service = yield* WebAuthn.make({ ...config, ...overrides });
         const shared = yield* service.generateAuthenticationChallenge();
         const attempts = yield* Effect.forEach(
-          Arr.range(1, signIns),
+          Array.range(1, signIns),
           () =>
             Effect.gen(function* () {
               const { challenge } = sharedChallenge
                 ? shared
                 : yield* service.generateAuthenticationChallenge();
               const response = yield* assertion(privateKey, credentialId, challenge);
+
               return { challenge, response };
             }),
           { concurrency: 1 },
@@ -1780,10 +1800,10 @@ describe("WebAuthn spends each challenge and counter once", () => {
       const results = yield* raceSignIns(privateKey, credentialId, 5, true);
       expect(results.filter(Result.isSuccess)).toHaveLength(1);
       expect(
-        Arr.filterMap(results, (result) =>
+        Array.filterMap(results, (result) =>
           Result.isFailure(result) ? Result.succeed(result.failure._tag) : Result.failVoid,
         ),
-      ).toEqual(Arr.makeBy(4, () => "ChallengeNotFoundError"));
+      ).toEqual(Array.makeBy(4, () => "ChallengeNotFoundError"));
     }),
   );
 
@@ -1835,6 +1855,7 @@ describe("WebAuthn spends each challenge and counter once", () => {
         Effect.gen(function* () {
           const login = yield* service.generateAuthenticationChallenge();
           const response = yield* assertion(privateKey, credentialId, login.challenge);
+
           const tampered = { ...response, signature: new Uint8Array(response.signature.length) };
           return [
             yield* Effect.result(service.verifyAuthentication(login.challenge, tampered)),
@@ -1940,6 +1961,7 @@ describe("WebAuthn registration stores the attested credential", () => {
                 clientDataJSON: clientDataJSON("webauthn.create", attackerReg.challenge),
               }),
             );
+
             return { registered, refusal };
           }),
         );
@@ -2011,6 +2033,7 @@ describe("passkey sign-in runs beforeAuthenticate", () => {
     const signature = yield* setUp(() =>
       signAssertion(-7, privateKey, authenticatorData, clientData),
     );
+
     return {
       challenge: auth.challenge,
       response: { credentialId, authenticatorData, clientDataJSON: clientData, signature },
@@ -2200,6 +2223,7 @@ describe("WebAuthn passkey defaults", () => {
               );
               const before = yield* regressions;
               const result = yield* signInWithCounter(service, privateKey, credentialId, counter);
+
               return { result, counted: (yield* regressions) - before };
             }),
           overrides,
@@ -2297,7 +2321,9 @@ describe("WebAuthn passkey defaults", () => {
       const keys = yield* Effect.promise(() => Promise.all([buildKey(-7), buildKey(-7)]));
       const ids = keys.map(() => globalThis.crypto.getRandomValues(new Uint8Array(20)));
       const attestations = yield* Effect.promise(() =>
-        Promise.all(keys.map(({ cose }, i) => attestationObject(cose, Arr.getUnsafe(ids, i)))),
+        Promise.all(
+          keys.map(({ cose }, index) => attestationObject(cose, Array.getUnsafe(ids, index))),
+        ),
       );
       const results = yield* withService(
         (service) =>
@@ -2307,7 +2333,7 @@ describe("WebAuthn passkey defaults", () => {
               yield* service.generateRegistrationChallenge(testUser),
             ];
             return yield* Effect.forEach(
-              Arr.zip(challenges, Arr.zip(ids, attestations)),
+              Array.zip(challenges, Array.zip(ids, attestations)),
               ([reg, [credentialId, attestationObj]]) =>
                 Effect.result(
                   service.verifyRegistration(testUser.id, reg.challenge, {
@@ -2321,8 +2347,8 @@ describe("WebAuthn passkey defaults", () => {
           }),
         { maxCredentialsPerUser: 1 },
       );
-      assert(Result.isSuccess(Arr.getUnsafe(results, 0)));
-      const second = Arr.getUnsafe(results, 1);
+      assert(Result.isSuccess(Array.getUnsafe(results, 0)));
+      const second = Array.getUnsafe(results, 1);
       assert(Result.isFailure(second));
       assert.instanceOf(second.failure, PasskeyLimitError);
       expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(1);
@@ -2664,6 +2690,7 @@ const recorded = (reported: Pick<RegistrationResponse, "prfEnabled">) =>
   Effect.gen(function* () {
     const { credentialId, object } = yield* created(UP | UV | AT);
     const result = yield* registerWith(object, credentialId, { prf: true }, reported);
+
     assert(Result.isSuccess(result));
     return result.success.credential.prfEnabled;
   });
@@ -2711,11 +2738,11 @@ describe("WebAuthn Level 3 options", () => {
   it.effect("sends the hints in both ceremonies, and none by default", () =>
     Effect.gen(function* () {
       const hints = ["security-key", "hybrid"] as const;
-      expect(Arr.map(yield* optionsOf({ hints }), (options) => options.hints)).toStrictEqual([
+      expect(Array.map(yield* optionsOf({ hints }), (options) => options.hints)).toStrictEqual([
         hints,
         hints,
       ]);
-      expect(Arr.some(yield* optionsOf({}), (options) => "hints" in options)).toBe(false);
+      expect(Array.some(yield* optionsOf({}), (options) => "hints" in options)).toBe(false);
     }),
   );
 

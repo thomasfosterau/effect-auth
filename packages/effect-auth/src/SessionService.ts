@@ -1,13 +1,13 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { decodeMillis, describeDuration } from "./Lifetime.ts";
 import type * as Types from "./Types.ts";
@@ -110,7 +110,7 @@ const sessionLimitProblem = (
 type SessionPool = "interactive" | "machine" | "impersonation";
 
 const poolOf = (attributes: Types.Attributes): SessionPool =>
-  P.isString(attributes[IMPERSONATED_BY_ATTRIBUTE])
+  Predicate.isString(attributes[IMPERSONATED_BY_ATTRIBUTE])
     ? "impersonation"
     : attributes[CREDENTIAL_CLASS_ATTRIBUTE] === "machine"
       ? "machine"
@@ -127,8 +127,8 @@ const isCapped = (limit: Types.SessionLimitConfig, pool: SessionPool): boolean =
  */
 const impersonationDeadline = (attributes: Types.Attributes): Option.Option<number> =>
   Option.filter(
-    R.get(attributes, "impersonationExpiresAt"),
-    (deadline): deadline is number => P.isNumber(deadline) && Number.isFinite(deadline),
+    Record.get(attributes, "impersonationExpiresAt"),
+    (deadline): deadline is number => Predicate.isNumber(deadline) && Number.isFinite(deadline),
   );
 
 /** `millis`, or `deadline` when it comes first. */
@@ -151,7 +151,7 @@ const bestEffort = (
 /** The proof methods a session's attributes record (`authenticationMethods`). */
 const recordedMethods = (attributes: Types.Attributes): ReadonlyArray<string> => {
   const methods = attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
-  return Arr.isArray(methods) ? methods.filter(P.isString) : [];
+  return Array.isArray(methods) ? methods.filter(Predicate.isString) : [];
 };
 
 /**
@@ -161,7 +161,7 @@ const recordedMethods = (attributes: Types.Attributes): ReadonlyArray<string> =>
  */
 const isUserSignIn = (attributes: Types.Attributes): boolean =>
   attributes[CREDENTIAL_CLASS_ATTRIBUTE] !== "machine" &&
-  !P.isString(attributes[IMPERSONATED_BY_ATTRIBUTE]);
+  !Predicate.isString(attributes[IMPERSONATED_BY_ATTRIBUTE]);
 
 /**
  * Create a SessionService implementation. Dies at layer build when
@@ -227,7 +227,7 @@ export const make = (
       sessionIds: ReadonlyArray<string>,
       userId: Option.Option<string>,
     ): Effect.Effect<void> =>
-      Arr.isReadonlyArrayEmpty(sessionIds)
+      Array.isReadonlyArrayEmpty(sessionIds)
         ? Effect.void
         : notifyAfter(hooks.afterSessionsEnded, {
             scope: "sessions",
@@ -273,7 +273,7 @@ export const make = (
           { concurrency: 1, discard: true },
         );
         return yield* sessionsEnded(
-          Arr.map(outcome.value, (evicted) => evicted.id),
+          Array.map(outcome.value, (evicted) => evicted.id),
           Option.some(session.userId),
         );
       });
@@ -346,6 +346,7 @@ export const make = (
             }
             // The raw token travels beside the record, never as its id.
             const created = yield* hooks.afterCreateSession(session);
+
             return { session: created, token: rawToken } satisfies Types.IssuedSession;
           }).pipe(
             Effect.withSpan(Obs.spanNames.createSession),
@@ -362,11 +363,11 @@ export const make = (
           // With one digest the read follows the hook. With several (the
           // `cnsa2` rotation) the read that finds the digest is the read:
           // the hook still sees only the digest and can still deny.
-          const located = Arr.isReadonlyArrayNonEmpty(Arr.drop(digests, 1))
+          const located = Array.isReadonlyArrayNonEmpty(Array.drop(digests, 1))
             ? Option.some(yield* findByDigest(digests, readSession))
             : Option.none();
           const tokenHash = Option.match(Option.flatten(located), {
-            onNone: () => Arr.headNonEmpty(digests),
+            onNone: () => Array.headNonEmpty(digests),
             onSome: ({ digest }) => digest,
           });
           yield* hooks.beforeValidateSession({ sessionId: tokenHash });
@@ -430,7 +431,7 @@ export const make = (
           // they sign out, are banned or demoted (both revoke their sessions),
           // or their session expires, so does the session acting as the user.
           const actorSessionId = session.attributes[IMPERSONATOR_SESSION_ATTRIBUTE];
-          if (P.isString(actorSessionId)) {
+          if (Predicate.isString(actorSessionId)) {
             const actorSession = yield* sessionStore.get(actorSessionId);
             if (
               Option.isNone(actorSession) ||
@@ -505,10 +506,10 @@ export const make = (
         }).pipe(
           Effect.withSpan(Obs.spanNames.validateSession),
           Effect.tap(() => Obs.recordSessionValidated("success")),
-          Effect.tapError((e) =>
-            P.isTagged(e, "SessionNotFoundError")
+          Effect.tapError((error) =>
+            Predicate.isTagged(error, "SessionNotFoundError")
               ? Obs.recordSessionValidated("not_found")
-              : P.isTagged(e, "SessionExpiredError")
+              : Predicate.isTagged(error, "SessionExpiredError")
                 ? Obs.recordSessionValidated("expired")
                 : Effect.void,
           ),
@@ -558,6 +559,7 @@ export const make = (
       listSessions: Effect.fn("SessionService.listSessions")(function* (userId: string) {
         const sessions = yield* sessionStore.listByUserId(userId);
         const now = yield* Clock.currentTimeMillis;
+
         return sessions.filter((session) => DateTime.toEpochMillis(session.expiresAt) >= now);
       }),
 
@@ -571,6 +573,7 @@ export const make = (
           yield* sessionStore.delete(storedSessionId);
           yield* sessionsEnded([storedSessionId], Option.some(userId));
         }
+
         return held;
       }),
 
@@ -599,7 +602,7 @@ export const make = (
         // impersonation marks) stay as the issuing flow wrote them, so no
         // caller can upgrade a session or lift an impersonation.
         const updated = yield* sessionStore.setAttributes(storedSessionId, {
-          set: R.filter(attributes, (_, key) => !SESSION_ISSUANCE_ATTRIBUTES.includes(key)),
+          set: Record.filter(attributes, (_, key) => !SESSION_ISSUANCE_ATTRIBUTES.includes(key)),
         });
         if (Option.isNone(updated)) {
           return yield* new Errors.SessionNotFoundError({
@@ -607,6 +610,7 @@ export const make = (
             sessionId: storedSessionId,
           });
         }
+
         return updated.value;
       }),
     };

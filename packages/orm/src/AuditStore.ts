@@ -5,7 +5,7 @@
  * for one sequence exactly one lands.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,7 +82,7 @@ export const make = (
           .limit(1)
           .primary()
           .asEffect(),
-      ).pipe(Effect.map((rows) => Arr.head(asRecords(rows)))),
+      ).pipe(Effect.map((rows) => Array.head(asRecords(rows)))),
       records: (after, limit) =>
         query("audit.records", (db) =>
           db

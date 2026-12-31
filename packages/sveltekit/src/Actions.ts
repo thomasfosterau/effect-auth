@@ -8,7 +8,7 @@
  * @module actions
  */
 import * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { safeRedirect } from "@thomasfosterau/effect-auth/Redirect";
@@ -324,7 +324,7 @@ export const parseSetCookie = (
   const name = pair.slice(0, separator).trim();
   const value = pair.slice(separator + 1).trim();
   const options: CookieOptions = { path: "/" };
-  Arr.forEach(attributes, (attribute) => {
+  Array.forEach(attributes, (attribute) => {
     const [rawKey = "", ...rest] = attribute.split("=");
     cookieAttributes[rawKey.trim().toLowerCase()]?.(options, rest.join("=").trim());
   });
@@ -337,7 +337,7 @@ export const parseSetCookie = (
 
 /** Copy every `Set-Cookie` the handler sent onto `event.cookies`. */
 const relayCookies = (event: ActionEvent, response: Response): void => {
-  Arr.forEach(response.headers.getSetCookie(), (header) => {
+  Array.forEach(response.headers.getSetCookie(), (header) => {
     Option.map(parseSetCookie(header), ({ name, value, options }) =>
       event.cookies.set(name, value, options),
     );
@@ -371,7 +371,7 @@ const credentialHeaders = <Input, Fields>(
     "content-type": options.contentType ?? "application/vnd.api+json",
   });
   const names = options.forwardClientIpHeaders === true ? withClientIpHeaders : browserHeaders;
-  Arr.forEach(names, (name) => {
+  Array.forEach(names, (name) => {
     const value = event.request.headers.get(name);
     if (value !== null) forwarded.set(name, value);
   });

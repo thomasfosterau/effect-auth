@@ -6,7 +6,7 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import { jwkSuitsAlgorithm, signWithPkcs8, verifiesWithJwk } from "./JwsSignature.ts";
@@ -121,7 +121,7 @@ describe("verifiesWithJwk", () => {
 });
 
 describe("signWithPkcs8", () => {
-  it.each(Arr.cartesian(ALGORITHMS, Arr.range(0, 4)))(
+  it.each(Array.cartesian(ALGORITHMS, Array.range(0, 4)))(
     "%s round %i: Node verifies what it signs",
     async (algorithm, round) => {
       const token = await Effect.runPromise(

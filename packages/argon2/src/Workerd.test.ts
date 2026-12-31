@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { rolldown, type Plugin } from "vite/rolldown";
 import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { hashWasmFixtures } from "./HashWasm.fixtures.ts";
 
@@ -153,7 +153,7 @@ const bundleWorker = async (): Promise<WorkerBundle> => {
   await bundle.close();
   const [chunk] = output;
   assert(chunk.type === "chunk", "the bundle is one chunk");
-  const modules = R.keys(R.filter(chunk.modules, (module) => module.renderedLength > 0));
+  const modules = Record.keys(Record.filter(chunk.modules, (module) => module.renderedLength > 0));
   return { code: chunk.code, modules };
 };
 
@@ -168,8 +168,8 @@ const socketConfig = (name: string): string =>
 const configFor = (workers: Readonly<Record<string, WorkerConfig>>): string =>
   `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
-  services = [${R.toEntries(workers).map(serviceConfig).join(", ")}],
-  sockets = [${R.keys(workers).map(socketConfig).join(", ")}],
+  services = [${Record.toEntries(workers).map(serviceConfig).join(", ")}],
+  sockets = [${Record.keys(workers).map(socketConfig).join(", ")}],
 );
 `;
 
@@ -215,7 +215,7 @@ const serve = async (workers: Readonly<Record<string, WorkerConfig>>): Promise<R
     lines.on("line", (line) => {
       const event = decodeListen(line);
       if (Option.isSome(event)) ports[event.value.socket] = event.value.port;
-      if (R.size(ports) === R.size(workers)) resolve();
+      if (Record.size(ports) === Record.size(workers)) resolve();
     });
   });
   await listening.catch(async (exited: WorkerdExited) => {

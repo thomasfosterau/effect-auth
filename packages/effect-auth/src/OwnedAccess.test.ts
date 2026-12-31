@@ -13,7 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Authorizer from "./Authorizer.ts";
 import * as Entity from "./Entity.ts";
@@ -111,7 +111,7 @@ describe("canView (the owned-material read predicate)", () => {
   });
 
   it("a draft is hidden from everyone but the owner and the viewPrivate axis, whatever its visibility", () => {
-    Arr.forEach(["public", "followers", "private"] as const, (visibility) => {
+    Array.forEach(["public", "followers", "private"] as const, (visibility) => {
       expect(canView(row(visibility, true), member), `owner, ${visibility}`).toBe(true);
       expect(canView(row(visibility, true), moderator), `moderator, ${visibility}`).toBe(true);
       expect(canView(row(visibility, true), otherMember, everyoneFollows)).toBe(false);
@@ -120,8 +120,8 @@ describe("canView (the owned-material read predicate)", () => {
   });
 
   it("draft: false reads exactly as an omitted draft axis", () => {
-    Arr.forEach(["public", "followers", "private"] as const, (visibility) => {
-      Arr.forEach([member, otherMember, moderator, anonymous], (viewer) => {
+    Array.forEach(["public", "followers", "private"] as const, (visibility) => {
+      Array.forEach([member, otherMember, moderator, anonymous], (viewer) => {
         expect(canView(row(visibility, false), viewer, follows)).toBe(
           canView(row(visibility), viewer, follows),
         );
@@ -249,13 +249,13 @@ describe("the policies canView decides", () => {
       "owned:follower",
       "owned:group",
     ]);
-    Arr.forEach(owned.policies, (policy) => {
+    Array.forEach(owned.policies, (policy) => {
       expect(policy._tag).toBe("DeclarativePolicy");
     });
   });
 
   it('are read policies: every permit is scoped to Action::"read"', () => {
-    Arr.forEach(owned.policies, (policy) => {
+    Array.forEach(owned.policies, (policy) => {
       expect(policy.action, policy.id).toEqual(Policy.eq(Entity.ref("Action", "read")));
     });
   });
@@ -288,7 +288,7 @@ const decisionInputs = (resource: Entity.Entity, viewer: Option.Option<AppUser>)
     resolved: [
       resource,
       memberEntity,
-      ...Arr.fromOption(
+      ...Array.fromOption(
         Option.map(viewer, (user) => Entity.entity(principal, { attributes: { role: user.role } })),
       ),
     ],
@@ -324,7 +324,7 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
   it("a user's update and delete on a public row are denied, owner included", async () => {
     const publicRow = ownedByMember("public-row", "public");
     const resolved = [publicRow, memberEntity, otherMemberEntity];
-    await Arr.reduce(
+    await Array.reduce(
       [memberEntity, otherMemberEntity],
       Promise.resolve(),
       async (previous, principal) => {
@@ -333,7 +333,7 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
           await authorize(principal.ref, "read", publicRow.ref, resolved, false),
           `${principal.ref.id} reads`,
         ).toBe(true);
-        await Arr.reduce(
+        await Array.reduce(
           ["update", "delete"],
           Promise.resolve(),
           async (previousAction, action) => {
@@ -351,7 +351,7 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
   it("the viewPrivate axis reads a private row and still cannot update or delete it", async () => {
     const privateRow = ownedByMember("private-row", "private");
     const resolved = [privateRow, memberEntity, moderatorEntity];
-    await Arr.reduce(["update", "delete"], Promise.resolve(), async (previous, action) => {
+    await Array.reduce(["update", "delete"], Promise.resolve(), async (previous, action) => {
       await previous;
       expect(await authorize(moderatorEntity.ref, action, privateRow.ref, resolved, false)).toBe(
         false,
@@ -367,17 +367,17 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
   });
 
   it("no viewer can update or delete any row, whatever its visibility or draft state", async () => {
-    const viewers: ReadonlyArray<Option.Option<AppUser>> = Arr.map(
+    const viewers: ReadonlyArray<Option.Option<AppUser>> = Array.map(
       [member, otherMember, contributor, moderator],
       Option.some,
     ).concat(anonymous);
     // Every (visibility, draft, viewer) row, each under both follower answers
     // (so every follower path is exercised too) and both write actions.
-    const cases = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-      Arr.flatMap([false, true], (draft) =>
-        Arr.flatMap(viewers, (viewer) =>
-          Arr.flatMap([false, true], (viewerFollows) =>
-            Arr.map(["update", "delete"], (action) => ({
+    const cases = Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+      Array.flatMap([false, true], (draft) =>
+        Array.flatMap(viewers, (viewer) =>
+          Array.flatMap([false, true], (viewerFollows) =>
+            Array.map(["update", "delete"], (action) => ({
               visibility,
               draft,
               viewer,
@@ -388,7 +388,7 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
         ),
       ),
     );
-    await Arr.reduce(
+    await Array.reduce(
       cases,
       Promise.resolve(),
       async (previous, { visibility, draft, viewer, follows: viewerFollows, action }) => {
@@ -404,24 +404,28 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
   });
 
   it("read decisions agree with canView, row for row, for every viewer", async () => {
-    const viewers: ReadonlyArray<Option.Option<AppUser>> = Arr.map(
+    const viewers: ReadonlyArray<Option.Option<AppUser>> = Array.map(
       [member, otherMember, contributor, moderator],
       Option.some,
     ).concat(anonymous);
-    const cases = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-      Arr.flatMap([false, true], (draft) =>
-        Arr.map(viewers, (viewer) => ({ visibility, draft, viewer })),
+    const cases = Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+      Array.flatMap([false, true], (draft) =>
+        Array.map(viewers, (viewer) => ({ visibility, draft, viewer })),
       ),
     );
-    await Arr.reduce(cases, Promise.resolve(), async (previous, { visibility, draft, viewer }) => {
-      await previous;
-      const resource = ownedByMember(`row-${visibility}-${draft}`, visibility, draft);
-      const { principal, resolved } = decisionInputs(resource, viewer);
-      const followsOwner = Option.exists(viewer, (user) => user.id === otherMember.id);
-      expect(
-        await authorize(principal, "read", resource.ref, resolved, followsOwner),
-        `${principal.id}, ${visibility}, draft=${draft}`,
-      ).toBe(canView(row(visibility, draft), viewer, follows));
-    });
+    await Array.reduce(
+      cases,
+      Promise.resolve(),
+      async (previous, { visibility, draft, viewer }) => {
+        await previous;
+        const resource = ownedByMember(`row-${visibility}-${draft}`, visibility, draft);
+        const { principal, resolved } = decisionInputs(resource, viewer);
+        const followsOwner = Option.exists(viewer, (user) => user.id === otherMember.id);
+        expect(
+          await authorize(principal, "read", resource.ref, resolved, followsOwner),
+          `${principal.id}, ${visibility}, draft=${draft}`,
+        ).toBe(canView(row(visibility, draft), viewer, follows));
+      },
+    );
   });
 });

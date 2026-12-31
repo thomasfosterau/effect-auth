@@ -64,7 +64,7 @@ for (const line of confusables.split("\n")) {
     target.split(/\s+/).map((cp) => Number.parseInt(cp, 16)),
   ]);
 }
-mappings.sort((a, b) => a[0] - b[0]);
+mappings.sort((left, right) => left[0] - right[0]);
 
 // Each entry: the source as a base-36 delta from the previous source, then
 // `:` and the target code points in base 36, joined by `.`; entries joined by `,`.
@@ -86,7 +86,8 @@ const scripts = aliases
 
 const CHUNK = 96;
 const chunks: Array<string> = [];
-for (let i = 0; i < encoded.length; i += CHUNK) chunks.push(encoded.slice(i, i + CHUNK));
+for (let index = 0; index < encoded.length; index += CHUNK)
+  chunks.push(encoded.slice(index, index + CHUNK));
 
 const target = fileURLToPath(
   new URL("../packages/effect-auth/src/plugins/ConfusablesData.ts", import.meta.url),

@@ -12,11 +12,11 @@ describe("PlatformCrypto", () => {
     Effect.provide(
       Effect.gen(function* () {
         const crypto = yield* SecureRandom.SecureRandom;
-        const a = yield* crypto.randomBytes(32);
-        const b = yield* crypto.randomBytes(32);
-        expect(a.length).toBe(32);
-        expect(b.length).toBe(32);
-        expect(Hex.encode(a)).not.toBe(Hex.encode(b));
+        const firstBytes = yield* crypto.randomBytes(32);
+        const secondBytes = yield* crypto.randomBytes(32);
+        expect(firstBytes.length).toBe(32);
+        expect(secondBytes.length).toBe(32);
+        expect(Hex.encode(firstBytes)).not.toBe(Hex.encode(secondBytes));
       }),
       layer,
     ),

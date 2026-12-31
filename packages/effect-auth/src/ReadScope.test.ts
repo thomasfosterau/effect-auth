@@ -10,10 +10,10 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import * as Guard from "./Guard.ts";
@@ -56,11 +56,11 @@ type CorpusRow = {
 
 const users = ["u-admin", "u-moderator", "u-member", "u-other", "u-stranger"] as const;
 // `""` is an owner column holding the empty string, which no principal owns.
-const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap([...users, "", null], (owner) =>
-  Arr.flatMap(["public", "followers", "group", "private", "unknown", null], (visibility) =>
-    Arr.flatMap([false, true, null], (draft) =>
-      Arr.flatMap([false, true, null], (unapproved) =>
-        Arr.map(["g-club", "g-other", null], (group) => ({
+const corpus: ReadonlyArray<CorpusRow> = Array.flatMap([...users, "", null], (owner) =>
+  Array.flatMap(["public", "followers", "group", "private", "unknown", null], (visibility) =>
+    Array.flatMap([false, true, null], (draft) =>
+      Array.flatMap([false, true, null], (unapproved) =>
+        Array.map(["g-club", "g-other", null], (group) => ({
           id: `${owner ?? "none"}/${visibility ?? "none"}/${String(draft)}/${String(unapproved)}/${group ?? "none"}`,
           owner,
           visibility,
@@ -108,7 +108,7 @@ const principalOf = (viewer: CorpusViewer | null): Entity.Entity =>
 /** The entity type a binding gives the owner column. */
 const ownerTypeOf = (scoped: ReadScope.Binding): string => {
   const kind = scoped.attributes["owner"];
-  return kind !== undefined && !P.isString(kind) && "entity" in kind
+  return kind !== undefined && !Predicate.isString(kind) && "entity" in kind
     ? kind.entity
     : guards.principalType;
 };
@@ -118,7 +118,7 @@ const rowAttributes = (
   row: CorpusRow,
   ownerType: string,
 ): Readonly<Record<string, Entity.AttributeValue>> =>
-  R.filter(
+  Record.filter(
     {
       owner: row.owner === null ? null : Entity.entityValue(Entity.ref(ownerType, row.owner)),
       visibility: row.visibility,
@@ -126,7 +126,7 @@ const rowAttributes = (
       unapproved: row.unapproved,
       group: row.group,
     },
-    P.isNotNull,
+    Predicate.isNotNull,
   );
 
 /** A relation fact: false for anonymous or a NULL column. */
@@ -177,8 +177,8 @@ const compileFor = (
 
 const exact = (compiled: ReadScope.Compiled): ReadScope.ReadScope => {
   assert(
-    P.isTagged(compiled, "Exact"),
-    `inexact: ${P.isTagged(compiled, "Inexact") ? compiled.reasons.join("; ") : ""}`,
+    Predicate.isTagged(compiled, "Exact"),
+    `inexact: ${Predicate.isTagged(compiled, "Inexact") ? compiled.reasons.join("; ") : ""}`,
   );
   return compiled.scope;
 };
@@ -199,7 +199,7 @@ const scopeAllows = (
     },
     (set, value) =>
       viewer !== null &&
-      P.isString(value) &&
+      Predicate.isString(value) &&
       (set === "following" ? followsEdge(viewer.id, value) : memberEdge(viewer.id, value)),
   );
 
@@ -208,9 +208,9 @@ const disagreementsWith = (
   policies: ReadonlyArray<Policy.DeclarativePolicy>,
   scoped: ReadScope.Binding = binding,
 ): ReadonlyArray<{ readonly viewer: string; readonly row: string; readonly kernel: boolean }> =>
-  Arr.flatMap(viewers, (viewer) => {
+  Array.flatMap(viewers, (viewer) => {
     const scope = exact(compileFor(policies, viewer, scoped));
-    return Arr.flatMap(corpus, (row) => {
+    return Array.flatMap(corpus, (row) => {
       const kernel = kernelAllows(policies, viewer, row, scoped);
       return scopeAllows(scope, viewer, row) === kernel
         ? []
@@ -226,17 +226,17 @@ const expectAgreement = (policies: ReadonlyArray<Policy.DeclarativePolicy>): voi
 /** Every text literal a predicate compares with. */
 const literalTexts = (predicate: ReadScope.Predicate): ReadonlyArray<string> =>
   Match.valueTags(predicate, {
-    And: ({ predicates }) => Arr.flatMap(predicates, literalTexts),
-    Or: ({ predicates }) => Arr.flatMap(predicates, literalTexts),
+    And: ({ predicates }) => Array.flatMap(predicates, literalTexts),
+    Or: ({ predicates }) => Array.flatMap(predicates, literalTexts),
     Not: ({ predicate: inner }) => literalTexts(inner),
-    Eq: ({ value }) => (P.isString(value.value) ? [value.value] : []),
-    Compare: ({ value }) => (P.isString(value.value) ? [value.value] : []),
+    Eq: ({ value }) => (Predicate.isString(value.value) ? [value.value] : []),
+    Compare: ({ value }) => (Predicate.isString(value.value) ? [value.value] : []),
     IsNull: () => [],
     InSet: () => [],
     ArrayOp: ({ values }) =>
-      Arr.filter(
-        Arr.map(values, (scalar) => scalar.value),
-        P.isString,
+      Array.filter(
+        Array.map(values, (scalar) => scalar.value),
+        Predicate.isString,
       ),
   });
 
@@ -293,7 +293,7 @@ describe("ReadScope.compile", () => {
 
   it("compiles the follower and group arms to named sets, never to members", () => {
     const scope = exact(compileFor(owned.policies, { id: "u-other", role: "contributor" }));
-    assert(P.isTagged(scope, "Filter"));
+    assert(Predicate.isTagged(scope, "Filter"));
     expect(scope.sets).toEqual(["following", "groups"]);
     expect(ReadScope.attributes(scope.predicate)).toEqual([
       "draft",
@@ -349,7 +349,7 @@ describe("ReadScope.compile", () => {
       ],
       { id: "u-member", role: "user" },
     );
-    assert(P.isTagged(compiled, "Inexact"));
+    assert(Predicate.isTagged(compiled, "Inexact"));
     expect(compiled.reasons.join("\n")).toContain("tagged");
   });
 
@@ -389,7 +389,7 @@ describe("ReadScope.compile over array attributes", () => {
 
   it("compiles contains over a row array to containsAll of one value", () => {
     const compiled = compileOne(Condition.contains(tags, Condition.lit("a")));
-    assert(P.isTagged(compiled, "Exact") && P.isTagged(compiled.scope, "Filter"));
+    assert(Predicate.isTagged(compiled, "Exact") && Predicate.isTagged(compiled.scope, "Filter"));
     expect(ReadScope.matches(compiled.scope, { tags: ["a", "z"] })).toBe(true);
     expect(ReadScope.matches(compiled.scope, { tags: ["z"] })).toBe(false);
     expect(ReadScope.matches(compiled.scope, { tags: null })).toBe(false);
@@ -398,12 +398,12 @@ describe("ReadScope.compile over array attributes", () => {
   it("binds entity elements as their ids, and only of the bound type", () => {
     const owners = Condition.attr("resource", "owners");
     const own = compileOne(Condition.contains(owners, Condition.principal));
-    assert(P.isTagged(own, "Exact"));
+    assert(Predicate.isTagged(own, "Exact"));
     expect(ReadScope.matches(own.scope, { owners: ["u-1"] })).toBe(true);
     const other = compileOne(
       Condition.contains(owners, Condition.entityLit(Entity.ref("Group", "u-1"))),
     );
-    assert(P.isTagged(other, "Exact"));
+    assert(Predicate.isTagged(other, "Exact"));
     expect(ReadScope.matches(other.scope, { owners: ["u-1"] })).toBe(false);
   });
 
@@ -426,7 +426,7 @@ describe("ReadScope.withoutSets", () => {
     const narrowed = ReadScope.withoutSets(scope, () => false);
     expect(narrowed._tag).toBe("Filter");
     // Every row the narrowed scope admits, the original admits with the set full.
-    const widened = Arr.filter(
+    const widened = Array.filter(
       corpus,
       (row) =>
         ReadScope.matches(narrowed, row, () => true) && !ReadScope.matches(scope, row, () => true),

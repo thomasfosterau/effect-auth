@@ -3,9 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { AccountDeletion } from "./AccountDeletion.ts";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
@@ -68,7 +68,7 @@ export const applyAttributesUpdate = (
   return {
     ...user,
     attributes: {
-      ...R.filter(user.attributes, (_, key) => !remove.includes(key)),
+      ...Record.filter(user.attributes, (_, key) => !remove.includes(key)),
       ...update.set,
     },
     updatedAt: update.updatedAt,
@@ -211,7 +211,7 @@ export const withoutSignUpProtectedAttributes = (
   attributes: Types.Attributes,
   serverOnly: ReadonlyArray<string>,
 ): Types.Attributes =>
-  R.filter(
+  Record.filter(
     attributes,
     (_, key) => !serverOnly.includes(key) && !SIGN_UP_PROTECTED_ATTRIBUTES.includes(key),
   );
@@ -227,8 +227,8 @@ export const onlyAttributes = (
   attributes: Types.Attributes,
   keys: ReadonlyArray<string>,
 ): Option.Option<Types.Attributes> => {
-  const kept = R.filter(attributes, (_, key) => keys.includes(key));
-  return R.isEmptyRecord(kept) ? Option.none() : Option.some(kept);
+  const kept = Record.filter(attributes, (_, key) => keys.includes(key));
+  return Record.isEmptyRecord(kept) ? Option.none() : Option.some(kept);
 };
 
 /**
@@ -241,7 +241,7 @@ export const onlyAttributes = (
 export const withoutAttributes = (
   attributes: Types.Attributes,
   keys: ReadonlyArray<string>,
-): Types.Attributes => R.filter(attributes, (_, key) => !keys.includes(key));
+): Types.Attributes => Record.filter(attributes, (_, key) => !keys.includes(key));
 
 export interface UserServiceConfig {
   /**
@@ -377,7 +377,7 @@ export const make = (
         attributes: Types.Attributes,
       ) {
         const refused = Option.getOrUndefined(
-          Arr.findFirst(R.keys<string, Types.Json>(attributes), (key) =>
+          Array.findFirst(Record.keys<string, Types.Json>(attributes), (key) =>
             HashSet.has(refusedKeys, key),
           ),
         );

@@ -240,6 +240,7 @@ describe("UserService", () => {
         Effect.gen(function* () {
           const service = yield* User.make();
           const failure = yield* Effect.flip(service.deleteUser("user-1"));
+
           return { failure, user: yield* service.getUser("user-1") };
         }),
         makeTestContext(),

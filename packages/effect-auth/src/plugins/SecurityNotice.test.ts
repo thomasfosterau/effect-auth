@@ -4,7 +4,7 @@
  */
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -68,6 +68,7 @@ const signUpAda = (verified = true) =>
       assert(identifier !== undefined, "sign-up claims the address");
       yield* identifiers.setVerified(identifier.id, yield* DateTime.now);
     }
+
     return user.id;
   });
 
@@ -77,6 +78,7 @@ const enrol = (userId: string) =>
     const multiFactor = yield* MultiFactorService;
     const { secret } = yield* multiFactor.enable(userId, password);
     yield* multiFactor.confirmEnable(userId, yield* generateTotp(secret));
+
     return secret;
   });
 
@@ -139,7 +141,7 @@ describe("SecurityNoticePlugin", () => {
         { kind: "backup-codes", change: "regenerated" },
         { kind: "totp", change: "removed" },
       ]);
-      expect(Arr.dedupe(purposes(sent))).toEqual(["security-notice:multi-factor-changed"]);
+      expect(Array.dedupe(purposes(sent))).toEqual(["security-notice:multi-factor-changed"]);
     }),
   );
 
@@ -192,6 +194,7 @@ describe("SecurityNoticePlugin", () => {
           currentPassword: password,
           newPassword: "another horse battery staple",
         });
+
         return Option.some("changed");
       }).pipe(Effect.provide(services(sent, {}, [failing])));
       expect(outcome).toEqual(Option.some("changed"));

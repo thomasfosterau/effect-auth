@@ -4,10 +4,10 @@
  * table's column that holds it; the column must read back as the field's type.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Auth from "@thomasfosterau/effect-auth";
@@ -69,8 +69,8 @@ export const resolveTable = <Field extends string>(spec: {
   // SAFETY: every spec types `columns` as a record of `ColumnKey`s (or absent,
   // for an optional field).
   const names = spec.columns as Readonly<Record<string, string | undefined>>;
-  const columns = R.map(
-    R.filter(names, (key): key is string => key !== undefined),
+  const columns = Record.map(
+    Record.filter(names, (key): key is string => key !== undefined),
     (key) => columnOf(spec.table, key),
   );
   // SAFETY: each column was named through a `ColumnKey`, checked at the
@@ -90,9 +90,9 @@ export const writeValues = <Field extends string>(
 ): Record<string, unknown> => {
   const columns: Readonly<Record<string, OrmTable.AnyColumn | undefined>> = schema.columns;
   const record: Readonly<Record<string, unknown>> = values;
-  const entries = R.toEntries(record);
-  return R.fromEntries(
-    Arr.filterMap(entries, ([field, value]) => {
+  const entries = Record.toEntries(record);
+  return Record.fromEntries(
+    Array.filterMap(entries, ([field, value]) => {
       const column = columns[field];
       return column === undefined || value === undefined
         ? Result.failVoid
@@ -208,14 +208,14 @@ export const defineSchema = <
 ): AuthSchema => {
   // oxlint-disable-next-line effect/no-known-value-widening -- searched by value, where each field's own column type is irrelevant
   const fixed: Readonly<Record<string, string | undefined>> = { ...spec.users.columns };
-  const clashes = Arr.getSomes(
-    R.collect(spec.users.promoted ?? {}, (attribute, key) =>
-      R.findFirst(fixed, (mapped) => mapped === key).pipe(
+  const clashes = Array.getSomes(
+    Record.collect(spec.users.promoted ?? {}, (attribute, key) =>
+      Record.findFirst(fixed, (mapped) => mapped === key).pipe(
         Option.map(([field]) => `"${attribute}" onto "${key}", the ${field} column`),
       ),
     ),
   );
-  if (Arr.isReadonlyArrayNonEmpty(clashes)) {
+  if (Array.isReadonlyArrayNonEmpty(clashes)) {
     throw new SchemaMappingError({
       message:
         `defineSchema: users.promoted maps ${clashes.join(", ")}. ` +
@@ -229,7 +229,7 @@ export const defineSchema = <
     sessions: resolveTable<SessionField>(spec.sessions),
     users: {
       ...users,
-      promoted: R.map(spec.users.promoted ?? {}, (key) => columnOf(spec.users.table, key)),
+      promoted: Record.map(spec.users.promoted ?? {}, (key) => columnOf(spec.users.table, key)),
     },
     identifiers: Option.map(Option.fromUndefinedOr(spec.identifiers), (identifiers) =>
       resolveTable<IdentifierField>(identifiers),
@@ -352,7 +352,7 @@ export interface Tables {
 
 const sameNames = <const F extends string>(fields: ReadonlyArray<F>): Record<F, F> =>
   // SAFETY: one entry per field, each mapped to itself.
-  R.fromEntries(fields.map((field) => [field, field] as const)) as Record<F, F>;
+  Record.fromEntries(fields.map((field) => [field, field] as const)) as Record<F, F>;
 
 /** The mapping of this package's own tables. */
 export const fromTables = (tables: Tables): AuthSchema => ({

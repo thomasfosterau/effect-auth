@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { ClientIP } from "../ClientIP.ts";
 import { Hooks } from "../Hooks.ts";
@@ -101,7 +101,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       // Default sign-in limit: 5 per 15 min
       Effect.forEach(
-        Arr.makeBy(5, () => Option.some("1.2.3.4")),
+        Array.makeBy(5, () => Option.some("1.2.3.4")),
         (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("ok"))),
         { concurrency: 1, discard: true },
       ).pipe(Effect.provide(makeHooksLayer())),
@@ -111,7 +111,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, () => Option.some("5.6.7.8")),
+          Array.makeBy(5, () => Option.some("5.6.7.8")),
           (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("ok"))),
           { concurrency: 1, discard: true },
         );
@@ -128,7 +128,7 @@ describe("IPRateLimitPlugin", () => {
         // Ten address-less sign-ins: each is refused, none is let through unlimited
         // or counted under a bucket that other callers share.
         yield* Effect.forEach(
-          Arr.makeBy(10, () => Option.none<string>()),
+          Array.makeBy(10, () => Option.none<string>()),
           (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("limited"))),
           { concurrency: 1, discard: true },
         );
@@ -141,10 +141,12 @@ describe("IPRateLimitPlugin", () => {
         expect(err).toBeInstanceOf(RateLimitError);
         expect(err).toMatchObject({ key: "ip:signin" });
         // None of the refusals touched the store.
-        expect(Arr.fromIterable(MutableHashMap.keys(entries))).toEqual([]);
+        expect(Array.fromIterable(MutableHashMap.keys(entries))).toEqual([]);
         // A visitor with an address is still keyed on their own budget.
         expect(yield* callSignIn(Option.some("198.51.100.4"))).toBe("ok");
-        expect(Arr.fromIterable(MutableHashMap.keys(entries))).toEqual(["ip:signin:198.51.100.4"]);
+        expect(Array.fromIterable(MutableHashMap.keys(entries))).toEqual([
+          "ip:signin:198.51.100.4",
+        ]);
       }).pipe(Effect.provide(makeHooksLayer(undefined, entries))),
     );
   });
@@ -190,7 +192,7 @@ describe("IPRateLimitPlugin", () => {
           Effect.catchTag("RateLimitError", () => Effect.succeed("limited" as const)),
         );
         const results = yield* Effect.forEach(
-          Arr.makeBy(6, () => attempt),
+          Array.makeBy(6, () => attempt),
           (run) => run,
           {
             concurrency: 1,
@@ -205,7 +207,7 @@ describe("IPRateLimitPlugin", () => {
       Effect.gen(function* () {
         // Exhaust ip1's limit (5 requests)
         yield* Effect.forEach(
-          Arr.makeBy(5, () => Option.some("10.0.0.1")),
+          Array.makeBy(5, () => Option.some("10.0.0.1")),
           callSignIn,
           {
             concurrency: 1,
@@ -225,7 +227,7 @@ describe("IPRateLimitPlugin", () => {
 
         // Exhaust the limit
         yield* Effect.forEach(
-          Arr.makeBy(5, () => signIn),
+          Array.makeBy(5, () => signIn),
           (input) =>
             hooks
               .beforeAuthenticate(input)
@@ -262,11 +264,11 @@ describe("IPRateLimitPlugin", () => {
       Effect.gen(function* () {
         // 14 addresses in 2001:db8:1:1::/64: only the first 5 pass.
         const results = yield* Effect.forEach(
-          Arr.makeBy(14, (i) => Option.some(`2001:db8:1:1::${i.toString(16)}`)),
+          Array.makeBy(14, (index) => Option.some(`2001:db8:1:1::${index.toString(16)}`)),
           callSignIn,
           { concurrency: 1 },
         );
-        expect(results.filter((r) => r === "ok")).toHaveLength(5);
+        expect(results.filter((result) => result === "ok")).toHaveLength(5);
         // Another /64 has its own budget.
         expect(yield* callSignIn(Option.some("2001:db8:1:2::1"))).toBe("ok");
       }).pipe(Effect.provide(makeHooksLayer())),
@@ -276,7 +278,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, (i) => Option.some(`2001:db8:1:${(i + 1).toString(16)}::1`)),
+          Array.makeBy(5, (index) => Option.some(`2001:db8:1:${(index + 1).toString(16)}::1`)),
           callSignIn,
           { concurrency: 1, discard: true },
         );
@@ -290,7 +292,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, () => Option.some("2001:db8::1")),
+          Array.makeBy(5, () => Option.some("2001:db8::1")),
           callSignIn,
           {
             concurrency: 1,
@@ -302,11 +304,11 @@ describe("IPRateLimitPlugin", () => {
       }).pipe(Effect.provide(makeHooksLayer({ ipv6PrefixLength: 128 }))),
     ));
 
-  it.each([0, 129, 64.5, Number.NaN])("refuses an ipv6PrefixLength of %s at layer build", (n) =>
+  it.each([0, 129, 64.5, Number.NaN])("refuses an ipv6PrefixLength of %s at layer build", (count) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
-          Effect.scoped(Layer.build(makeHooksLayer({ ipv6PrefixLength: n }))),
+          Effect.scoped(Layer.build(makeHooksLayer({ ipv6PrefixLength: count }))),
         );
         expect(exit._tag).toBe("Failure");
         expect(String(exit)).toContain("RateLimiterConfigError");

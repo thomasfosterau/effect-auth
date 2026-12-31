@@ -9,7 +9,7 @@ import { makeSessionAtoms } from "./SessionAtoms.ts";
 import { makeCookieJarFetch, makeServerFixture } from "./testing/fixture.ts";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 
 /** Whether a request is the session read (`GET /sessions/current`). */
@@ -53,7 +53,7 @@ class FakeBroadcastChannel extends EventTarget {
   /** Deliver `data` to every other channel on this name, as a peer tab's post would. */
   deliver(data: { readonly data?: Http.SessionWithUserView }): void {
     const peers = MutableHashMap.get(FakeBroadcastChannel._channels, this.name);
-    Arr.forEach(Option.match(peers, { onNone: () => [], onSome: Arr.fromIterable }), (peer) => {
+    Array.forEach(Option.match(peers, { onNone: () => [], onSome: Array.fromIterable }), (peer) => {
       if (peer !== this) peer.dispatchEvent(new MessageEvent("message", { data }));
     });
   }
@@ -212,7 +212,7 @@ describe("cross-tab sync (BroadcastChannel)", () => {
       baseUrl: "http://cross.test",
       fetch: async (input, init?) => {
         const response = await base(input, init);
-        Arr.forEach(response.headers.getSetCookie(), (line) => {
+        Array.forEach(response.headers.getSetCookie(), (line) => {
           const token = /^conduit_session=([^;]+)/.exec(line)?.[1];
           if (token !== undefined) tokens.push(token);
         });
@@ -230,7 +230,7 @@ describe("cross-tab sync (BroadcastChannel)", () => {
     await client.signUp({ email: EMAIL, password: PW });
     const [token] = tokens;
     expect(token).toBeDefined();
-    const session = Arr.findFirst(Arr.getSomes(posted), () => true);
+    const session = Array.findFirst(Array.getSomes(posted), () => true);
     assert(Option.isSome(session), "the sign-in was broadcast");
     expect(session.value.session.id).toBe(sha256Hex(token ?? ""));
     expect(toJson(posted)).not.toContain(token);

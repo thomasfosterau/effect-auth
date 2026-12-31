@@ -157,6 +157,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
       if (Option.isNone(stored) || !(yield* verifyPassword.value(password, stored.value))) {
         return yield* invalidProof();
       }
+
       return "password" as const;
     }, reportFailure);
 
@@ -183,6 +184,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
           InvalidInputError: () => Effect.fail(invalidProof()),
         }),
       );
+
       return "email-otp" as const;
     });
 
@@ -201,6 +203,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
         }),
       );
       if (result.credential.userId !== userId) return yield* invalidProof();
+
       return "passkey" as const;
     });
 
@@ -218,11 +221,11 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
     ): Effect.Effect<ProofMethod, ReauthenticationFailure> =>
       Match.value(proof).pipe(
         Match.discriminatorsExhaustive("method")({
-          password: (p) => checkPassword(userId, p.password),
-          totp: (p) => checkTotp(userId, p.code),
-          "email-otp": (p) => checkEmailOtp(userId, p.code, p),
-          passkey: (p) => checkPasskey(userId, p.challenge, p.response),
-          "digital-credential": (p) => checkWallet(userId, p.state, p.response),
+          password: (part) => checkPassword(userId, part.password),
+          totp: (part) => checkTotp(userId, part.code),
+          "email-otp": (part) => checkEmailOtp(userId, part.code, part),
+          passkey: (part) => checkPasskey(userId, part.challenge, part.response),
+          "digital-credential": (part) => checkWallet(userId, part.state, part.response),
         }),
       );
 

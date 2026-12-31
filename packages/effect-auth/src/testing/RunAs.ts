@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "../Authorizer.ts";
 import * as SessionContext from "../SessionContext.ts";
@@ -231,7 +231,7 @@ const defaultToUser = (viewer: ViewerFixture, now: DateTime.Utc): Types.User => 
   const { id, ...fields } = viewer;
   // Attributes are JSON: a field that is not (a `Date`, a function, …) stays
   // on the viewer and is left out of the user.
-  const attributes = R.filter<string, unknown, Types.Json>(fields, isJson);
+  const attributes = Record.filter<string, unknown, Types.Json>(fields, isJson);
   return { id, createdAt: now, updatedAt: now, attributes };
 };
 

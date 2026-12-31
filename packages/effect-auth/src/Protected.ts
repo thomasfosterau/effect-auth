@@ -50,7 +50,7 @@
 import * as Effect from "effect/Effect";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaIssue from "effect/SchemaIssue";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -115,7 +115,7 @@ export interface ProtectedFieldOptions<E = unknown> {
 
 const toPolicies = <E>(
   policies: Policy.Policy<E> | ReadonlyArray<Policy.Policy<E>>,
-): ReadonlyArray<Policy.Policy<E>> => Arr.ensure(policies);
+): ReadonlyArray<Policy.Policy<E>> => Array.ensure(policies);
 
 /**
  * Resolve the slice and run the pure kernel (or the `PolicyEvaluator` in
@@ -151,6 +151,7 @@ const decide = <E>(
     }
     const decision = yield* PolicyEvaluator.decide(evaluator, policies, request, resolved.value);
     yield* auditSystemDecision(request, decision);
+
     return decision.allowed;
   });
 
@@ -159,17 +160,17 @@ const decide = <E>(
 // ---------------------------------------------------------------------------
 
 /**
- * An effectful getter that runs `f` on a present value and passes an absent
+ * An effectful getter that runs `transform` on a present value and passes an absent
  * one through untouched.
  *
  * Built on `SchemaGetter.transformOptionalEffect`, which sees the `Option`
  * (rc.116 removed the older `SchemaGetter.onSome`).
  */
 const someEffect = <A, R>(
-  f: (value: A) => Effect.Effect<Option.Option<A>, SchemaIssue.Issue, R>,
+  transform: (value: A) => Effect.Effect<Option.Option<A>, SchemaIssue.Issue, R>,
 ): SchemaGetter.Getter<A, A, R> =>
   SchemaGetter.transformOptionalEffect((input: Option.Option<A>) =>
-    Option.isNone(input) ? Effect.succeed(Option.none<A>()) : f(input.value),
+    Option.isNone(input) ? Effect.succeed(Option.none<A>()) : transform(input.value),
   );
 
 /**

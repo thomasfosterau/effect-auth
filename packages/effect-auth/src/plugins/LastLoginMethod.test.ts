@@ -51,9 +51,9 @@ const makeFixture = () => {
       Effect.sync(() => void MutableHashMap.set(passwordHashes, userId, hash)),
   };
   const sessionStore: typeof SessionStore.Service = {
-    create: (s) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    create: (state) => Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
-    update: (s) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    update: (state) => Effect.sync(() => (MutableHashMap.set(sessions, state.id, state), state)),
     setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
       memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>

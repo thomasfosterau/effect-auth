@@ -22,8 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as Str from "effect/String";
+import * as Array from "effect/Array";
+import * as String from "effect/String";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   resolveSchema,
@@ -73,7 +73,7 @@ const ATTRIBUTE_WRITE_ATTEMPTS = 16;
 
 /** `column`'s stored text, `''` for NULL. PostgreSQL's `char` is one character, and MySQL casts to no `text`. */
 const textOf = (column: Column): SQL<string> =>
-  Str.startsWith("MySql")(column.columnType)
+  String.startsWith("MySql")(column.columnType)
     ? sql<string>`coalesce(cast(${column} as char), '')`
     : sql<string>`coalesce(cast(${column} as text), '')`;
 
@@ -86,7 +86,7 @@ const asField = (expression: SQLWrapper): StoreColumn<string> =>
 
 /** `text` equals `value`; binary on MySQL, whose collations ignore case. */
 const sameText = (column: Column, value: string): SQL =>
-  Str.startsWith("MySql")(column.columnType)
+  String.startsWith("MySql")(column.columnType)
     ? sql`cast(${textOf(column)} as binary) = cast(${value} as binary)`
     : sql`${textOf(column)} = ${value}`;
 
@@ -106,7 +106,7 @@ export const make = (
     const get = (label: string, sessionId: string) =>
       query(label, (db) =>
         db.select(column).from(table).where(eq(column.id, sessionId)).limit(1).execute(),
-      ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toSession)));
+      ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toSession)));
 
     const insertQuery = (db: AuthDatabase, session: Auth.Types.Session) =>
       db.insert(table).values(
@@ -146,13 +146,14 @@ export const make = (
           const outcome = Auth.SessionStore.planSessionLimit(held.map(toSession), limit);
           if (Option.isSome(outcome)) {
             const evicted = outcome.value.map((evictee) => evictee.id);
-            if (Arr.isReadonlyArrayNonEmpty(evicted)) {
+            if (Array.isReadonlyArrayNonEmpty(evicted)) {
               yield* on.write("session.createWithinLimit.evict", (db) =>
                 db.delete(table).where(inArray(column.id, evicted)),
               );
             }
             yield* on.write("session.createWithinLimit.insert", (db) => insertQuery(db, session));
           }
+
           return outcome;
         }),
       );
@@ -174,7 +175,7 @@ export const make = (
             .where(eq(column.id, sessionId))
             .limit(1)
             .execute(),
-        ).pipe(Effect.map(Arr.head));
+        ).pipe(Effect.map(Array.head));
         if (Option.isNone(found)) return Option.none();
         const next = Auth.SessionStore.applySessionAttributes(toSession(found.value), update);
         if (Option.isNone(next)) return Option.none();
@@ -248,6 +249,7 @@ export const make = (
                 .execute(),
             ),
           );
+
           return matched > 0 ? yield* get("session.touch.read", sessionId) : Option.none();
         }),
 

@@ -80,6 +80,7 @@ const over = <E>(
             if (Option.isSome(known)) return [known, next] as const;
             return yield* Effect.fail(fetched.failure);
           }
+
           const next = { keys: fetched.success, fetchedAt: now, attemptedAt: now };
           return [pick(next.keys), next] as const;
         }),
@@ -123,6 +124,7 @@ export const makeKeySets = (
 ): Effect.Effect<typeof KeySets.Service> =>
   Effect.gen(function* () {
     const sets = yield* Cache.make({ capacity, lookup: (_url: string) => emptyState });
+
     return {
       // Callers share a URL's keys; each lookup refetches through its own
       // caller's `fetch`, so its failure keeps that caller's error type.

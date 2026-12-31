@@ -121,11 +121,11 @@ const SIGNATURE = /^t=(\d+),\s*v1=([0-9a-fA-F]+)$/;
 const parseHeader = (header: string) => {
   const match = SIGNATURE.exec(header.trim());
   if (match === null) return undefined;
-  const [, t = "", v1 = ""] = match;
-  const timestamp = Number(t);
+  const [, text = "", v1 = ""] = match;
+  const timestamp = Number(text);
   if (!Number.isSafeInteger(timestamp)) return undefined;
   const signature = Result.getOrUndefined(Hex.decode(v1.toLowerCase()));
-  return signature === undefined ? undefined : { t, timestamp, signature };
+  return signature === undefined ? undefined : { t: text, timestamp, signature };
 };
 
 /**
@@ -181,6 +181,7 @@ export const verify = (
         reason: "bad-body",
       });
     }
+
     return typeEvent(event.value);
   });
 
@@ -216,6 +217,7 @@ export class WorkOSEvents extends Context.Service<
       WorkOSEvents,
       Effect.gen(function* () {
         const revoked = yield* RevokedSessions;
+
         return {
           handle: Effect.fn("WorkOS.WorkOSEvents.handle")(function* (event: WorkOSEvent) {
             if (event.known && event.event === "session.revoked") {

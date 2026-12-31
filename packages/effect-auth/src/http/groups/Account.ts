@@ -4,7 +4,7 @@
  * @internal
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { HttpApiBuilder } from "effect/http-api";
 import { Handlers } from "@thomasfosterau/effect-jsonapi";
@@ -96,6 +96,7 @@ export const identifiersGroupLayer = HttpApiBuilder.group(AuthApi, "identifiers"
           const list = yield* identifiers
             .listByUser(resolved.user.id)
             .pipe(Effect.catch(internalServerError));
+
           return Handlers.collection(list.map(identifierResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -127,7 +128,7 @@ export const identifiersGroupLayer = HttpApiBuilder.group(AuthApi, "identifiers"
           const remaining = yield* identifiers
             .listByUser(resolved.user.id)
             .pipe(Effect.catch(internalServerError));
-          return yield* Arr.match(remaining, {
+          return yield* Array.match(remaining, {
             onEmpty: () =>
               identifiers
                 .create(target)
@@ -168,13 +169,13 @@ export const emailChangesGroupLayer = HttpApiBuilder.group(AuthApi, "email-chang
                 InvalidInputError: badRequestFor,
                 UserNotFoundError: () =>
                   Effect.fail(new S.Unauthorized({ message: "Not authenticated" })),
-                InvalidCredentialsError: (e) =>
-                  Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
-                ReauthenticationRequiredError: (e) =>
-                  Effect.fail(new S.Forbidden({ message: e.message, code: e.code })),
+                InvalidCredentialsError: (error) =>
+                  Effect.fail(new S.BadRequest({ message: error.message, code: error.code })),
+                ReauthenticationRequiredError: (error) =>
+                  Effect.fail(new S.Forbidden({ message: error.message, code: error.code })),
                 ...hookFailures,
-                AuthError: (e) => internalServerError(e),
-                HashingError: (e) => internalServerError(e),
+                AuthError: (error) => internalServerError(error),
+                HashingError: (error) => internalServerError(error),
                 ImpersonationForbiddenError: forbiddenFor,
               }),
             );
@@ -242,8 +243,8 @@ export const reauthenticationsGroupLayer = HttpApiBuilder.group(
                 ImpersonationForbiddenError: forbiddenFor,
                 InteractiveSessionRequiredError: forbiddenFor,
                 ...hookFailures,
-                AuthError: (e) => internalServerError(e),
-                HashingError: (e) => internalServerError(e),
+                AuthError: (error) => internalServerError(error),
+                HashingError: (error) => internalServerError(error),
               }),
             );
           // The cached session data still holds the old proof.
@@ -273,7 +274,7 @@ export const accountDeletionsGroupLayer = HttpApiBuilder.group(
                 ImpersonationForbiddenError: forbiddenFor,
                 UserNotFoundError: () =>
                   Effect.fail(new S.Unauthorized({ message: "Not authenticated" })),
-                AuthError: (e) => internalServerError(e),
+                AuthError: (error) => internalServerError(error),
               }),
             );
           }).pipe(JsonApiErrors.mapHttpErrors),
@@ -320,14 +321,15 @@ export const multiFactorEnrollmentsGroupLayer = HttpApiBuilder.group(
                 actingAs(resolved.session),
                 Effect.catchTags({
                   ...passwordGuardFailures,
-                  MultiFactorAlreadyEnabledError: (e) =>
-                    Effect.fail(new S.BadRequest({ message: e.message })),
-                  MultiFactorError: (e) => internalServerError(e),
-                  UserNotFoundError: (e) => internalServerError(e),
+                  MultiFactorAlreadyEnabledError: (error) =>
+                    Effect.fail(new S.BadRequest({ message: error.message })),
+                  MultiFactorError: (error) => internalServerError(error),
+                  UserNotFoundError: (error) => internalServerError(error),
                   ImpersonationForbiddenError: forbiddenFor,
                   UnverifiedAccountError: forbiddenFor,
                 }),
               );
+
             // The secret and backup codes are shown this once, in `meta`.
             return Handlers.data(enrollmentResource(false), {
               meta: {
@@ -349,14 +351,16 @@ export const multiFactorEnrollmentsGroupLayer = HttpApiBuilder.group(
                 actingAs(resolved.session),
                 Effect.catchTags({
                   ...hookFailures,
-                  MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-                  MultiFactorAlreadyEnabledError: (e) =>
-                    Effect.fail(new S.BadRequest({ message: e.message })),
-                  HashingError: (e) => internalServerError(e),
-                  AuthError: (e) => internalServerError(e),
+                  MultiFactorError: (error) =>
+                    Effect.fail(new S.BadRequest({ message: error.message })),
+                  MultiFactorAlreadyEnabledError: (error) =>
+                    Effect.fail(new S.BadRequest({ message: error.message })),
+                  HashingError: (error) => internalServerError(error),
+                  AuthError: (error) => internalServerError(error),
                   ImpersonationForbiddenError: forbiddenFor,
                 }),
               );
+
             return Handlers.data(enrollmentResource(true));
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
@@ -397,11 +401,13 @@ export const backupCodeSetsGroupLayer = HttpApiBuilder.group(
             .pipe(
               actingAs(resolved.session),
               Effect.catchTags({
-                MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+                MultiFactorError: (error) =>
+                  Effect.fail(new S.BadRequest({ message: error.message })),
                 ...passwordGuardFailures,
                 ImpersonationForbiddenError: forbiddenFor,
               }),
             );
+
           // The codes are shown this once, in `meta`.
           return Handlers.data(R.BackupCodeSet.make({ id: resolved.user.id, attributes: {} }), {
             meta: { backupCodes },

@@ -6,14 +6,14 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { Digest, KeyFormat, Signature } from "effect/crypto";
 import type { Jwk } from "effect/jose";
@@ -59,7 +59,7 @@ export interface MdocIssuer {
    */
   readonly id: string;
   /** Its root certificates (an IACA root, for a driving licence); list a new one beside the old during a rollover. */
-  readonly certificates: Arr.NonEmptyReadonlyArray<CertificateInput>;
+  readonly certificates: Array.NonEmptyReadonlyArray<CertificateInput>;
 }
 
 /**
@@ -69,7 +69,7 @@ export interface MdocIssuer {
  * @category models
  */
 export interface MdocConfig {
-  readonly issuers: Arr.NonEmptyReadonlyArray<MdocIssuer>;
+  readonly issuers: Array.NonEmptyReadonlyArray<MdocIssuer>;
   readonly revocation: CredentialRevocation;
   /**
    * The extended key usages an issuer's document signing certificate may
@@ -128,16 +128,16 @@ export const sessionTranscript = (binding: PresentationBinding) => {
 
 /** One `DocRequest`, its elements grouped by namespace. */
 const docRequest = (request: CredentialRequest): Uint8Array => {
-  const byNamespace = Arr.groupBy(request.claims, (claim) => String(claim.path[0]));
+  const byNamespace = Array.groupBy(request.claims, (claim) => String(claim.path[0]));
   const items = Cbor.map([
     [Cbor.text("docType"), Cbor.text(request.types[0])],
     [
       Cbor.text("nameSpaces"),
       Cbor.map(
-        Arr.map(R.toEntries(byNamespace), ([namespace, claims]) => [
+        Array.map(Record.toEntries(byNamespace), ([namespace, claims]) => [
           Cbor.text(namespace),
           Cbor.map(
-            Arr.map(claims, (claim) => [
+            Array.map(claims, (claim) => [
               Cbor.text(String(claim.path[1])),
               Cbor.bool(claim.retain === true),
             ]),
@@ -153,7 +153,7 @@ const docRequest = (request: CredentialRequest): Uint8Array => {
 export const deviceRequest = (requests: ReadonlyArray<CredentialRequest>): Uint8Array =>
   Cbor.map([
     [Cbor.text("version"), Cbor.text("1.0")],
-    [Cbor.text("docRequests"), Cbor.array(Arr.map(requests, docRequest))],
+    [Cbor.text("docRequests"), Cbor.array(Array.map(requests, docRequest))],
   ]);
 
 /** The encoded `EncryptionInfo` asking for a response encrypted to `point`. */
@@ -188,7 +188,7 @@ const malformed = (what: string) =>
 
 const isMap = (value: CBORValue): value is CBORMap => value instanceof Map;
 
-const isList = (value: CBORValue): value is ReadonlyArray<CBORValue> => Arr.isArray(value);
+const isList = (value: CBORValue): value is ReadonlyArray<CBORValue> => Array.isArray(value);
 
 const mapOf = (value: CBORValue, what: string): Read<CBORMap> =>
   isMap(value) ? Result.succeed(value) : malformed(what);
@@ -200,7 +200,7 @@ const bytesOf = (value: CBORValue, what: string): Read<Uint8Array> =>
   value instanceof Uint8Array ? Result.succeed(value) : malformed(what);
 
 const textOf = (value: CBORValue, what: string): Read<string> =>
-  P.isString(value) ? Result.succeed(value) : malformed(what);
+  Predicate.isString(value) ? Result.succeed(value) : malformed(what);
 
 const decoded = (value: Uint8Array, what: string): Read<CBORValue> =>
   Result.orElse(Cbor.decode(value), () => malformed(what));
@@ -215,12 +215,14 @@ const embeddedMap = (value: CBORValue, what: string): Read<CBORMap> =>
 const toJson = (value: CBORValue): Types.Json =>
   value instanceof Uint8Array
     ? Base64Url.encode(value)
-    : P.isBigInt(value)
+    : Predicate.isBigInt(value)
       ? value.toString()
       : isMap(value)
-        ? R.fromEntries(Arr.map(Arr.fromIterable(value), ([key, held]) => [key, toJson(held)]))
+        ? Record.fromEntries(
+            Array.map(Array.fromIterable(value), ([key, held]) => [key, toJson(held)]),
+          )
         : isList(value)
-          ? Arr.map(value, toJson)
+          ? Array.map(value, toJson)
           : (value ?? null);
 
 // ---------------------------------------------------------------------------
@@ -244,7 +246,8 @@ const readSign1 = (value: CBORValue, what: string): Read<CoseSign1> =>
     const header = yield* embeddedMap(protectedHeader, what);
     const algorithm = header.get("1");
     // A critical header parameter is one this reader would have to understand.
-    if (!P.isNumber(algorithm) || header.has("2")) return yield* malformed(what);
+    if (!Predicate.isNumber(algorithm) || header.has("2")) return yield* malformed(what);
+
     return {
       protectedHeader,
       algorithm,
@@ -275,7 +278,7 @@ const P384 = { jws: "ES384", algorithm: Signature.ecdsaP384, curve: 2 } as const
 const ED25519 = { jws: "EdDSA", algorithm: Signature.ed25519, curve: 6 } as const;
 
 /** By COSE id: the RFC 9053 algorithms and their fully specified RFC 9864 forms. */
-const COSE_ALGORITHMS: R.ReadonlyRecord<string, CoseAlgorithm> = {
+const COSE_ALGORITHMS: Record.ReadonlyRecord<string, CoseAlgorithm> = {
   "-7": P256,
   "-9": P256,
   "-35": P384,
@@ -285,20 +288,20 @@ const COSE_ALGORITHMS: R.ReadonlyRecord<string, CoseAlgorithm> = {
 };
 
 const allowed = (profile: CryptoProfile.Profile) => (id: number) =>
-  Option.filter(R.get(COSE_ALGORITHMS, String(id)), (known) =>
+  Option.filter(Record.get(COSE_ALGORITHMS, String(id)), (known) =>
     CryptoProfile.allowsJwsAlgorithm(profile, known.jws),
   );
 
 /** The raw public key a `COSE_Key` holds for `algorithm`. */
 const deviceKeyBytes = (key: CBORMap, algorithm: CoseAlgorithm): Option.Option<Uint8Array> => {
-  const x = key.get("-2");
-  const y = key.get("-3");
-  return key.get("-1") !== algorithm.curve || !(x instanceof Uint8Array)
+  const item = key.get("-2");
+  const other = key.get("-3");
+  return key.get("-1") !== algorithm.curve || !(item instanceof Uint8Array)
     ? Option.none()
     : algorithm === ED25519
-      ? Option.liftPredicate(x, () => key.get("1") === 1)
-      : key.get("1") === 2 && y instanceof Uint8Array
-        ? Option.some(uncompressedPoint(x, y))
+      ? Option.liftPredicate(item, () => key.get("1") === 1)
+      : key.get("1") === 2 && other instanceof Uint8Array
+        ? Option.some(uncompressedPoint(item, other))
         : Option.none();
 };
 
@@ -327,6 +330,7 @@ const readDocument = (response: Uint8Array): Read<Document> =>
     const document = yield* mapOf(documents[0], "document");
     const issuerSigned = yield* mapOf(document.get("issuerSigned"), "issuer-signed part");
     const deviceSigned = yield* mapOf(document.get("deviceSigned"), "device-signed part");
+
     return {
       docType: yield* textOf(document.get("docType"), "document type"),
       namespaces: yield* mapOf(issuerSigned.get("nameSpaces"), "elements"),
@@ -353,7 +357,7 @@ interface SecurityObject {
   readonly status: Option.Option<Types.Json>;
 }
 
-const HASHES: R.ReadonlyRecord<string, Digest.Algorithm> = {
+const HASHES: Record.ReadonlyRecord<string, Digest.Algorithm> = {
   "SHA-256": Digest.sha256,
   "SHA-384": Digest.sha384,
   "SHA-512": Digest.sha512,
@@ -373,12 +377,13 @@ const readSecurityObject = (payload: Uint8Array): Read<SecurityObject> =>
     const object = yield* embeddedMap(yield* decoded(payload, what), what);
     const validity = yield* mapOf(object.get("validityInfo"), what);
     const keyInfo = yield* mapOf(object.get("deviceKeyInfo"), what);
-    const hash = R.get(HASHES, yield* textOf(object.get("digestAlgorithm"), what));
+    const hash = Record.get(HASHES, yield* textOf(object.get("digestAlgorithm"), what));
     if (Option.isNone(hash)) {
       return yield* Result.fail(
         fail("algorithm", "The credential's digest algorithm is not accepted"),
       );
     }
+
     return {
       docType: yield* textOf(object.get("docType"), what),
       hash: hash.value,
@@ -410,7 +415,9 @@ const readElement = (namespace: string, item: CBORValue): Read<Element> =>
     const element = yield* embeddedMap(encoded, what);
     const digestId = element.get("digestID");
     const random = yield* bytesOf(element.get("random"), what);
-    if (!P.isNumber(digestId) || random.length < MIN_RANDOM_BYTES) return yield* malformed(what);
+    if (!Predicate.isNumber(digestId) || random.length < MIN_RANDOM_BYTES)
+      return yield* malformed(what);
+
     return {
       namespace,
       digestId: String(digestId),
@@ -423,16 +430,17 @@ const readElement = (namespace: string, item: CBORValue): Read<Element> =>
 const readElements = (namespaces: CBORMap): Read<ReadonlyArray<Element>> =>
   Result.gen(function* () {
     const groups = yield* Result.all(
-      Arr.map(Arr.fromIterable(namespaces), ([namespace, items]) =>
+      Array.map(Array.fromIterable(namespaces), ([namespace, items]) =>
         Result.flatMap(listOf(items, "elements"), (held) =>
-          Result.all(Arr.map(held, (item) => readElement(namespace, item))),
+          Result.all(Array.map(held, (item) => readElement(namespace, item))),
         ),
       ),
     );
-    const elements = Arr.flatten(groups);
-    const unique = Arr.dedupeWith(
+
+    const elements = Array.flatten(groups);
+    const unique = Array.dedupeWith(
       elements,
-      (a, b) => a.namespace === b.namespace && a.identifier === b.identifier,
+      (left, right) => left.namespace === right.namespace && left.identifier === right.identifier,
     );
     return unique.length === elements.length ? elements : yield* malformed("elements");
   });
@@ -443,7 +451,7 @@ const readChain = (issuerAuth: CoseSign1): Read<ReadonlyArray<Uint8Array>> => {
   return chain instanceof Uint8Array
     ? Result.succeed([chain])
     : Result.flatMap(listOf(chain, "certificate chain"), (held) =>
-        Result.all(Arr.map(held, (item) => bytesOf(item, "certificate chain"))),
+        Result.all(Array.map(held, (item) => bytesOf(item, "certificate chain"))),
       );
 };
 
@@ -539,6 +547,7 @@ export const mdoc = (
             "The credential was signed outside its certificate's life",
           );
         }
+
         return { object, issuerId: chain.issuerId };
       });
 
@@ -594,7 +603,7 @@ export const mdoc = (
         return yield* Effect.void;
       });
 
-    const algorithmIds = Arr.filter([-7, -9, -35, -51, -8, -19], (id) =>
+    const algorithmIds = Array.filter([-7, -9, -35, -51, -8, -19], (id) =>
       Option.isSome(algorithmOf(id)),
     );
 
@@ -620,9 +629,10 @@ export const mdoc = (
         yield* checkDigests(object, elements);
         yield* checkDevice(document, object, binding);
         yield* checkStatus(config.revocation, issuerId, object.status);
+
         const lookup = ([namespace, identifier]: ClaimPath) =>
           Option.map(
-            Arr.findFirst(
+            Array.findFirst(
               elements,
               (element) => element.namespace === namespace && element.identifier === identifier,
             ),

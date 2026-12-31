@@ -8,9 +8,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as SessionCookies from "../SessionCookies.ts";
 import { withNoStore } from "./CacheControl.ts";
@@ -232,8 +232,8 @@ export const readDeviceSessionIds = (
   if (Option.isNone(cfg.multiSession) || raw === undefined || raw === "") return [];
   // "." separates ids: safe inside a cookie value (session ids are hex /
   // base64url) and, unlike ",", it doesn't confuse Set-Cookie parsing.
-  return Arr.takeRight(
-    Arr.dedupe(raw.split(".").filter(Str.isNonEmpty)),
+  return Array.takeRight(
+    Array.dedupe(raw.split(".").filter(String.isNonEmpty)),
     cfg.multiSession.value.maximumSessions,
   );
 };

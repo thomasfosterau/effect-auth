@@ -5,7 +5,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -49,7 +49,7 @@ const verifiedOwner = (
   value: string,
 ): Effect.Effect<ReadonlyArray<string>, AuthError> =>
   Effect.map(lookupIdentifier(scope.identifiers, type, value), (found) =>
-    Arr.map(
+    Array.map(
       Option.toArray(Option.filter(found, (identifier: Identifier) => identifier.verified)),
       (identifier) => identifier.userId,
     ),
@@ -93,14 +93,14 @@ export const subjectUsers = (
   subject: SimpleSubject,
 ): Effect.Effect<ReadonlyArray<string>, AuthError> => {
   if (subject.format !== "aliases") {
-    return Effect.map(singleSubjectUsers(scope, subject), Arr.dedupe);
+    return Effect.map(singleSubjectUsers(scope, subject), Array.dedupe);
   }
   return Effect.map(
     Effect.forEach(subject.identifiers, (alias) => singleSubjectUsers(scope, alias), {
       concurrency: 1,
     }),
     (users) => {
-      const distinct = Arr.dedupe(Arr.flatten(users));
+      const distinct = Array.dedupe(Array.flatten(users));
       return distinct.length === 1 ? distinct : noUsers;
     },
   );

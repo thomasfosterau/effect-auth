@@ -3,7 +3,7 @@
  * identifier, and admin creation and password resets on the users row.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -90,12 +90,13 @@ export const make = (
             { concurrency: 1 },
           );
         });
-        const total = Option.match(Arr.head(rowsAs<{ readonly total: number }>()(rows.counted)), {
+
+        const total = Option.match(Array.head(rowsAs<{ readonly total: number }>()(rows.counted)), {
           onNone: () => 0,
           onSome: (row) => row.total,
         });
         return {
-          users: Arr.map(asRows(rows.page), toUser),
+          users: Array.map(asRows(rows.page), toUser),
           total,
         } satisfies Auth.Admin.ListUsersResult;
       });

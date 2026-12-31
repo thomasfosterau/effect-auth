@@ -2,7 +2,7 @@
  * What the token endpoint's machine grants (`client_credentials` and RFC 8693
  * token exchange) decide without a store. Internal to `OidcProvider`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -84,6 +84,7 @@ export const actClaim = <E>(
 ): Effect.Effect<OidcActClaim, E> =>
   Effect.gen(function* () {
     const sub = yield* subjectOf(actor.principal);
+
     const { actor: previous } = actor;
     return previous === undefined ? { sub } : { sub, act: yield* actClaim(previous, subjectOf) };
   });
@@ -171,7 +172,7 @@ export const mayExchange = (
       action: Entity.ref("Action", OIDC_TOKEN_EXCHANGE_ACTION),
       resource: Entity.ref(OIDC_RESOURCE_ENTITY, target),
       context: {
-        scopes: Arr.fromIterable(scopes),
+        scopes: Array.fromIterable(scopes),
         subject: Entity.entityValue(principalOf(subject)),
         subjectClient: Entity.entityValue(Entity.ref(OIDC_CLIENT_ENTITY, subject.clientId)),
         credentialClass: "machine",

@@ -6,13 +6,13 @@
  * `Sql.purgeExpired`.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -177,7 +177,7 @@ export const migrate = <E>(
 ): Effect.Effect<void, Auth.Errors.AuthError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const recorded = yield* migrator.history(database);
-    if (Arr.isReadonlyArrayEmpty(recorded)) {
+    if (Array.isReadonlyArrayEmpty(recorded)) {
       yield* FromSql.migrate;
       // FromSql leaves a database without the old tables as it is, so the
       // preset's tables are here before `apply` only when it moved them, or
@@ -214,7 +214,8 @@ const hasTable = (name: string): Effect.Effect<boolean, SqlError.SqlError, SqlCl
           readonly found: unknown;
         }>`SELECT COUNT(*) > 0 AS found FROM sqlite_master WHERE type = 'table' AND name = ${name}`,
     });
-    return Option.exists(Arr.head(rows), (first) => Boolean(first.found));
+
+    return Option.exists(Array.head(rows), (first) => Boolean(first.found));
   });
 
 const hasPresetTables = hasTable(Portable.defaultPortableTableNames.tokens);
@@ -231,7 +232,7 @@ const addVersionColumns = Effect.fn("Preset.addVersionColumns")(function* () {
       client`SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(${users}) AND attname = 'version' AND NOT attisdropped`,
     orElse: () => client`SELECT 1 FROM pragma_table_info(${users}) WHERE name = 'version'`,
   });
-  if (Arr.isReadonlyArrayNonEmpty(found)) return;
+  if (Array.isReadonlyArrayNonEmpty(found)) return;
   yield* Effect.forEach(FromSql.versionStatements, (statement) => client.unsafe(statement), {
     concurrency: 1,
     discard: true,
@@ -239,8 +240,10 @@ const addVersionColumns = Effect.fn("Preset.addVersionColumns")(function* () {
 });
 
 /** The preset's tables, by SQL name, sorted. */
-export const tableNames: ReadonlyArray<string> = Arr.sort(
-  Arr.map(Arr.filter(R.values(database.objects), isTable), (table): string => getName(table)),
+export const tableNames: ReadonlyArray<string> = Array.sort(
+  Array.map(Array.filter(Record.values(database.objects), isTable), (table): string =>
+    getName(table),
+  ),
   Order.String,
 );
 
@@ -372,13 +375,15 @@ export const purgeExpired = (
     ): Effect.Effect<number, Auth.Errors.AuthError> =>
       query(`purgeExpired.${label}`, (db) => {
         const [first, ...rest] = keys;
-        const key = Arr.isArrayNonEmpty(rest) ? row(first, ...rest) : first;
-        const picked = (n: number) =>
+        const key = Array.isArrayNonEmpty(rest) ? row(first, ...rest) : first;
+        const picked = (count: number) =>
           db
-            .select(R.fromEntries(keys.map((k, i) => [`k${i}`, k] as const)))
+            .select(
+              Record.fromEntries(keys.map((anyExpr, index) => [`k${index}`, anyExpr] as const)),
+            )
             .from(table)
             .where(expired)
-            .limit(n);
+            .limit(count);
         return db
           .deleteFrom(table)
           .where(
@@ -388,69 +393,75 @@ export const purgeExpired = (
           )
           .returning({ key: first });
       }).pipe(Effect.map((rows) => rows.length));
-    const t = tables;
+    const currentTables = tables;
     const expiredAt = (column: Expr.Expr<DateTime.Utc, string>) => lt(column, now);
     const tokens = (purpose: string) =>
       sweep(
         purpose,
-        t.tokens,
-        [t.tokens.token],
-        and(eq(t.tokens.purpose, purpose), expiredAt(t.tokens.expiresAt)),
+        currentTables.tokens,
+        [currentTables.tokens.token],
+        and(eq(currentTables.tokens.purpose, purpose), expiredAt(currentTables.tokens.expiresAt)),
       );
     const sessions = yield* sweep(
       "sessions",
-      t.sessions,
-      [t.sessions.id],
-      expiredAt(t.sessions.expiresAt),
+      currentTables.sessions,
+      [currentTables.sessions.id],
+      expiredAt(currentTables.sessions.expiresAt),
     );
     const oauthStates = yield* sweep(
       "oauthStates",
-      t.oauthStates,
-      [t.oauthStates.state],
-      expiredAt(t.oauthStates.expiresAt),
+      currentTables.oauthStates,
+      [currentTables.oauthStates.state],
+      expiredAt(currentTables.oauthStates.expiresAt),
     );
     const webauthnChallenges = yield* sweep(
       "webauthnChallenges",
-      t.webauthnChallenges,
-      [t.webauthnChallenges.challenge],
-      expiredAt(t.webauthnChallenges.expiresAt),
+      currentTables.webauthnChallenges,
+      [currentTables.webauthnChallenges.challenge],
+      expiredAt(currentTables.webauthnChallenges.expiresAt),
     );
     const pendingMultiFactor = yield* sweep(
       "pendingMultiFactor",
-      t.pendingMultiFactor,
-      [t.pendingMultiFactor.token],
-      expiredAt(t.pendingMultiFactor.expiresAt),
+      currentTables.pendingMultiFactor,
+      [currentTables.pendingMultiFactor.token],
+      expiredAt(currentTables.pendingMultiFactor.expiresAt),
     );
     const emailVerifications = yield* tokens("email-verification");
     const passwordResets = yield* tokens("password-reset");
     const magicLinks = yield* sweep(
       "magicLinks",
-      t.magicLinks,
-      [t.magicLinks.token],
-      expiredAt(t.magicLinks.expiresAt),
+      currentTables.magicLinks,
+      [currentTables.magicLinks.token],
+      expiredAt(currentTables.magicLinks.expiresAt),
     );
     const emailOtps = yield* sweep(
       "emailOtps",
-      t.emailOtps,
-      [t.emailOtps.email, t.emailOtps.purpose],
-      expiredAt(t.emailOtps.expiresAt),
+      currentTables.emailOtps,
+      [currentTables.emailOtps.email, currentTables.emailOtps.purpose],
+      expiredAt(currentTables.emailOtps.expiresAt),
     );
     const emailOtpFailures = yield* sweep(
       "emailOtpFailures",
-      t.emailOtpFailures,
-      [t.emailOtpFailures.email, t.emailOtpFailures.purpose],
-      lt(t.emailOtpFailures.lastFailureAt, DateTime.subtractDuration(now, otpRetention)),
+      currentTables.emailOtpFailures,
+      [currentTables.emailOtpFailures.email, currentTables.emailOtpFailures.purpose],
+      lt(
+        currentTables.emailOtpFailures.lastFailureAt,
+        DateTime.subtractDuration(now, otpRetention),
+      ),
     );
     const rateLimits = yield* sweep(
       "rateLimits",
-      t.rateLimits,
-      [t.rateLimits.key],
+      currentTables.rateLimits,
+      [currentTables.rateLimits.key],
       and(
-        lte(t.rateLimits.resetAt, now),
-        or(isNull(t.rateLimits.blockedUntil), lte(t.rateLimits.blockedUntil, now)),
+        lte(currentTables.rateLimits.resetAt, now),
+        or(
+          isNull(currentTables.rateLimits.blockedUntil),
+          lte(currentTables.rateLimits.blockedUntil, now),
+        ),
       ),
     );
-    const lockouts = t.accountLockouts;
+    const lockouts = currentTables.accountLockouts;
     yield* query("purgeExpired.accountLockouts.stamp", (db) =>
       db.update(lockouts).set({ lastAttemptAt: nowMillis }).where(isNull(lockouts.lastAttemptAt)),
     );
@@ -468,10 +479,11 @@ export const purgeExpired = (
     );
     const ssfReceivedSets = yield* sweep(
       "ssfReceivedSets",
-      t.ssfReceivedSets,
-      [t.ssfReceivedSets.issuer, t.ssfReceivedSets.jti],
-      expiredAt(t.ssfReceivedSets.expiresAt),
+      currentTables.ssfReceivedSets,
+      [currentTables.ssfReceivedSets.issuer, currentTables.ssfReceivedSets.jti],
+      expiredAt(currentTables.ssfReceivedSets.expiresAt),
     );
+
     return {
       sessions,
       oauthStates,

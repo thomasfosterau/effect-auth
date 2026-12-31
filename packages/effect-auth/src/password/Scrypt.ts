@@ -32,13 +32,14 @@ const SCRYPT_MAX_R_CAP = 32;
 const SCRYPT_MAX_P_CAP = 16;
 
 /** Bytes OpenSSL's scrypt allocates for N, r and p; also the `maxmem` passed to Node. */
-const scryptMemory = (N: number, r: number, p: number): number => 128 * r * (N + p + 2);
+const scryptMemory = (total: number, result: number, position: number): number =>
+  128 * result * (total + position + 2);
 
 // Caps on the parameters `verify` accepts from a stored hash (see scryptHasher).
 // Only a usable configured value may raise a cap: a NaN, Infinity or
 // fractional option (which `hash` refuses anyway) must not turn a cap into
 // NaN or Infinity and so disable it.
-const usable = (n: number): number => (Number.isSafeInteger(n) && n > 0 ? n : 0);
+const usable = (count: number): number => (Number.isSafeInteger(count) && count > 0 ? count : 0);
 
 /**
  * scrypt Password Hasher implementing the PasswordHasher trait.
@@ -93,18 +94,22 @@ export const scryptHasher = (options?: {
    * It runs before any allocation, so a crafted hash never makes Node allocate
    * past the caps.
    */
-  const refusedParams = (N: number, r: number, p: number): Option.Option<string> => {
-    if (!Number.isSafeInteger(N) || N < 2 || 2 ** Math.round(Math.log2(N)) !== N) {
+  const refusedParams = (
+    total: number,
+    result: number,
+    position: number,
+  ): Option.Option<string> => {
+    if (!Number.isSafeInteger(total) || total < 2 || 2 ** Math.round(Math.log2(total)) !== total) {
       return Option.some("N must be a power of two, at least 2");
     }
-    if (N > MAX_N) return Option.some(`N exceeds ${MAX_N}`);
-    if (!Number.isSafeInteger(r) || r < 1 || r > MAX_R) {
+    if (total > MAX_N) return Option.some(`N exceeds ${MAX_N}`);
+    if (!Number.isSafeInteger(result) || result < 1 || result > MAX_R) {
       return Option.some(`r must be an integer from 1 to ${MAX_R}`);
     }
-    if (!Number.isSafeInteger(p) || p < 1 || p > MAX_P) {
+    if (!Number.isSafeInteger(position) || position < 1 || position > MAX_P) {
       return Option.some(`p must be an integer from 1 to ${MAX_P}`);
     }
-    if (scryptMemory(N, r, p) > MAX_MEMORY) {
+    if (scryptMemory(total, result, position) > MAX_MEMORY) {
       return Option.some(`scrypt would need more than ${MAX_MEMORY} bytes`);
     }
     return Option.none();
@@ -113,9 +118,9 @@ export const scryptHasher = (options?: {
   const scrypt = (
     password: string,
     salt: Uint8Array,
-    N: number,
-    r: number,
-    p: number,
+    total: number,
+    result: number,
+    position: number,
   ): Effect.Effect<Uint8Array, Errors.HashingError> =>
     Effect.callback((resume) => {
       const fail = (cause: unknown) =>
@@ -135,7 +140,7 @@ export const scryptHasher = (options?: {
           // OpenSSL's scrypt allocates 128 * r * (N + p + 2) bytes and rejects
           // a smaller maxmem (ERR_CRYPTO_INVALID_SCRYPT_PARAMS). The old
           // 256 * N * r fell short whenever p + 2 > N.
-          { N, r, p, maxmem: scryptMemory(N, r, p) },
+          { N: total, r: result, p: position, maxmem: scryptMemory(total, result, position) },
           (error, derivedKey) => {
             if (error) {
               fail(error);
@@ -161,13 +166,18 @@ export const scryptHasher = (options?: {
         if (Option.isNone(fields)) return true;
         const [algorithm, costStr, blockSizeStr, parallelizationStr] = fields.value;
         if (algorithm !== ALGORITHM) return true;
-        const N = parseStoredParam(costStr);
-        const r = parseStoredParam(blockSizeStr);
-        const p = parseStoredParam(parallelizationStr);
+        const firstStoredParam = parseStoredParam(costStr);
+        const secondStoredParam = parseStoredParam(blockSizeStr);
+        const thirdStoredParam = parseStoredParam(parallelizationStr);
         // verify refuses this hash, so it has to be replaced.
-        if (Option.isSome(refusedParams(N, r, p))) return true;
+        if (Option.isSome(refusedParams(firstStoredParam, secondStoredParam, thirdStoredParam)))
+          return true;
         // Each parameter raises the cost, so only a weaker stored set is upgraded.
-        return N < COST || r < BLOCK_SIZE || p < PARALLELIZATION;
+        return (
+          firstStoredParam < COST ||
+          secondStoredParam < BLOCK_SIZE ||
+          thirdStoredParam < PARALLELIZATION
+        );
       }),
 
     hash: kdfHash(ALGORITHM, (password) =>
@@ -192,15 +202,21 @@ export const scryptHasher = (options?: {
       ALGORITHM,
       hashFields6,
       ([, costStr, blockSizeStr, parallelizationStr, saltHex, hashHex]) => {
-        const N = parseStoredParam(costStr);
-        const r = parseStoredParam(blockSizeStr);
-        const p = parseStoredParam(parallelizationStr);
+        const firstStoredParam = parseStoredParam(costStr);
+        const secondStoredParam = parseStoredParam(blockSizeStr);
+        const thirdStoredParam = parseStoredParam(parallelizationStr);
         // Refuse out-of-range parameters before the KDF. Node can still reject a
         // set within the caps (OpenSSL's own limits); the scrypt helper maps that
         // to a HashingError too.
-        return { params: { N, r, p }, refused: refusedParams(N, r, p), saltHex, hashHex };
+        return {
+          params: { N: firstStoredParam, r: secondStoredParam, p: thirdStoredParam },
+          refused: refusedParams(firstStoredParam, secondStoredParam, thirdStoredParam),
+          saltHex,
+          hashHex,
+        };
       },
-      (password, salt, _keyLength, { N, r, p }) => scrypt(password, salt, N, r, p),
+      (password, salt, _keyLength, { N: total, r: result, p: position }) =>
+        scrypt(password, salt, total, result, position),
     ),
   });
 };

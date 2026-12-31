@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   resolveTokenTable,
@@ -94,7 +94,7 @@ const makeFor = (
       get: (token) =>
         query(`${purpose}.get`, (db) =>
           db.select(column).from(table).where(byToken(token)).limit(1).execute(),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toRecord))),
+        ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toRecord))),
 
       consume: (token) =>
         Effect.gen(function* () {
@@ -107,6 +107,7 @@ const makeFor = (
             `${purpose}.consume`,
             query(`${purpose}.consume`, (db) => db.delete(table).where(byToken(token)).execute()),
           );
+
           return deleted > 0 ? Option.some(toRecord(row)) : Option.none();
         }),
 
@@ -130,7 +131,7 @@ const makeFor = (
             .where(byUser(userId))
             .orderBy(desc(column.createdAt))
             .execute(),
-        ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toRecord))),
+        ).pipe(Effect.map((rows) => Option.map(Array.head(rows), toRecord))),
     };
   });
 

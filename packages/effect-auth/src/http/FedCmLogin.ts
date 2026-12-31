@@ -67,6 +67,7 @@ export const withFedCmLogin = (
           ...(persistent && { expires: DateTime.toDateUtc(session.expiresAt) }),
         }),
     });
+
     return withNoStore(setStatus(next, Option.isSome(offered) ? "logged-in" : "logged-out"));
   }).pipe(Effect.orDie);
 

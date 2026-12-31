@@ -15,10 +15,10 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
 import * as Errors from "./Errors.ts";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -185,14 +185,16 @@ export class EntityResolver extends Context.Service<
 export const memoryEntityResolver = (
   entities: ReadonlyArray<Entity.Entity>,
 ): typeof EntityResolver.Service => {
-  const byKey = HashMap.fromIterable(entities.map((e) => [Entity.refKey(e.ref), e] as const));
+  const byKey = HashMap.fromIterable(
+    entities.map((entity) => [Entity.refKey(entity.ref), entity] as const),
+  );
   return {
     resolve: (refs) =>
       Effect.sync(() => {
         const seen = MutableHashSet.empty<string>();
         // Depth-first over a stack of pending refs: each step pops one ref and
         // emits its entity the first time it is found, queueing its parents.
-        const steps = Arr.unfold([...refs], (queue) =>
+        const steps = Array.unfold([...refs], (queue) =>
           Option.map(
             Option.fromUndefinedOr(queue.pop()),
             (ref): readonly [Option.Option<Entity.Entity>, Array<Entity.EntityRef>] => {
@@ -206,18 +208,20 @@ export const memoryEntityResolver = (
             },
           ),
         );
-        return Arr.getSomes(steps);
+        return Array.getSomes(steps);
       }),
   };
 };
 
 const operandRefs = (operand: Condition.Operand): ReadonlyArray<Entity.EntityRef> =>
-  P.isTagged(operand, "Lit") && Entity.isEntityValue(operand.value) ? [operand.value.__entity] : [];
+  Predicate.isTagged(operand, "Lit") && Entity.isEntityValue(operand.value)
+    ? [operand.value.__entity]
+    : [];
 
 const conditionRefs = (condition: Condition.Condition): ReadonlyArray<Entity.EntityRef> =>
   Match.valueTags(condition, {
-    And: ({ conditions }) => Arr.flatMap(conditions, conditionRefs),
-    Or: ({ conditions }) => Arr.flatMap(conditions, conditionRefs),
+    And: ({ conditions }) => Array.flatMap(conditions, conditionRefs),
+    Or: ({ conditions }) => Array.flatMap(conditions, conditionRefs),
     Not: (not) => conditionRefs(not.condition),
     Eq: ({ left, right }) => [...operandRefs(left), ...operandRefs(right)],
     Compare: ({ left, right }) => [...operandRefs(left), ...operandRefs(right)],
@@ -242,9 +246,9 @@ export const requestRefs = <E, R>(
     request.principal,
     request.action,
     request.resource,
-    ...Arr.flatMap(Policy.declarativePolicies(policies), (policy) => [
-      ...Arr.filterMap([policy.principal, policy.action, policy.resource], (scope) =>
-        P.isTagged(scope, "eq") || P.isTagged(scope, "in")
+    ...Array.flatMap(Policy.declarativePolicies(policies), (policy) => [
+      ...Array.filterMap([policy.principal, policy.action, policy.resource], (scope) =>
+        Predicate.isTagged(scope, "eq") || Predicate.isTagged(scope, "in")
           ? Result.succeed(scope.ref)
           : Result.failVoid,
       ),
@@ -272,7 +276,7 @@ export interface AuthorizeInput {
 }
 
 const toActionRef = (action: Entity.EntityRef | string): Entity.EntityRef =>
-  P.isString(action) ? Entity.ref("Action", action) : action;
+  Predicate.isString(action) ? Entity.ref("Action", action) : action;
 
 /**
  * The context keys `DualAuthorization` sets on the decisions about a held
@@ -315,16 +319,17 @@ export const requestForCurrent = (input: {
     const credentialClass = yield* Effect.serviceOption(CurrentCredential);
     const authentication = yield* CurrentAuthentication;
     const now = yield* Clock.currentTimeMillis;
+
     return Policy.request({
       principal,
       action: toActionRef(input.action),
       resource: input.resource ?? principal,
       context: {
-        ...R.filter(
+        ...Record.filter(
           input.context ?? {},
           (_, key) =>
             !AUTHENTICATION_CONTEXT_KEYS.includes(key) &&
-            !Arr.contains(DUAL_AUTHORIZATION_CONTEXT_KEYS, key),
+            !Array.contains(DUAL_AUTHORIZATION_CONTEXT_KEYS, key),
         ),
         ...definedKeys({
           credentialClass: Option.getOrUndefined(credentialClass),
@@ -441,7 +446,7 @@ const withSupplied = (
   resolved: ReadonlyArray<Entity.Entity>,
   supplied: ReadonlyArray<Entity.Entity> = [],
 ): Entity.EntitySlice =>
-  Arr.reduce(supplied, Entity.slice(resolved), (slice, { ref, attributes }) => {
+  Array.reduce(supplied, Entity.slice(resolved), (slice, { ref, attributes }) => {
     const known = Entity.getEntity(slice, ref);
     const merged = Entity.entity(ref, {
       attributes: {
@@ -525,7 +530,7 @@ const make = <E = unknown, R = never>(
     if (config.model !== undefined) {
       const declarative = Policy.declarativePolicies(config.policies);
       const issues = AuthorizationModel.validatePolicies(config.model, declarative);
-      if (Arr.isReadonlyArrayNonEmpty(issues)) {
+      if (Array.isReadonlyArrayNonEmpty(issues)) {
         return yield* new PolicyValidationError({
           message: `Policy validation failed: ${issues
             .map((issue) => `[${issue.policyId}] ${issue.message}`)
@@ -572,6 +577,7 @@ const make = <E = unknown, R = never>(
       );
       yield* auditSystemDecision(request, decision);
       if (config.onDecision !== undefined) yield* config.onDecision(request, decision);
+
       return decision;
     });
 
@@ -584,11 +590,11 @@ const make = <E = unknown, R = never>(
         options?: DecideOptions,
       ) {
         const policies = yield* allPolicies();
-        const custom = policies.filter((policy) => P.isTagged(policy, "CustomPolicy"));
-        if (Arr.isReadonlyArrayNonEmpty(custom)) {
+        const custom = policies.filter((policy) => Predicate.isTagged(policy, "CustomPolicy"));
+        if (Array.isReadonlyArrayNonEmpty(custom)) {
           return {
             _tag: "Inexact" as const,
-            reasons: Arr.map(custom, ({ id }) => `policy ${id}: a custom policy`),
+            reasons: Array.map(custom, ({ id }) => `policy ${id}: a custom policy`),
           };
         }
         // The resource is unbound: the principal stands in for it, so only the
@@ -598,6 +604,7 @@ const make = <E = unknown, R = never>(
           Policy.request({ ...request, resource: request.principal }),
           options,
         );
+
         return ReadScope.compile(Policy.declarativePolicies(policies), binding, {
           ...request,
           slice,
@@ -614,12 +621,14 @@ const make = <E = unknown, R = never>(
             decision,
           });
         }
+
         return decision;
       }),
 
       check: Effect.fn("Authorizer.check")(function* (input: AuthorizeInput) {
         const request = yield* requestForCurrent(input);
         const decision = yield* decideRequest(request);
+
         return decision.allowed;
       }),
     };

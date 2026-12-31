@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import { Identifier } from "../Identifier.ts";
 import type {
@@ -22,7 +22,7 @@ import * as Resources from "./Resources.ts";
 
 /** The keys of a record, sorted. */
 const sorted = (keys: Iterable<string>): ReadonlyArray<string> =>
-  Arr.sort(Arr.fromIterable(keys), Order.String);
+  Array.sort(Array.fromIterable(keys), Order.String);
 
 /**
  * The fields a resource carries, named as the store-facing record names them:
@@ -45,7 +45,7 @@ const storeFacingKeys = (
     ...Resource.attributeKeys(resource)
       .filter((key) => !(options.derived ?? []).includes(key))
       .map((key) => options.renamed?.[key] ?? key),
-    ...R.values(options.foreignKeys ?? {}),
+    ...Record.values(options.foreignKeys ?? {}),
   ]);
 
 // The organization records are interfaces, not schemas: these key sets are
@@ -229,20 +229,20 @@ const ssoProviderKeys = {
 
 /** The fields of a key set the resource carries. */
 const carried = (keys: Readonly<Record<string, boolean>>): ReadonlyArray<string> =>
-  sorted(R.keys(R.filter(keys, (isCarried) => isCarried)));
+  sorted(Record.keys(Record.filter(keys, (isCarried) => isCarried)));
 
 // One declaration per entity: each resource is the wire projection of
 // a store-facing schema, so a field added to one and not the other fails here.
 describe("the JSON:API resources", () => {
   it("users carry exactly Types.User, plus the derived email fields", () => {
     expect(storeFacingKeys(Resources.User, { derived: ["email", "emailVerified"] })).toStrictEqual(
-      sorted(R.keys(User.fields)),
+      sorted(Record.keys(User.fields)),
     );
   });
 
   it("sessions carry exactly Types.Session, userId as the user relationship", () => {
     expect(storeFacingKeys(Resources.Session, { foreignKeys: { user: "userId" } })).toStrictEqual(
-      sorted(R.keys(Session.fields)),
+      sorted(Record.keys(Session.fields)),
     );
   });
 
@@ -252,7 +252,7 @@ describe("the JSON:API resources", () => {
         renamed: { kind: "type" },
         foreignKeys: { user: "userId" },
       }),
-    ).toStrictEqual(sorted(R.keys(Identifier.fields)));
+    ).toStrictEqual(sorted(Record.keys(Identifier.fields)));
   });
 
   it("device-sessions carry exactly Types.Session, plus the derived active flag", () => {
@@ -261,11 +261,13 @@ describe("the JSON:API resources", () => {
         derived: ["active"],
         foreignKeys: { user: "userId" },
       }),
-    ).toStrictEqual(sorted(R.keys(Session.fields)));
+    ).toStrictEqual(sorted(Record.keys(Session.fields)));
   });
 
   it("organizations carry exactly Organization", () => {
-    expect(storeFacingKeys(Resources.Organization)).toStrictEqual(sorted(R.keys(organizationKeys)));
+    expect(storeFacingKeys(Resources.Organization)).toStrictEqual(
+      sorted(Record.keys(organizationKeys)),
+    );
   });
 
   it("organization-members carry exactly Member, its keys as relationships", () => {
@@ -273,7 +275,7 @@ describe("the JSON:API resources", () => {
       storeFacingKeys(Resources.OrganizationMember, {
         foreignKeys: { organization: "organizationId", user: "userId" },
       }),
-    ).toStrictEqual(sorted(R.keys(memberKeys)));
+    ).toStrictEqual(sorted(Record.keys(memberKeys)));
   });
 
   it("invitations carry Invitation but its token digest, its keys as relationships", () => {
@@ -289,16 +291,16 @@ describe("the JSON:API resources", () => {
       storeFacingKeys(Resources.OperatorOrganizationDomain, {
         foreignKeys: { organization: "organizationId", attester: "attestedBy" },
       }),
-    ).toStrictEqual(sorted(R.keys(domainKeys)));
+    ).toStrictEqual(sorted(Record.keys(domainKeys)));
   });
 
   it("organization-domains carry everything but the attester, to a tenant", () => {
-    expect(R.keys(Resources.OrganizationDomain.relationships)).toEqual(["organization"]);
+    expect(Record.keys(Resources.OrganizationDomain.relationships)).toEqual(["organization"]);
     expect(
       storeFacingKeys(Resources.OrganizationDomain, {
         foreignKeys: { organization: "organizationId" },
       }),
-    ).toStrictEqual(sorted(R.keys(domainKeys).filter((key) => key !== "attestedBy")));
+    ).toStrictEqual(sorted(Record.keys(domainKeys).filter((key) => key !== "attestedBy")));
   });
 
   it("organization-roles carry exactly OrgRole, its organization as a relationship", () => {
@@ -306,13 +308,13 @@ describe("the JSON:API resources", () => {
       storeFacingKeys(Resources.OrganizationRole, {
         foreignKeys: { organization: "organizationId" },
       }),
-    ).toStrictEqual(sorted(R.keys(orgRoleKeys)));
+    ).toStrictEqual(sorted(Record.keys(orgRoleKeys)));
   });
 
   it("teams carry exactly Team, its organization as a relationship", () => {
     expect(
       storeFacingKeys(Resources.Team, { foreignKeys: { organization: "organizationId" } }),
-    ).toStrictEqual(sorted(R.keys(teamKeys)));
+    ).toStrictEqual(sorted(Record.keys(teamKeys)));
   });
 
   it("team-members carry exactly TeamMember, its keys as relationships", () => {
@@ -320,31 +322,33 @@ describe("the JSON:API resources", () => {
       storeFacingKeys(Resources.TeamMember, {
         foreignKeys: { team: "teamId", user: "userId" },
       }),
-    ).toStrictEqual(sorted(R.keys(teamMemberKeys)));
+    ).toStrictEqual(sorted(Record.keys(teamMemberKeys)));
   });
 
   it("accepts writes only to a team's name and a role's permissions", () => {
-    expect(sorted(R.keys(Resources.Team.updateInput.fields))).toStrictEqual(sorted(["id", "name"]));
-    expect(sorted(R.keys(Resources.OrganizationRole.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.Team.updateInput.fields))).toStrictEqual(
+      sorted(["id", "name"]),
+    );
+    expect(sorted(Record.keys(Resources.OrganizationRole.updateInput.fields))).toStrictEqual(
       sorted(["id", "permissions"]),
     );
-    expect(sorted(R.keys(Resources.OrganizationDomain.createInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.OrganizationDomain.createInput.fields))).toStrictEqual(
       sorted(["domain"]),
     );
   });
 
   it("accepts no write to a membership's previousRole or an invitation's invitee", () => {
-    expect(sorted(R.keys(Resources.OrganizationMember.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.OrganizationMember.updateInput.fields))).toStrictEqual(
       sorted(["id", "role", "status"]),
     );
-    expect(sorted(R.keys(Resources.Invitation.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.Invitation.updateInput.fields))).toStrictEqual(
       sorted(["id", "status", "token"]),
     );
   });
 
   it("accepts no write to the attributes bag", () => {
     // Only `name` and `image` are writable, and only on update.
-    expect(sorted(R.keys(Resources.User.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.User.updateInput.fields))).toStrictEqual(
       sorted(["id", "name", "image"]),
     );
   });
@@ -362,7 +366,7 @@ describe("the JSON:API resources", () => {
   });
 
   it("accepts only a passkey's name as a write", () => {
-    expect(sorted(R.keys(Resources.Passkey.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.Passkey.updateInput.fields))).toStrictEqual(
       sorted(["id", "name"]),
     );
   });
@@ -383,7 +387,7 @@ describe("the JSON:API resources", () => {
   });
 
   it("accepts writes to an API key's and an OAuth client's settings, never their secrets", () => {
-    expect(sorted(R.keys(Resources.ApiKey.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.ApiKey.updateInput.fields))).toStrictEqual(
       sorted([
         "id",
         "name",
@@ -395,7 +399,7 @@ describe("the JSON:API resources", () => {
         "rateLimit",
       ]),
     );
-    expect(sorted(R.keys(Resources.OAuthClient.createInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.OAuthClient.createInput.fields))).toStrictEqual(
       sorted([
         "name",
         "redirectUris",
@@ -411,7 +415,7 @@ describe("the JSON:API resources", () => {
         "metadata",
       ]),
     );
-    expect(sorted(R.keys(Resources.OAuthClient.updateInput.fields))).toStrictEqual(
+    expect(sorted(Record.keys(Resources.OAuthClient.updateInput.fields))).toStrictEqual(
       sorted([
         "id",
         "name",
@@ -437,7 +441,7 @@ describe("the JSON:API resources", () => {
       Resources.SsoProvider,
       Resources.SsoAuthorization,
       Resources.Token,
-    ].map((resource) => R.keys(resource.updateInput.fields));
+    ].map((resource) => Record.keys(resource.updateInput.fields));
     expect(updatable).toStrictEqual([["id"], ["id"], ["id"], ["id"], ["id"]]);
   });
 });

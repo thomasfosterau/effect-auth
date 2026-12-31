@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Kdf, Password as CryptoPassword } from "effect/crypto";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import {
@@ -22,7 +22,7 @@ import { PasswordHasher } from "./Password.ts";
 
 // `node:crypto.argon2` arrived in Node.js 24.7; `NodeCrypto.layerKdf` wraps
 // the same call. The derivation cases skip where it is missing.
-const hasArgon2 = P.isFunction(crypto.argon2);
+const hasArgon2 = Predicate.isFunction(crypto.argon2);
 
 /** A `Kdf` deriving Argon2id with `node:crypto`, counting its calls. */
 const nodeKdf = () => {
@@ -167,9 +167,9 @@ describe.skipIf(!hasArgon2)("argon2idHasher derivation", () => {
   it.effect("draws a fresh salt for every hash", () =>
     Effect.gen(function* () {
       const { hasher } = hasherWith(cheap);
-      const a = yield* run(hasher.hash("same"));
-      const b = yield* run(hasher.hash("same"));
-      expect(a.hash).not.toBe(b.hash);
+      const firstHashedPassword = yield* run(hasher.hash("same"));
+      const secondHashedPassword = yield* run(hasher.hash("same"));
+      expect(firstHashedPassword.hash).not.toBe(secondHashedPassword.hash);
     }),
   );
 

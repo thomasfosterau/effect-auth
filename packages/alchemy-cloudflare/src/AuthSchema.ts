@@ -62,6 +62,7 @@ const listAuthTables: () => Effect.Effect<
       SELECT name FROM sqlite_master
       WHERE type = 'table' AND name LIKE ${"auth\\_%"} ESCAPE '\\'
       ORDER BY name`;
+
   return rows.map((row) => row.name);
 });
 
@@ -80,12 +81,14 @@ export const AuthSchema = (id: string, database: Database) =>
     AUTH_SCHEMA_TYPE,
     Effect.gen(function* () {
       const db = yield* QueryDatabase(database);
+
       return (_input: AuthSchemaInput) =>
         Effect.gen(function* () {
           yield* Preset.migrate(Migrator);
           const tables = yield* listAuthTables();
           const history = yield* Migrator.history(Preset.database);
           const appliedAt = yield* Clock.currentTimeMillis;
+
           return { tables, migrations: history.length, appliedAt } satisfies AuthSchemaAttributes;
         }).pipe(Effect.provide(D1Client.layer({ db })));
     }),

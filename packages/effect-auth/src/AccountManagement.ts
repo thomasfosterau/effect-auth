@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { isRecent } from "./Reauthentication.ts";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { type Digest, SecureRandom } from "effect/crypto";
 import {
   atStoredDigest,
@@ -604,7 +604,7 @@ const make = (
         // behind. The replaced identifier is skipped: it is gone, and a store
         // that keeps one email per user reuses its id for the new address.
         yield* Effect.forEach(
-          Arr.filter(
+          Array.filter(
             held,
             (id) =>
               id.type === "email" && id.value !== newEmail && !Option.contains(replaced, id.id),
@@ -776,6 +776,7 @@ export const accountDeletionLayer: Layer.Layer<
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,
     });
+
     return {
       deleteUser: Effect.fn("AccountDeletion.deleteUser")((userId: string) =>
         purgeUser(purgeServices, userId),

@@ -6,12 +6,12 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { definedKeys } from "../DefinedKeys.ts";
@@ -41,6 +41,7 @@ const requireFedCm = (request: HttpServerRequest.HttpServerRequest) =>
         message: "Only a browser's FedCM request is answered here",
       });
     }
+
     return fedCm.value;
   });
 
@@ -53,6 +54,7 @@ const corsHeaders = (
   Effect.gen(function* () {
     const { origin } = request.headers;
     if (origin === undefined || !(yield* fedCm.isClientOrigin(clientId, origin))) return {};
+
     return {
       "access-control-allow-origin": origin,
       "access-control-allow-credentials": "true",
@@ -81,10 +83,11 @@ const signedInUser = (
     const found = yield* sessions.validateSession(token).pipe(
       Effect.asSome,
       Effect.catchIf(
-        (error) => !P.isTagged(error, "AuthError"),
+        (error) => !Predicate.isTagged(error, "AuthError"),
         () => Effect.succeedNone,
       ),
     );
+
     return Option.filter(found, ({ session }) => isFedCmSession(session));
   }).pipe(Effect.catchTag("AuthError", internalServerError));
 
@@ -100,12 +103,12 @@ const nonceOf = ({ nonce, params }: S.FedCmAssertionPayload) => ({
     ) ?? nonce,
 });
 
-const listOf = (value = ""): ReadonlyArray<string> => value.split(",").filter(Str.isNonEmpty);
+const listOf = (value = ""): ReadonlyArray<string> => value.split(",").filter(String.isNonEmpty);
 
 /** The fields the prompt named: spelled out, or, by an older browser, all of the default ones. */
 const disclosedFields = (payload: S.FedCmAssertionPayload): ReadonlyArray<string> =>
   payload.disclosure_text_shown === "true"
-    ? Arr.dedupe([...DEFAULT_FIELDS, ...listOf(payload.disclosure_shown_for)])
+    ? Array.dedupe([...DEFAULT_FIELDS, ...listOf(payload.disclosure_shown_for)])
     : listOf(payload.disclosure_shown_for);
 
 /** Layer implementing the `fedcm` group, for the user the FedCM cookie names. */
@@ -172,6 +175,7 @@ export const fedCmGroupLayer = HttpApiBuilder.group(AuthApi, "fedcm", (handlers)
             return yield* new S.NotFound({ message: "Unknown client" });
           }
           const headers = yield* corsHeaders(fedCm, request, query.client_id);
+
           return HttpServerResponse.jsonUnsafe(metadata.value, { headers });
         }),
       )

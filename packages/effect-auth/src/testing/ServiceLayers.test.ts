@@ -48,8 +48,8 @@ describe("sessionServiceLayer", () => {
   it.effect("starts each build empty", () =>
     Effect.gen(function* () {
       const layer = Testing.sessionServiceLayer({ users: [ada] });
-      const create = Effect.flatMap(SessionService, (s) => s.createSession(ada.id));
-      const list = Effect.flatMap(SessionService, (s) => s.listSessions(ada.id));
+      const create = Effect.flatMap(SessionService, (state) => state.createSession(ada.id));
+      const list = Effect.flatMap(SessionService, (state) => state.listSessions(ada.id));
       const afterCreate = yield* create.pipe(Effect.andThen(list), Effect.provide(layer));
       expect(afterCreate).toHaveLength(1);
       expect(yield* list.pipe(Effect.provide(layer))).toHaveLength(0);

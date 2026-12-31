@@ -67,6 +67,7 @@ const verifyEmailCode = Effect.fn(function* (input: AuthLifecycle.VerifyEmailCod
 const isVerified = (email: string) =>
   Effect.gen(function* () {
     const identifiers = yield* IdentifierStore;
+
     return Option.exists(yield* identifiers.getByValue("email", email), (id) => id.verified);
   });
 
@@ -81,6 +82,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
           const code = lastCode("ada@example.com") ?? "";
           const verified = yield* verifyEmailCode({ email: "ada@example.com", code });
           const passwords = yield* EmailPasswordStore;
+
           return {
             signedUp,
             verified,
@@ -112,6 +114,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
         );
         yield* verifyEmailCode({ email: "ada@example.com", code });
         const spent = yield* Effect.flip(verifyEmailCode({ email: "ada@example.com", code }));
+
         return { wrong, spent };
       }).pipe(Effect.provide(services));
       expect(outcome.wrong._tag).toBe("EmailVerificationError");
@@ -137,6 +140,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
             code,
             requesterId: ada.user.id,
           });
+
           return { refused, afterRefusal, verified, ada };
         }).pipe(Effect.provide(services));
         expect(outcome.refused).toMatchObject({

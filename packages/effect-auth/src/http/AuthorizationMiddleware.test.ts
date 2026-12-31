@@ -9,9 +9,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
 import * as Types from "effect/Types";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
@@ -84,7 +84,7 @@ const standIn = ((): {
       onEndpoint: ({ endpoint, group }) => pairs.push({ endpoint, group }),
     },
   );
-  return Option.match(Arr.head(pairs), {
+  return Option.match(Array.head(pairs), {
     onNone: () => assert.fail("HttpApi.reflect reported no endpoint"),
     onSome: (pair) => pair,
   });
@@ -195,7 +195,7 @@ describe("makeAuthorizationMiddleware – deny path", () => {
         const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
         const error = yield* runGate(Guard, { principal: bob }).pipe(Effect.flip);
         expect(error._tag).toBe("Forbidden");
-        expect(P.isString(error.message)).toBe(true);
+        expect(Predicate.isString(error.message)).toBe(true);
         expect(error).not.toHaveProperty("decision");
         expect(error).not.toHaveProperty("determining");
         expect(error).not.toHaveProperty("outcomes");
@@ -348,6 +348,7 @@ const RequireDocRead = makeAuthorizationMiddleware("RequireDocRead", {
 const RequireDocReadByParam = makeAuthorizationMiddleware("RequireDocReadByParam", (_request) =>
   Effect.gen(function* () {
     const params = yield* HttpRouter.params;
+
     return { action: readDoc, resource: Entity.ref("Document", params["docId"] ?? "doc-1") };
   }),
 );

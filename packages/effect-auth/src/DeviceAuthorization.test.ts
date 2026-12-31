@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import {
   DeviceAuthorizationService,
@@ -56,13 +56,15 @@ const sessionStore: typeof SessionStore.Service = {
   delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
   deleteByUserId: (userId) =>
     Effect.sync(() => {
-      MutableHashMap.forEach(sessions, (s, id) => {
-        if (s.userId === userId) MutableHashMap.remove(sessions, id);
+      MutableHashMap.forEach(sessions, (session, id) => {
+        if (session.userId === userId) MutableHashMap.remove(sessions, id);
       });
     }),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+      Array.fromIterable(MutableHashMap.values(sessions)).filter(
+        (value) => value.userId === userId,
+      ),
     ),
 };
 
@@ -106,13 +108,13 @@ const deviceAuthorizationServiceLayer = DeviceAuthorizationService.layer({
 const layer = Layer.mergeAll(storeLayer, sessionServiceLayer, deviceAuthorizationServiceLayer);
 
 const run = <A, E>(
-  f: (
+  transform: (
     svc: typeof DeviceAuthorizationService.Service,
   ) => Effect.Effect<A, E, DeviceAuthorizationStore | SessionService | Hooks>,
 ) =>
   Effect.gen(function* () {
     const svc = yield* DeviceAuthorizationService;
-    return yield* f(svc);
+    return yield* transform(svc);
   }).pipe(Effect.provide(layer));
 
 const buildWithUserCode = (userCodeLength: number, userCodeAlphabet?: string) =>
@@ -282,10 +284,10 @@ describe("DeviceAuthorizationService", () => {
 
     const successes = results.filter(Result.isSuccess);
     const expired = results.filter(
-      (r) =>
-        Result.isFailure(r) &&
-        r.failure instanceof DevicePollError &&
-        r.failure.error === "expired_token",
+      (result) =>
+        Result.isFailure(result) &&
+        result.failure instanceof DevicePollError &&
+        result.failure.error === "expired_token",
     );
     expect(successes).toHaveLength(1);
     expect(expired).toHaveLength(1);
@@ -493,7 +495,7 @@ describe("DeviceAuthorizationService", () => {
           buildWithUserCode(8.5),
         ]),
       );
-      Arr.forEach(refused, (exit) => {
+      Array.forEach(refused, (exit) => {
         assert(Exit.isFailure(exit));
         expect(Cause.squash(exit.cause)).toBeInstanceOf(DeviceUserCodeConfigError);
       });

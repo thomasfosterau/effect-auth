@@ -8,7 +8,7 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { SecureRandom } from "effect/crypto";
@@ -85,7 +85,7 @@ const platform = Layer.mergeAll(
 const STACK = "effect-auth-alchemy-postgres-test";
 
 /** Every auth table, sorted by name. */
-const sortedTableNames = Arr.sort(authTableNames, Order.String);
+const sortedTableNames = Array.sort(authTableNames, Order.String);
 
 /** What a deploy resolves to: the `AuthSchema` attributes, or nothing. */
 const DeployOutput = Schema.UndefinedOr(
@@ -202,6 +202,7 @@ const tablesInPostgres = (database: PostgresDatabase) =>
         SELECT table_name AS name FROM information_schema.tables
         WHERE table_schema = current_schema() AND table_name LIKE 'auth\\_%' ESCAPE '\\'
         ORDER BY table_name`;
+
     return rows.map((row) => row.name);
   }).pipe(Effect.provide(database.client));
 

@@ -1,7 +1,7 @@
 import * as Metric from "effect/Metric";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { describe, it, expect } from "vite-plus/test";
 import * as Obs from "./Observability.ts";
 
@@ -9,7 +9,7 @@ describe("Observability", () => {
   describe("Metric names", () => {
     // Read the ids off the exported metrics themselves, so a counter renamed
     // (or added) in Observability.ts is checked here without editing a list.
-    const exportedMetrics = R.toEntries(Obs).flatMap(([name, value]) =>
+    const exportedMetrics = Record.toEntries(Obs).flatMap(([name, value]) =>
       Metric.isMetric(value) ? [{ name, id: value.id }] : [],
     );
 
@@ -17,7 +17,7 @@ describe("Observability", () => {
       const prometheusNamePattern = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
 
       expect(exportedMetrics.length).toBeGreaterThan(0);
-      Arr.forEach(exportedMetrics, (metric) => {
+      Array.forEach(exportedMetrics, (metric) => {
         expect(
           prometheusNamePattern.test(metric.id),
           `Metric '${metric.name}' has invalid name '${metric.id}'. ` +
@@ -27,7 +27,7 @@ describe("Observability", () => {
     });
 
     it("pins every counter's published name", () => {
-      expect(R.fromEntries(exportedMetrics.map(({ name, id }) => [name, id]))).toEqual({
+      expect(Record.fromEntries(exportedMetrics.map(({ name, id }) => [name, id]))).toEqual({
         signInTotal: "effect_auth_sign_in_total",
         signUpTotal: "effect_auth_sign_up_total",
         sessionsCreated: "effect_auth_sessions_created_total",
@@ -59,7 +59,7 @@ describe("Observability", () => {
     it("span names follow dotted naming convention", () => {
       const dottedPattern = /^effect-auth\./;
 
-      Arr.forEach(R.toEntries(Obs.spanNames), ([key, spanName]) => {
+      Array.forEach(Record.toEntries(Obs.spanNames), ([key, spanName]) => {
         expect(
           dottedPattern.test(spanName),
           `Span name '${key}' has value '${spanName}' which doesn't start with 'effect-auth.'`,

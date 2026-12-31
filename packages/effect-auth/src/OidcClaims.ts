@@ -2,11 +2,11 @@
  * The OIDC `claims` request parameter (OIDC Core §5.5) and the subject each
  * client sees (§8). Internal to `OidcProvider.ts`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import type { Mac } from "effect/crypto";
@@ -67,18 +67,18 @@ export const MAPPED_PROFILE_CLAIMS = [
 ] as const satisfies ReadonlyArray<keyof ProfileClaims>;
 
 /** The scope whose consent covers each claim about the user. */
-const CLAIM_SCOPES: R.ReadonlyRecord<string, string> = {
-  ...R.fromIterableWith(["name", "picture", "updated_at", ...MAPPED_PROFILE_CLAIMS], (claim) => [
-    claim,
-    "profile",
-  ]),
+const CLAIM_SCOPES: Record.ReadonlyRecord<string, string> = {
+  ...Record.fromIterableWith(
+    ["name", "picture", "updated_at", ...MAPPED_PROFILE_CLAIMS],
+    (claim) => [claim, "profile"],
+  ),
   email: "email",
   email_verified: "email",
 };
 
 /** The scopes that cover `claims`, for consent. */
 export const scopesOfClaims = (claims: ReadonlyArray<string>): ReadonlyArray<string> =>
-  Arr.dedupe(Arr.getSomes(claims.map((claim) => R.get(CLAIM_SCOPES, claim))));
+  Array.dedupe(Array.getSomes(claims.map((claim) => Record.get(CLAIM_SCOPES, claim))));
 
 /** A `claims` parameter as the provider acts on it. */
 export interface RequestedClaims {
@@ -99,7 +99,7 @@ export const noClaims: RequestedClaims = {
 };
 
 const acceptedValues = (requests: ClaimRequests, claim: string): ReadonlyArray<Schema.Json> =>
-  Option.match(R.get(requests, claim), {
+  Option.match(Record.get(requests, claim), {
     onNone: () => [],
     onSome: (request) => [
       ...(request?.value === undefined ? [] : [request.value]),
@@ -108,7 +108,7 @@ const acceptedValues = (requests: ClaimRequests, claim: string): ReadonlyArray<S
   });
 
 const supportedClaims = (requests: ClaimRequests, mayAsk: (scope: string) => boolean) =>
-  R.keys(requests).filter((claim) => Option.exists(R.get(CLAIM_SCOPES, claim), mayAsk));
+  Record.keys(requests).filter((claim) => Option.exists(Record.get(CLAIM_SCOPES, claim), mayAsk));
 
 /**
  * Read a `claims` parameter, or `None` when it is malformed. A claim the
@@ -122,13 +122,13 @@ export const parseClaims = (
   Option.map(decodeClaims(parameter), (decoded) => {
     const idToken = decoded.id_token ?? {};
     const essentialAcr = Option.exists(
-      R.get(idToken, "acr"),
+      Record.get(idToken, "acr"),
       (request) => request?.essential === true,
     );
     return {
       userinfo: supportedClaims(decoded.userinfo ?? {}, mayAsk),
       idToken: supportedClaims(idToken, mayAsk),
-      subject: Arr.head(acceptedValues(idToken, "sub")),
+      subject: Array.head(acceptedValues(idToken, "sub")),
       essentialAcr: essentialAcr
         ? acceptedValues(idToken, "acr").filter(Schema.is(Schema.String))
         : [],
@@ -152,7 +152,7 @@ export const sectorOf = (client: {
   if (client.sectorIdentifierUri !== undefined) {
     return `host:${new URL(client.sectorIdentifierUri).host}`;
   }
-  const hosts = Arr.dedupe(
+  const hosts = Array.dedupe(
     client.redirectUris.map((uri) => {
       const url = new URL(uri);
       return url.protocol === "https:" && !isLoopback(url.hostname) ? url.host : "";
@@ -184,6 +184,7 @@ export const fetchSectorRedirectUris = (outbound: OutboundHttp.Outbound, url: st
       yield* OutboundHttp.logUpstreamFailure("sector_identifier_uri request failed", response);
       return Option.none<ReadonlyArray<string>>();
     }
+
     return Option.some(
       yield* OutboundHttp.parseJson(response.body).pipe(Effect.flatMap(decodeRedirectUris)),
     );
@@ -191,7 +192,7 @@ export const fetchSectorRedirectUris = (outbound: OutboundHttp.Outbound, url: st
 
 /** The claims a grant records, when the request asked for any. */
 export const grantedClaims = ({ idToken, userinfo }: RequestedClaims) =>
-  Arr.isReadonlyArrayEmpty([...idToken, ...userinfo]) ? {} : { claims: { idToken, userinfo } };
+  Array.isReadonlyArrayEmpty([...idToken, ...userinfo]) ? {} : { claims: { idToken, userinfo } };
 
 /** Whether a claim goes out: its scope was granted, or it was asked for by name. */
 export const releasedBy =
@@ -201,13 +202,13 @@ export const releasedBy =
 
 /** The `profile` claims among `claims` that `releases` lets out. */
 const releaseProfile = (
-  claims: R.ReadonlyRecord<string, string | number>,
+  claims: Record.ReadonlyRecord<string, string | number>,
   releases: ReturnType<typeof releasedBy>,
 ): Record<string, string | number> =>
-  R.filter(
+  Record.filter(
     claims,
     (_, claim) =>
-      Option.contains(R.get(CLAIM_SCOPES, claim), "profile") && releases(claim, "profile"),
+      Option.contains(Record.get(CLAIM_SCOPES, claim), "profile") && releases(claim, "profile"),
   );
 
 /**

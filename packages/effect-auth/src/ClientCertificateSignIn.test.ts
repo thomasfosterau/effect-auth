@@ -343,6 +343,7 @@ describe("ClientCertificateSignInService", () => {
           yield* service.remove("someone-else", binding.id);
           const kept = yield* service.list(world.ada.id);
           yield* service.remove(world.ada.id, binding.id);
+
           return [kept.length, (yield* service.list(world.ada.id)).length];
         }),
       );

@@ -9,7 +9,7 @@
  *
  * @since 0.13.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -116,7 +116,7 @@ export const PASSWORD_ALGORITHMS: Record<Exclude<Profile, "classic">, ReadonlyAr
  * @since 0.13.0
  */
 export const allowsJwsAlgorithm = (profile: Profile, algorithm: Jwk.AsymmetricAlgorithm): boolean =>
-  profile === "classic" || Arr.contains(JWS_ALGORITHMS[profile], algorithm);
+  profile === "classic" || Array.contains(JWS_ALGORITHMS[profile], algorithm);
 
 const refuse = (profile: Profile, message: string) =>
   Effect.die(new CryptoProfileError({ profile, message }));
@@ -132,7 +132,7 @@ export const requireJwsAlgorithm = (
   algorithm: Jwk.AsymmetricAlgorithm,
 ): Effect.Effect<void> =>
   Effect.flatMap(CryptoProfile, (profile) =>
-    Arr.contains(JWS_ALGORITHMS[profile], algorithm)
+    Array.contains(JWS_ALGORITHMS[profile], algorithm)
       ? Effect.void
       : refuse(
           profile,
@@ -151,10 +151,10 @@ export const allowedJwsAlgorithms = (
   algorithms: ReadonlyArray<Jwk.AsymmetricAlgorithm>,
 ): Effect.Effect<ReadonlyArray<Jwk.AsymmetricAlgorithm>> =>
   Effect.flatMap(CryptoProfile, (profile) => {
-    const allowed = Arr.filter(algorithms, (algorithm) =>
-      Arr.contains(JWS_ALGORITHMS[profile], algorithm),
+    const allowed = Array.filter(algorithms, (algorithm) =>
+      Array.contains(JWS_ALGORITHMS[profile], algorithm),
     );
-    return Arr.isReadonlyArrayNonEmpty(allowed)
+    return Array.isReadonlyArrayNonEmpty(allowed)
       ? Effect.succeed(allowed)
       : refuse(profile, `${what} allows none of the ${profile} crypto profile's algorithms`);
   });
@@ -174,7 +174,7 @@ export const requirePasswordHasher = (hasher: {
     if (profile === "classic") return Effect.void;
     const allowed = PASSWORD_ALGORITHMS[profile];
     const algorithm = hasher.wraps ?? hasher.algorithm;
-    return Arr.contains(allowed, algorithm)
+    return Array.contains(allowed, algorithm)
       ? Effect.void
       : refuse(
           profile,

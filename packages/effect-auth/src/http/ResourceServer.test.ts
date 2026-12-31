@@ -35,6 +35,7 @@ const route = HttpRouter.add(
   "/mcp",
   Effect.gen(function* () {
     const grant = yield* ResourceServer.CurrentAccessGrant;
+
     return HttpServerResponse.jsonUnsafe({
       userId: Option.getOrUndefined(grant.userId),
       scopes: grant.scopes,

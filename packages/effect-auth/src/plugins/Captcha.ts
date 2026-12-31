@@ -9,9 +9,9 @@
  */
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { HttpClientRequest } from "effect/http";
 import { ClientIP } from "../ClientIP.ts";
@@ -111,7 +111,7 @@ const configProblem = (config: CaptchaConfig): Option.Option<string> => {
 
 /** The action `endpoint`'s tokens must carry, if one is configured. */
 const actionFor = (config: CaptchaConfig, endpoint: CaptchaEndpoint): Option.Option<string> =>
-  P.isString(config.expectedAction)
+  Predicate.isString(config.expectedAction)
     ? Option.some(config.expectedAction)
     : Option.fromUndefinedOr(config.expectedAction?.[endpoint]);
 
@@ -142,8 +142,8 @@ const accepts = (
 ): boolean => {
   if (!answer.success) return false;
   if (config.expectedHostname !== undefined) {
-    const hostnames = Arr.ensure(config.expectedHostname);
-    if (answer.hostname === undefined || !Arr.contains(hostnames, answer.hostname)) return false;
+    const hostnames = Array.ensure(config.expectedHostname);
+    if (answer.hostname === undefined || !Array.contains(hostnames, answer.hostname)) return false;
   }
   const action = actionFor(config, endpoint);
   if (Option.isSome(action) && answer.action !== action.value) return false;
@@ -209,17 +209,17 @@ export const CaptchaPlugin = (config: CaptchaConfig) => {
         });
 
       const impls: Hooks.PluginImpls = {
-        ...(Arr.contains(endpoints, "signUp") && {
+        ...(Array.contains(endpoints, "signUp") && {
           beforeSignUp: (input: SignUpInput) =>
             verify("signUp", input.captchaToken).pipe(Effect.as(input)),
         }),
-        ...(Arr.contains(endpoints, "signIn") && {
+        ...(Array.contains(endpoints, "signIn") && {
           beforeAuthenticate: (attempt: Hooks.AuthenticateAttempt) =>
             isPasswordSignIn(attempt)
               ? verify("signIn", attempt.captchaToken).pipe(Effect.as(attempt))
               : Effect.succeed(attempt),
         }),
-        ...(Arr.contains(endpoints, "sendCode") && {
+        ...(Array.contains(endpoints, "sendCode") && {
           beforeSendCode: (attempt: Hooks.SendCodeAttempt) =>
             verify("sendCode", attempt.captchaToken).pipe(Effect.as(attempt)),
         }),

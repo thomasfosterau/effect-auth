@@ -18,15 +18,15 @@
  * @since 0.13.0
  */
 import * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { Mac } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import * as Errors from "./Errors.ts";
@@ -115,14 +115,15 @@ const sign = (label: string, sessionId: string, issued: number) =>
 /** The time a `<millis>.<mac>` value carries, when its MAC verifies under any key. */
 const verified = (label: string, sessionId: string, value: string) =>
   Effect.gen(function* () {
-    const [issuedText, mac = ""] = Str.split(value, ".");
+    const [issuedText, mac = ""] = String.split(value, ".");
     const issued = Number(issuedText);
     const presented = Base64Url.decode(mac);
     if (!/^\d+$/.test(issuedText) || !Number.isSafeInteger(issued) || Result.isFailure(presented)) {
       return Option.none<number>();
     }
     const macs = yield* macsOf(label, sessionId, issued);
-    return Arr.some(macs, (expected) => timingSafeEqualBytes(expected, presented.success))
+
+    return Array.some(macs, (expected) => timingSafeEqualBytes(expected, presented.success))
       ? Option.some(issued)
       : Option.none<number>();
   });
@@ -180,9 +181,9 @@ export const verifyBoundCookie = (
   value: string,
   now: number,
 ): Effect.Effect<Option.Option<string>, never, RootSecret | Mac.Mac> => {
-  const [sessionId, ...rest] = Str.split(value, ".");
+  const [sessionId, ...rest] = String.split(value, ".");
   if (sessionId === "" || rest.length !== 2) return Effect.succeedNone;
-  return Effect.map(verified("cookie", sessionId, Arr.join(rest, ".")), (expiresAt) =>
+  return Effect.map(verified("cookie", sessionId, Array.join(rest, ".")), (expiresAt) =>
     Option.as(
       Option.filter(expiresAt, (at) => now < at),
       sessionId,
@@ -198,7 +199,9 @@ export const verifyBoundCookie = (
  */
 export const boundKey = (session: Session): Option.Option<JsonObject> => {
   const key = session.attributes[DEVICE_BOUND_KEY_ATTRIBUTE];
-  return P.isObject(key) && !Array.isArray(key) ? Option.some(key) : Option.none();
+  return Predicate.isObject(key) && !globalThis.Array.isArray(key)
+    ? Option.some(key)
+    : Option.none();
 };
 
 /**
@@ -239,7 +242,7 @@ export const requireBoundCookie = (
  * @category constructors
  */
 export const registrationHeader = (path: string, challengeValue: string): string =>
-  `(${Arr.join(ALGORITHMS, " ")});path=${quoted(path)};challenge=${quoted(challengeValue)}`;
+  `(${Array.join(ALGORITHMS, " ")});path=${quoted(path)};challenge=${quoted(challengeValue)}`;
 
 /**
  * The `Secure-Session-Challenge` header value of a refresh's `403`.
@@ -251,7 +254,8 @@ export const challengeHeader = (challengeValue: string, sessionId: string): stri
   `${quoted(challengeValue)};id=${quoted(sessionId)}`;
 
 /** A structured-field string (RFC 8941 §3.3.3). */
-const quoted = (value: string): string => `"${value.replaceAll(/[\\"]/g, (c) => `\\${c}`)}"`;
+const quoted = (value: string): string =>
+  `"${value.replaceAll(/[\\"]/g, (character) => `\\${character}`)}"`;
 
 /**
  * A structured-field string header value without its quotes; any other value
@@ -311,10 +315,10 @@ export const verifyProof = (
     const key = Option.orElse(options.storedKey, () =>
       Option.filter(
         Option.firstSomeOf([
-          Option.liftPredicate(header["jwk"], P.isObject),
-          Option.liftPredicate(claims["jwk"], P.isObject),
+          Option.liftPredicate(header["jwk"], Predicate.isObject),
+          Option.liftPredicate(claims["jwk"], Predicate.isObject),
         ]),
-        (jwk): jwk is JsonObject => !Array.isArray(jwk) && jwk["d"] === undefined,
+        (jwk): jwk is JsonObject => !globalThis.Array.isArray(jwk) && jwk["d"] === undefined,
       ),
     );
     if (Option.isNone(key)) return yield* refuse("The proof carries no public key");
@@ -324,8 +328,9 @@ export const verifyProof = (
     );
     if (!signed) return yield* refuse("The proof's signature does not verify");
     const jti = claims["jti"];
-    if (!P.isString(jti)) return yield* refuse("The proof has no jti");
+    if (!Predicate.isString(jti)) return yield* refuse("The proof has no jti");
     const issued = yield* verifyChallenge(jti, options.sessionId, options.now);
     if (Option.isNone(issued)) return yield* refuse("The proof's challenge is not current");
+
     return { key: key.value, jti, expiresAt: issued.value + CHALLENGE_TTL_MS };
   });

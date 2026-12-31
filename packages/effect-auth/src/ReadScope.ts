@@ -10,9 +10,9 @@ import * as Match from "effect/Match";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
@@ -96,7 +96,7 @@ export const instant = (epochMillis: number): Scalar => ({ _tag: "Instant", valu
  */
 export interface And {
   readonly _tag: "And";
-  readonly predicates: ReadonlyArray<Predicate>;
+  readonly predicates: ReadonlyArray<ScopePredicate>;
 }
 
 /**
@@ -107,7 +107,7 @@ export interface And {
  */
 export interface Or {
   readonly _tag: "Or";
-  readonly predicates: ReadonlyArray<Predicate>;
+  readonly predicates: ReadonlyArray<ScopePredicate>;
 }
 
 /**
@@ -118,7 +118,7 @@ export interface Or {
  */
 export interface Not {
   readonly _tag: "Not";
-  readonly predicate: Predicate;
+  readonly predicate: ScopePredicate;
 }
 
 /**
@@ -192,14 +192,18 @@ export interface ArrayOp {
   readonly values: ReadonlyArray<Scalar>;
 }
 
-/**
- * A two-valued boolean expression over one resource's attributes, comparing
- * them only with {@link Scalar}s and named sets.
- *
- * @since 0.1.0
- * @category models
- */
-export type Predicate = And | Or | Not | Eq | Compare | IsNull | InSet | ArrayOp;
+type ScopePredicate = And | Or | Not | Eq | Compare | IsNull | InSet | ArrayOp;
+
+export type {
+  /**
+   * A two-valued boolean expression over one resource's attributes, comparing
+   * them only with {@link Scalar}s and named sets.
+   *
+   * @since 0.1.0
+   * @category models
+   */
+  ScopePredicate as Predicate,
+};
 
 // ---------------------------------------------------------------------------
 // Read scope
@@ -234,7 +238,7 @@ export interface Deny {
  */
 export interface Filter {
   readonly _tag: "Filter";
-  readonly predicate: Predicate;
+  readonly predicate: ScopePredicate;
   readonly sets: ReadonlyArray<string>;
 }
 
@@ -268,47 +272,47 @@ export const deny: ReadScope = { _tag: "Deny" };
 // ---------------------------------------------------------------------------
 
 /** A predicate under construction; constants fold away before one is returned. */
-type Expr = Predicate | boolean;
+type Expr = ScopePredicate | boolean;
 
 const conjunction = (parts: ReadonlyArray<Expr>): Expr => {
   if (parts.includes(false)) return false;
   const terms = parts
-    .filter((part): part is Predicate => part !== true)
-    .flatMap((part): ReadonlyArray<Predicate> =>
-      P.isTagged(part, "And") ? part.predicates : [part],
+    .filter((part): part is ScopePredicate => part !== true)
+    .flatMap((part): ReadonlyArray<ScopePredicate> =>
+      Predicate.isTagged(part, "And") ? part.predicates : [part],
     );
-  return Arr.match(terms, {
+  return Array.match(terms, {
     onEmpty: (): Expr => true,
     onNonEmpty: (all): Expr =>
-      all.length === 1 ? Arr.headNonEmpty(all) : { _tag: "And", predicates: all },
+      all.length === 1 ? Array.headNonEmpty(all) : { _tag: "And", predicates: all },
   });
 };
 
 const disjunction = (parts: ReadonlyArray<Expr>): Expr => {
   if (parts.includes(true)) return true;
   const terms = parts
-    .filter((part): part is Predicate => part !== false)
-    .flatMap((part): ReadonlyArray<Predicate> =>
-      P.isTagged(part, "Or") ? part.predicates : [part],
+    .filter((part): part is ScopePredicate => part !== false)
+    .flatMap((part): ReadonlyArray<ScopePredicate> =>
+      Predicate.isTagged(part, "Or") ? part.predicates : [part],
     );
-  return Arr.match(terms, {
+  return Array.match(terms, {
     onEmpty: (): Expr => false,
     onNonEmpty: (all): Expr =>
-      all.length === 1 ? Arr.headNonEmpty(all) : { _tag: "Or", predicates: all },
+      all.length === 1 ? Array.headNonEmpty(all) : { _tag: "Or", predicates: all },
   });
 };
 
 const negation = (part: Expr): Expr =>
-  P.isBoolean(part)
+  Predicate.isBoolean(part)
     ? !part
-    : P.isTagged(part, "Not")
+    : Predicate.isTagged(part, "Not")
       ? part.predicate
       : { _tag: "Not", predicate: part };
 
-const setsOf = (predicate: Predicate): ReadonlyArray<string> =>
+const setsOf = (predicate: ScopePredicate): ReadonlyArray<string> =>
   Match.valueTags(predicate, {
-    And: ({ predicates }) => Arr.flatMap(predicates, setsOf),
-    Or: ({ predicates }) => Arr.flatMap(predicates, setsOf),
+    And: ({ predicates }) => Array.flatMap(predicates, setsOf),
+    Or: ({ predicates }) => Array.flatMap(predicates, setsOf),
     Not: ({ predicate: inner }) => setsOf(inner),
     Eq: () => [],
     Compare: () => [],
@@ -324,11 +328,11 @@ const setsOf = (predicate: Predicate): ReadonlyArray<string> =>
  * @since 0.1.0
  * @category evaluation
  */
-export const attributes = (predicate: Predicate): ReadonlyArray<string> => {
-  const read = (inner: Predicate): ReadonlyArray<string> =>
+export const attributes = (predicate: ScopePredicate): ReadonlyArray<string> => {
+  const read = (inner: ScopePredicate): ReadonlyArray<string> =>
     Match.valueTags(inner, {
-      And: ({ predicates }) => Arr.flatMap(predicates, read),
-      Or: ({ predicates }) => Arr.flatMap(predicates, read),
+      And: ({ predicates }) => Array.flatMap(predicates, read),
+      Or: ({ predicates }) => Array.flatMap(predicates, read),
       Not: ({ predicate: negated }) => read(negated),
       Eq: ({ attribute }) => [attribute],
       Compare: ({ attribute }) => [attribute],
@@ -336,15 +340,19 @@ export const attributes = (predicate: Predicate): ReadonlyArray<string> => {
       InSet: ({ attribute }) => [attribute],
       ArrayOp: ({ attribute }) => [attribute],
     });
-  return Arr.dedupe(Arr.sort(read(predicate), Order.String));
+  return Array.dedupe(Array.sort(read(predicate), Order.String));
 };
 
 const toScope = (expr: Expr): ReadScope =>
-  P.isBoolean(expr)
+  Predicate.isBoolean(expr)
     ? expr
       ? allowAll
       : deny
-    : { _tag: "Filter", predicate: expr, sets: Arr.dedupe(Arr.sort(setsOf(expr), Order.String)) };
+    : {
+        _tag: "Filter",
+        predicate: expr,
+        sets: Array.dedupe(Array.sort(setsOf(expr), Order.String)),
+      };
 
 // ---------------------------------------------------------------------------
 // Compilation
@@ -457,9 +465,9 @@ type Operand =
   | { readonly _tag: "Fact"; readonly fact: SetFact }
   | Unsupported;
 
-const isNull = (attribute: string): Predicate => ({ _tag: "IsNull", attribute });
+const isNull = (attribute: string): ScopePredicate => ({ _tag: "IsNull", attribute });
 const present = (attribute: string): Expr => negation(isNull(attribute));
-const member = (fact: SetFact): Predicate => ({
+const member = (fact: SetFact): ScopePredicate => ({
   _tag: "InSet",
   attribute: fact.attribute,
   set: fact.set,
@@ -467,10 +475,10 @@ const member = (fact: SetFact): Predicate => ({
 
 /** The scalar a value of `kind` binds as, or `None` when `value` is no value of `kind`. */
 const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Option.Option<Scalar> => {
-  if (!P.isString(kind)) {
+  if (!Predicate.isString(kind)) {
     // An empty id or type names no entity, so it equals no row,
     // as in the kernel.
-    return P.isObject(value) &&
+    return Predicate.isObject(value) &&
       Entity.isEntityValue(value) &&
       value.__entity.type === kind.entity &&
       Entity.namesEntity(value.__entity)
@@ -478,26 +486,36 @@ const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Option.Optio
       : Option.none();
   }
   return Match.value(kind).pipe(
-    Match.when("Text", () => (P.isString(value) ? Option.some(text(value)) : Option.none())),
-    Match.when("Boolean", () => (P.isBoolean(value) ? Option.some(boolean(value)) : Option.none())),
-    Match.when("Integer", () =>
-      P.isNumber(value) && Number.isInteger(value) ? Option.some(integer(value)) : Option.none(),
+    Match.when("Text", () =>
+      Predicate.isString(value) ? Option.some(text(value)) : Option.none(),
     ),
-    Match.when("Double", () => (P.isNumber(value) ? Option.some(double(value)) : Option.none())),
-    Match.when("Instant", () => (P.isNumber(value) ? Option.some(instant(value)) : Option.none())),
+    Match.when("Boolean", () =>
+      Predicate.isBoolean(value) ? Option.some(boolean(value)) : Option.none(),
+    ),
+    Match.when("Integer", () =>
+      Predicate.isNumber(value) && Number.isInteger(value)
+        ? Option.some(integer(value))
+        : Option.none(),
+    ),
+    Match.when("Double", () =>
+      Predicate.isNumber(value) ? Option.some(double(value)) : Option.none(),
+    ),
+    Match.when("Instant", () =>
+      Predicate.isNumber(value) ? Option.some(instant(value)) : Option.none(),
+    ),
     Match.exhaustive,
   );
 };
 
 const isValueArray = (
   value: Entity.AttributeValue,
-): value is ReadonlyArray<Entity.AttributeValue> => Array.isArray(value);
+): value is ReadonlyArray<Entity.AttributeValue> => globalThis.Array.isArray(value);
 
 const isRowArray = (value: Row[string]): value is ReadonlyArray<string | number | boolean | null> =>
-  Array.isArray(value);
+  globalThis.Array.isArray(value);
 
 const isArrayKind = (kind: AttributeKind): kind is { readonly array: ElementKind } =>
-  P.isObject(kind) && P.hasProperty(kind, "array");
+  Predicate.isObject(kind) && Predicate.hasProperty(kind, "array");
 
 /** The atom "`name` is present and equals `value`", or `false` when no value of `kind` can. */
 const equalsAtom = (name: string, kind: ElementKind, value: Entity.AttributeValue): Expr => {
@@ -526,7 +544,7 @@ interface Env {
 const resourceOperand = (binding: Binding, path: ReadonlyArray<string>): Operand => {
   const [name, ...rest] = path;
   const kind = name === undefined ? undefined : binding.attributes[name];
-  return kind === undefined || name === undefined || Arr.isReadonlyArrayNonEmpty(rest)
+  return kind === undefined || name === undefined || Array.isReadonlyArrayNonEmpty(rest)
     ? unsupported(`resource.${path.join(".")} is not a bound attribute`)
     : { _tag: "Attribute", name, kind };
 };
@@ -535,7 +553,7 @@ const resourceOperand = (binding: Binding, path: ReadonlyArray<string>): Operand
 const setFactOf = (binding: Binding, attr: Condition.Attr): Option.Option<SetFact> => {
   const head = attr.path[0];
   return attr.of === "context" && head !== undefined && binding.setFacts !== undefined
-    ? R.get(binding.setFacts, head)
+    ? Record.get(binding.setFacts, head)
     : Option.none();
 };
 
@@ -568,7 +586,7 @@ const flip = (op: Compare["op"]): Compare["op"] =>
 
 /** `Eq` with one side bound to a row: the attribute or the set fact against a known value. */
 const equalsRow = (row: Operand, value: Entity.AttributeValue): Partial => {
-  if (P.isTagged(row, "Fact")) {
+  if (Predicate.isTagged(row, "Fact")) {
     const inSet = member(row.fact);
     return value === true
       ? decided({ t: inSet, f: negation(inSet), e: false })
@@ -576,7 +594,7 @@ const equalsRow = (row: Operand, value: Entity.AttributeValue): Partial => {
         ? decided({ t: negation(inSet), f: inSet, e: false })
         : constant(false);
   }
-  if (!P.isTagged(row, "Attribute")) return unsupported("internal: not a row operand");
+  if (!Predicate.isTagged(row, "Attribute")) return unsupported("internal: not a row operand");
   if (isArrayKind(row.kind)) return unsupported(`equality on the array resource.${row.name}`);
   const atom = equalsAtom(row.name, row.kind, value);
   return decided({
@@ -589,10 +607,10 @@ const equalsRow = (row: Operand, value: Entity.AttributeValue): Partial => {
 /** `Compare` with the attribute on the left: `attribute op value`. */
 const compareRow = (row: Operand, op: Compare["op"], value: Entity.AttributeValue): Partial => {
   // A set fact is a boolean, never a number: the comparison errors.
-  if (!P.isTagged(row, "Attribute")) return errored;
-  const scalar = P.isNumber(value) ? numericScalar(row.kind, value) : Option.none();
+  if (!Predicate.isTagged(row, "Attribute")) return errored;
+  const scalar = Predicate.isNumber(value) ? numericScalar(row.kind, value) : Option.none();
   if (Option.isNone(scalar)) return errored;
-  const atom: Predicate = { _tag: "Compare", op, attribute: row.name, value: scalar.value };
+  const atom: ScopePredicate = { _tag: "Compare", op, attribute: row.name, value: scalar.value };
   return decided({
     t: atom,
     f: conjunction([present(row.name), negation(atom)]),
@@ -602,10 +620,10 @@ const compareRow = (row: Operand, op: Compare["op"], value: Entity.AttributeValu
 
 /** The first operand that makes a comparison unsupported or an error on every row, if any. */
 const failing = (left: Operand, right: Operand): Option.Option<Partial> => {
-  if (P.isTagged(left, "Unsupported")) return Option.some(left);
-  if (P.isTagged(right, "Unsupported")) return Option.some(right);
+  if (Predicate.isTagged(left, "Unsupported")) return Option.some(left);
+  if (Predicate.isTagged(right, "Unsupported")) return Option.some(right);
   // Either side failing to evaluate makes the whole comparison an error, on every row.
-  return P.isTagged(left, "Absent") || P.isTagged(right, "Absent")
+  return Predicate.isTagged(left, "Absent") || Predicate.isTagged(right, "Absent")
     ? Option.some(errored)
     : Option.none();
 };
@@ -617,8 +635,8 @@ const binary = (
 ): Partial => {
   const failed = failing(left, right);
   if (Option.isSome(failed)) return failed.value;
-  if (P.isTagged(left, "Known")) return onRow(right, left.value, false);
-  if (P.isTagged(right, "Known")) return onRow(left, right.value, true);
+  if (Predicate.isTagged(left, "Known")) return onRow(right, left.value, false);
+  if (Predicate.isTagged(right, "Known")) return onRow(left, right.value, true);
   return unsupported("a comparison between two row values");
 };
 
@@ -633,15 +651,15 @@ const presentAtom = (name: string, atom: Expr): Partial =>
 /** The row array `row` tested against known values by `op`; `known` must be an array. */
 const arrayOpRow = (row: Operand, op: ArrayOp["op"], known: Entity.AttributeValue): Partial => {
   // A set fact is a boolean and a scalar attribute is no array: either errors.
-  if (!P.isTagged(row, "Attribute") || !isArrayKind(row.kind)) return errored;
+  if (!Predicate.isTagged(row, "Attribute") || !isArrayKind(row.kind)) return errored;
   if (!isValueArray(known)) return errored;
   const element = row.kind.array;
-  const scalars = Arr.map(known, (value) => scalarOf(element, value));
-  const bound = Arr.getSomes(scalars);
+  const scalars = Array.map(known, (value) => scalarOf(element, value));
+  const bound = Array.getSomes(scalars);
   // A value no element of the row can equal: `containsAll` cannot hold, and
   // `containsAny` and `within` simply never match it.
   if (op === "containsAll" && bound.length < scalars.length) return presentAtom(row.name, false);
-  const atom: Predicate = { _tag: "ArrayOp", op, attribute: row.name, values: bound };
+  const atom: ScopePredicate = { _tag: "ArrayOp", op, attribute: row.name, values: bound };
   return presentAtom(row.name, atom);
 };
 
@@ -649,17 +667,19 @@ const arrayOpRow = (row: Operand, op: ArrayOp["op"], known: Entity.AttributeValu
 const containsRow = (collection: Operand, value: Operand): Partial => {
   const failed = failing(collection, value);
   if (Option.isSome(failed)) return failed.value;
-  if (P.isTagged(value, "Known")) return arrayOpRow(collection, "containsAll", [value.value]);
-  if (!P.isTagged(collection, "Known")) return unsupported("a containment between two row values");
+  if (Predicate.isTagged(value, "Known"))
+    return arrayOpRow(collection, "containsAll", [value.value]);
+  if (!Predicate.isTagged(collection, "Known"))
+    return unsupported("a containment between two row values");
   // A known array and a row scalar: the row equals one of its elements.
   if (!isValueArray(collection.value)) return errored;
-  if (!P.isTagged(value, "Attribute") || isArrayKind(value.kind)) {
+  if (!Predicate.isTagged(value, "Attribute") || isArrayKind(value.kind)) {
     return unsupported("`contains` of a row array or set fact");
   }
   const { name, kind } = value;
   return presentAtom(
     name,
-    disjunction(Arr.map(collection.value, (item) => equalsAtom(name, kind, item))),
+    disjunction(Array.map(collection.value, (item) => equalsAtom(name, kind, item))),
   );
 };
 
@@ -671,8 +691,8 @@ const setOpRow = (
 ): Partial => {
   const failed = failing(collection, values);
   if (Option.isSome(failed)) return failed.value;
-  if (P.isTagged(values, "Known")) return arrayOpRow(collection, op, values.value);
-  if (P.isTagged(collection, "Known")) {
+  if (Predicate.isTagged(values, "Known")) return arrayOpRow(collection, op, values.value);
+  if (Predicate.isTagged(collection, "Known")) {
     // The row's values against a known collection: "all of the row's are in
     // it" is the row within it; overlap is symmetric.
     return arrayOpRow(values, op === "containsAll" ? "within" : "containsAny", collection.value);
@@ -711,13 +731,13 @@ const combine = (
   step: (acc: Outcomes, next: Outcomes) => Outcomes,
   initial: Outcomes,
 ): Partial => {
-  const reasons = Arr.flatMap(parts, (part) =>
-    P.isTagged(part, "Unsupported") ? part.reasons : [],
+  const reasons = Array.flatMap(parts, (part) =>
+    Predicate.isTagged(part, "Unsupported") ? part.reasons : [],
   );
-  if (Arr.isReadonlyArrayNonEmpty(reasons)) return { _tag: "Unsupported", reasons };
+  if (Array.isReadonlyArrayNonEmpty(reasons)) return { _tag: "Unsupported", reasons };
   return decided(
-    Arr.reduce(parts, initial, (acc, part) =>
-      P.isTagged(part, "Ok") ? step(acc, part.outcomes) : acc,
+    Array.reduce(parts, initial, (acc, part) =>
+      Predicate.isTagged(part, "Ok") ? step(acc, part.outcomes) : acc,
     ),
   );
 };
@@ -736,7 +756,7 @@ const partial = (env: Env, condition: Condition.Condition): Partial => {
   return Match.valueTags(condition, {
     And: ({ conditions }) =>
       combine(
-        Arr.map(conditions, (inner) => partial(env, inner)),
+        Array.map(conditions, (inner) => partial(env, inner)),
         (acc, next) => ({
           t: conjunction([acc.t, next.t]),
           f: disjunction([acc.f, conjunction([acc.t, next.f])]),
@@ -746,7 +766,7 @@ const partial = (env: Env, condition: Condition.Condition): Partial => {
       ),
     Or: ({ conditions }) =>
       combine(
-        Arr.map(conditions, (inner) => partial(env, inner)),
+        Array.map(conditions, (inner) => partial(env, inner)),
         (acc, next) => ({
           t: disjunction([acc.t, conjunction([acc.f, next.t])]),
           f: conjunction([acc.f, next.f]),
@@ -756,7 +776,7 @@ const partial = (env: Env, condition: Condition.Condition): Partial => {
       ),
     Not: ({ condition: inner }): Partial => {
       const result = partial(env, inner);
-      return P.isTagged(result, "Ok")
+      return Predicate.isTagged(result, "Ok")
         ? decided({ t: result.outcomes.f, f: result.outcomes.t, e: result.outcomes.e })
         : result;
     },
@@ -777,9 +797,9 @@ const partial = (env: Env, condition: Condition.Condition): Partial => {
     In: () => unsupported("entity-hierarchy `in` over a row value"),
     Has: ({ of, path }): Partial => {
       const [head, ...rest] = path;
-      if (of === "context") return constant(Arr.isReadonlyArrayEmpty(rest));
+      if (of === "context") return constant(Array.isReadonlyArrayEmpty(rest));
       const kind = head === undefined ? undefined : env.binding.attributes[head];
-      return kind === undefined || head === undefined || Arr.isReadonlyArrayNonEmpty(rest)
+      return kind === undefined || head === undefined || Array.isReadonlyArrayNonEmpty(rest)
         ? unsupported(`resource.${path.join(".")} is not a bound attribute`)
         : decided({ t: present(head), f: isNull(head), e: false });
     },
@@ -820,11 +840,11 @@ const policyOutcomes = (env: Env, policy: Policy.DeclarativePolicy): Partial => 
   }
   if (policy.when === undefined) return constant(true);
   const outcomes = partial(env, policy.when);
-  return P.isTagged(outcomes, "Ok")
+  return Predicate.isTagged(outcomes, "Ok")
     ? outcomes
     : {
         _tag: "Unsupported",
-        reasons: Arr.map(outcomes.reasons, (reason) => `policy ${policy.id}: ${reason}`),
+        reasons: Array.map(outcomes.reasons, (reason) => `policy ${policy.id}: ${reason}`),
       };
 };
 
@@ -863,27 +883,29 @@ export const compile = (
     }),
     slice: request.slice ?? Entity.emptySlice,
   };
-  const evaluated = Arr.map(policies, (policy) => ({
+  const evaluated = Array.map(policies, (policy) => ({
     policy,
     outcome: policyOutcomes(env, policy),
   }));
-  const reasons = Arr.flatMap(evaluated, ({ outcome }) =>
-    P.isTagged(outcome, "Unsupported") ? outcome.reasons : [],
+  const reasons = Array.flatMap(evaluated, ({ outcome }) =>
+    Predicate.isTagged(outcome, "Unsupported") ? outcome.reasons : [],
   );
-  if (Arr.isReadonlyArrayNonEmpty(reasons)) return { _tag: "Inexact", reasons };
-  const ok = Arr.flatMap(evaluated, ({ policy, outcome }) =>
-    P.isTagged(outcome, "Ok") ? [{ effect: policy.effect, outcomes: outcome.outcomes }] : [],
+  if (Array.isReadonlyArrayNonEmpty(reasons)) return { _tag: "Inexact", reasons };
+  const ok = Array.flatMap(evaluated, ({ policy, outcome }) =>
+    Predicate.isTagged(outcome, "Ok")
+      ? [{ effect: policy.effect, outcomes: outcome.outcomes }]
+      : [],
   );
   // A matched permit grants; a matched or errored forbid denies, and wins.
   const permitted = disjunction(
-    Arr.map(
-      Arr.filter(ok, ({ effect }) => effect === "permit"),
+    Array.map(
+      Array.filter(ok, ({ effect }) => effect === "permit"),
       ({ outcomes }) => outcomes.t,
     ),
   );
   const forbidden = disjunction(
-    Arr.map(
-      Arr.filter(ok, ({ effect }) => effect === "forbid"),
+    Array.map(
+      Array.filter(ok, ({ effect }) => effect === "forbid"),
       ({ outcomes }) => disjunction([outcomes.t, outcomes.e]),
     ),
   );
@@ -911,7 +933,7 @@ export type Row = Readonly<
 >;
 
 const holds = (
-  predicate: Predicate,
+  predicate: ScopePredicate,
   row: Row,
   inSet: (set: string, value: string | number | boolean) => boolean,
 ): boolean =>
@@ -924,7 +946,7 @@ const holds = (
     ArrayOp: ({ op, attribute, values }) => {
       const actual = row[attribute];
       if (!isRowArray(actual)) return false;
-      const wanted = Arr.map(values, (scalar) => scalar.value);
+      const wanted = Array.map(values, (scalar) => scalar.value);
       return op === "containsAll"
         ? wanted.every((value) => actual.includes(value))
         : op === "containsAny"
@@ -933,7 +955,7 @@ const holds = (
     },
     Compare: ({ op, attribute, value }) => {
       const actual = row[attribute];
-      if (!P.isNumber(actual) || !P.isNumber(value.value)) return false;
+      if (!Predicate.isNumber(actual) || !Predicate.isNumber(value.value)) return false;
       return op === "lt"
         ? actual < value.value
         : op === "lte"
@@ -977,10 +999,12 @@ export const matches = (
  * @category evaluation
  */
 export const withoutSets = (scope: ReadScope, isAvailable: (set: string) => boolean): ReadScope => {
-  const narrow = (predicate: Predicate, positive: boolean): Expr =>
+  const narrow = (predicate: ScopePredicate, positive: boolean): Expr =>
     Match.valueTags(predicate, {
-      And: ({ predicates }) => conjunction(Arr.map(predicates, (inner) => narrow(inner, positive))),
-      Or: ({ predicates }) => disjunction(Arr.map(predicates, (inner) => narrow(inner, positive))),
+      And: ({ predicates }) =>
+        conjunction(Array.map(predicates, (inner) => narrow(inner, positive))),
+      Or: ({ predicates }) =>
+        disjunction(Array.map(predicates, (inner) => narrow(inner, positive))),
       Not: ({ predicate: inner }) => negation(narrow(inner, !positive)),
       Eq: (atom): Expr => atom,
       Compare: (atom): Expr => atom,
@@ -988,5 +1012,5 @@ export const withoutSets = (scope: ReadScope, isAvailable: (set: string) => bool
       ArrayOp: (atom): Expr => atom,
       InSet: (atom): Expr => (isAvailable(atom.set) ? atom : !positive),
     });
-  return P.isTagged(scope, "Filter") ? toScope(narrow(scope.predicate, true)) : scope;
+  return Predicate.isTagged(scope, "Filter") ? toScope(narrow(scope.predicate, true)) : scope;
 };

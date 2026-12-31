@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import { assert, beforeAll, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -81,7 +81,7 @@ const browserBehindProxy = (
     baseUrl: FIXTURE_ORIGIN,
     fetch: (input, init) => {
       const request = new Request(input, init);
-      R.toEntries(headers).forEach(([name, value]) => request.headers.set(name, value));
+      Record.toEntries(headers).forEach(([name, value]) => request.headers.set(name, value));
       return jar(request);
     },
   });

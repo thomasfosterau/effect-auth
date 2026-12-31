@@ -3,7 +3,7 @@
  * configured transmitters, pushed (RFC 8935) or polled (RFC 8936), and acts on
  * the local user each one names.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -14,8 +14,8 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -321,15 +321,15 @@ const decodeClaims = Schema.decodeUnknownEffect(Event.SetClaims);
 
 const encodeCanonical = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
-const isJsonObject = (json: Schema.Json): json is Types.JsonObject => P.isObject(json);
+const isJsonObject = (json: Schema.Json): json is Types.JsonObject => Predicate.isObject(json);
 
 /** A JSON value with every object's keys in one order. */
 const canonical = (value: Schema.Json): Schema.Json => {
-  if (Array.isArray(value)) return Arr.map(value, canonical);
+  if (globalThis.Array.isArray(value)) return Array.map(value, canonical);
   if (!isJsonObject(value)) return value;
-  return R.fromEntries(
-    Arr.sort(
-      R.toEntries(value),
+  return Record.fromEntries(
+    Array.sort(
+      Record.toEntries(value),
       Order.mapInput(Order.String, ([key]: readonly [string, Schema.Json]) => key),
     ).map(([key, member]) => [key, canonical(member)]),
   );
@@ -342,7 +342,7 @@ const PollResponse = Schema.Struct({
 const decodePollResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(PollResponse));
 
 const toArray = (value: string | ReadonlyArray<string>): ReadonlyArray<string> =>
-  P.isString(value) ? [value] : value;
+  Predicate.isString(value) ? [value] : value;
 
 /** The ban reason `account-disabled` writes, so `account-enabled` lifts that ban and no other. */
 const banReasonFor = (issuer: string): string => `shared-signals:${issuer}`;
@@ -365,10 +365,10 @@ const holdsBanBy = (user: Types.User, issuer: string): boolean =>
 
 /** When the event behind a transmitter's ban happened; one made before that was recorded has none. */
 const banEventAt = (user: Types.User): Option.Option<number> =>
-  Option.liftPredicate(user.attributes[BAN_EVENT_AT], P.isNumber);
+  Option.liftPredicate(user.attributes[BAN_EVENT_AT], Predicate.isNumber);
 
 const isSetType = (typ?: Schema.Json): boolean =>
-  P.isString(typ) &&
+  Predicate.isString(typ) &&
   (typ.toLowerCase() === Event.SET_TYPE || typ.toLowerCase() === Event.SET_CONTENT_TYPE);
 
 /** A trusted transmitter with what verifying its SETs needs. */
@@ -406,8 +406,8 @@ const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const issuers = Arr.map(config.transmitters, (transmitter) => transmitter.issuer);
-    if (Arr.isReadonlyArrayEmpty(issuers) || Arr.dedupe(issuers).length !== issuers.length) {
+    const issuers = Array.map(config.transmitters, (transmitter) => transmitter.issuer);
+    if (Array.isReadonlyArrayEmpty(issuers) || Array.dedupe(issuers).length !== issuers.length) {
       return yield* Effect.die(
         new SsfConfigError({
           message: "SsfReceiverConfig.transmitters must name at least one issuer, each once",
@@ -474,8 +474,8 @@ const make = (
               concurrency: 1,
             }),
             (found) =>
-              Arr.filter(
-                Arr.map(Arr.getSomes(found), (account) => account.userId),
+              Array.filter(
+                Array.map(Array.getSomes(found), (account) => account.userId),
                 (userId) => userId !== "",
               ),
           ),
@@ -489,8 +489,8 @@ const make = (
         onNone: () => Effect.succeed([]),
         onSome: (store) =>
           Effect.map(store.list, (providers) =>
-            Arr.map(
-              Arr.filter(
+            Array.map(
+              Array.filter(
                 providers,
                 (provider) => provider.protocol === "oidc" && provider.issuer === issuer,
               ),
@@ -502,7 +502,7 @@ const make = (
     const subjectScope = (trust: SsfTransmitterTrust): SubjectScope => {
       const subjectIssuers = trust.subjectIssuers ?? [trust.issuer];
       const domains = Option.map(Option.fromUndefinedOr(trust.emailDomains), (allowed) =>
-        Arr.map(allowed, normalizeDomain),
+        Array.map(allowed, normalizeDomain),
       );
       const bySubject = (issuer: string, subject: string) =>
         Effect.flatMap(
@@ -515,9 +515,9 @@ const make = (
         identifiers,
         emailPolicy,
         acceptsEmail: (email) =>
-          Option.isNone(domains) || Arr.contains(domains.value, emailDomain(email)),
+          Option.isNone(domains) || Array.contains(domains.value, emailDomain(email)),
         byIssuerSubject: (issuer, subject) =>
-          Arr.contains(subjectIssuers, issuer) ? bySubject(issuer, subject) : Effect.succeed([]),
+          Array.contains(subjectIssuers, issuer) ? bySubject(issuer, subject) : Effect.succeed([]),
         byOpaqueId: (id) => bySubject(trust.issuer, id),
       };
     };
@@ -548,9 +548,9 @@ const make = (
       }
       const kid = header["kid"];
       const key = yield* transmitter.keys.key((keys) => {
-        const suitable = Arr.filter(keys, (jwk) => jwkSuitsAlgorithm(algorithm, jwk));
-        if (kid !== undefined) return Arr.findFirst(suitable, (jwk) => jwk["kid"] === kid);
-        return suitable.length === 1 ? Arr.head(suitable) : Option.none();
+        const suitable = Array.filter(keys, (jwk) => jwkSuitsAlgorithm(algorithm, jwk));
+        if (kid !== undefined) return Array.findFirst(suitable, (jwk) => jwk["kid"] === kid);
+        return suitable.length === 1 ? Array.head(suitable) : Option.none();
       });
       if (Option.isNone(key)) {
         return yield* refuse("invalid_key", "No key of the transmitter's matches the SET");
@@ -584,7 +584,7 @@ const make = (
         ),
       );
       const audiences = toArray(transmitter.trust.audience);
-      if (!Arr.some(toArray(claims.aud), (aud) => Arr.contains(audiences, aud))) {
+      if (!Array.some(toArray(claims.aud), (aud) => Array.contains(audiences, aud))) {
         return yield* refuse("invalid_audience", "The SET is for another audience");
       }
       const issuedAtMs = claims.iat * 1000;
@@ -595,8 +595,8 @@ const make = (
       if (issuedAtMs < now - maxAgeMs) {
         return yield* refuse("invalid_request", "The SET is too old");
       }
-      const [entry, ...others] = R.toEntries(claims.events);
-      if (entry === undefined || Arr.isReadonlyArrayNonEmpty(others)) {
+      const [entry, ...others] = Record.toEntries(claims.events);
+      if (entry === undefined || Array.isReadonlyArrayNonEmpty(others)) {
         return yield* refuse("invalid_request", "A SET must carry exactly one event");
       }
       const [eventType, payload] = entry;
@@ -605,6 +605,7 @@ const make = (
           refuse("invalid_request", `The ${eventType} event is malformed`, cause),
         ),
       );
+
       return {
         context: { issuer: claims.iss, jti: claims.jti, subject: claims.sub_id },
         eventType,
@@ -661,13 +662,13 @@ const make = (
         Match.tagsExhaustive({
           [Event.EventType.CaepSessionRevoked]: (revoked) => {
             const action = config.onSessionRevoked ?? "revoke-sessions";
-            return P.isFunction(action)
+            return Predicate.isFunction(action)
               ? action(revoked, user, context)
               : revokeNamedSession(user, context.subject);
           },
           [Event.EventType.RiscAccountDisabled]: (disabled) => {
             const action = config.onAccountDisabled ?? "revoke-sessions";
-            if (P.isFunction(action)) return action(disabled, user, context);
+            if (Predicate.isFunction(action)) return action(disabled, user, context);
             return action === "ban"
               ? ban(user, context.issuer, occurredAt(disabled, issuedAtMs))
               : revokeEverySession(user);
@@ -693,7 +694,7 @@ const make = (
       context: SsfEventContext,
     ): Effect.Effect<void, Errors.AuthError> => {
       const action = config.onCredentialCompromise ?? "revoke-sessions";
-      return P.isFunction(action) ? action(event, user, context) : revokeEverySession(user);
+      return Predicate.isFunction(action) ? action(event, user, context) : revokeEverySession(user);
     };
 
     const applyToSubject = Effect.fnUntraced(function* (
@@ -708,8 +709,8 @@ const make = (
       const ids = Option.isSome(named)
         ? yield* subjectUsers(transmitter.subjects, named.value)
         : [];
-      const found = Arr.getSomes(yield* Effect.forEach(ids, users.get, { concurrency: 1 }));
-      if (Arr.isReadonlyArrayEmpty(found)) {
+      const found = Array.getSomes(yield* Effect.forEach(ids, users.get, { concurrency: 1 }));
+      if (Array.isReadonlyArrayEmpty(found)) {
         return yield* ignored(set, "no user here is its subject");
       }
       return yield* Effect.forEach(
@@ -728,7 +729,7 @@ const make = (
     ): Effect.Effect<void, SsfError | Errors.AuthError> => {
       if (Option.isNone(set.event)) return ignored(set, "unknown event type");
       const event = set.event.value;
-      if (P.isTagged(event, Event.EventType.SsfVerification)) {
+      if (Predicate.isTagged(event, Event.EventType.SsfVerification)) {
         return config.onVerification === undefined
           ? Effect.void
           : Effect.flatMap(config.onVerification(event, set.context), (accepted) =>
@@ -737,7 +738,7 @@ const make = (
                 : Effect.fail(refuse("invalid_state", "The verification state is not ours")),
             );
       }
-      if (P.isTagged(event, Event.EventType.SsfStreamUpdated)) {
+      if (Predicate.isTagged(event, Event.EventType.SsfStreamUpdated)) {
         return Effect.logWarning(
           `[effect-auth] shared signals transmitter set the stream to ${event.status}`,
         ).pipe(Effect.annotateLogs({ issuer: set.context.issuer }));
@@ -751,7 +752,7 @@ const make = (
       authenticated: (transmitter: Transmitter) => Effect.Effect<boolean>,
     ) {
       const [headerSegment, payloadSegment, signatureSegment, ...rest] = set.split(".");
-      if (signatureSegment === undefined || Arr.isReadonlyArrayNonEmpty(rest)) {
+      if (signatureSegment === undefined || Array.isReadonlyArrayNonEmpty(rest)) {
         return yield* refuse("invalid_request", "The body is not a compact JWS");
       }
       const parts = yield* Effect.all(
@@ -763,7 +764,9 @@ const make = (
         ),
       );
       const issuer = parts.payload["iss"];
-      const transmitter = P.isString(issuer) ? HashMap.get(transmitters, issuer) : Option.none();
+      const transmitter = Predicate.isString(issuer)
+        ? HashMap.get(transmitters, issuer)
+        : Option.none();
       if (Option.isNone(transmitter)) {
         return yield* refuse("invalid_issuer", "The SET's issuer is not a trusted transmitter");
       }
@@ -805,6 +808,7 @@ const make = (
         yield* OutboundHttp.logUpstreamFailure("Shared Signals poll failed", response);
         return yield* pollFailed();
       }
+
       return response.body;
     });
 
@@ -833,7 +837,7 @@ const make = (
         });
         const batch = yield* decodePollResponse(answer).pipe(Effect.mapError(pollFailed));
         const outcomes = yield* Effect.forEach(
-          R.toEntries(batch.sets),
+          Record.toEntries(batch.sets),
           ([jti, set]) =>
             Effect.map(
               Effect.result(process(set, () => Effect.succeed(true))),
@@ -841,9 +845,9 @@ const make = (
             ),
           { concurrency: 1 },
         );
-        const accepted = Arr.filter(outcomes, ([, result]) => Result.isSuccess(result));
-        const refused = Arr.filterMap(outcomes, ([jti, result]) =>
-          Result.isFailure(result) && P.isTagged(result.failure, "SsfError")
+        const accepted = Array.filter(outcomes, ([, result]) => Result.isSuccess(result));
+        const refused = Array.filterMap(outcomes, ([jti, result]) =>
+          Result.isFailure(result) && Predicate.isTagged(result.failure, "SsfError")
             ? Result.succeed([
                 jti,
                 { err: result.failure.code, description: result.failure.message },
@@ -853,7 +857,7 @@ const make = (
         yield* Effect.forEach(
           outcomes,
           ([, result]) =>
-            Result.isFailure(result) && P.isTagged(result.failure, "AuthError")
+            Result.isFailure(result) && Predicate.isTagged(result.failure, "AuthError")
               ? Effect.logError("[effect-auth] applying a polled SET failed", result.failure)
               : Effect.void,
           { concurrency: 1, discard: true },
@@ -862,10 +866,11 @@ const make = (
           yield* pollRequest(poll.value, {
             maxEvents: 0,
             returnImmediately: true,
-            ack: Arr.map(accepted, ([jti]) => jti),
-            setErrs: R.fromEntries(refused),
+            ack: Array.map(accepted, ([jti]) => jti),
+            setErrs: Record.fromEntries(refused),
           });
         }
+
         return {
           accepted: accepted.length,
           refused: refused.length,

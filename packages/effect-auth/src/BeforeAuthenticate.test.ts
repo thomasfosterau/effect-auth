@@ -12,7 +12,7 @@
 import { assert, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -117,6 +117,7 @@ const services = (
 const signUpAda = Effect.fn("signUpAda")(function* () {
   const usernames = yield* UsernameService;
   const { user } = yield* usernames.signUp({ username, email, password });
+
   return user;
 });
 
@@ -140,6 +141,7 @@ describe("beforeAuthenticate on username sign-in", () => {
         const wrong = yield* Effect.forEach([1, 2, 3], () => signInByUsername("wrong password"), {
           concurrency: 1,
         });
+
         // Locked: even the right password is refused now.
         return [...wrong, yield* signInByUsername(password)];
       }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 }))));
@@ -171,7 +173,7 @@ describe("beforeAuthenticate on username sign-in", () => {
       const outcomes = yield* Effect.gen(function* () {
         yield* signUpAda();
         return yield* Effect.forEach(
-          Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
+          globalThis.Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
           () => signInByUsername("wrong password"),
           { concurrency: 1 },
         );
@@ -222,6 +224,7 @@ describe("lockout clears only when a session is issued", () => {
     const user = yield* signUpAda();
     const multiFactor = yield* MultiFactorService;
     const { secret } = yield* multiFactor.enable(user.id, password);
+
     return secret;
   });
 
@@ -229,6 +232,7 @@ describe("lockout clears only when a session is issued", () => {
   const challenge = Effect.fn("challenge")(function* () {
     const emailPassword = yield* EmailPasswordService;
     const result = yield* emailPassword.signIn({ email, password });
+
     assert(result.secondFactor !== undefined, "a second factor is required");
     assert(result.session === undefined, "no session before the second factor");
     return result.secondFactor.token;
@@ -265,14 +269,15 @@ describe("lockout clears only when a session is issued", () => {
           // Each challenge would allow five wrong codes; the user's own count
           // runs across challenges and stops the third.
           const first = yield* challenge();
-          const a = yield* wrong(first);
-          const b = yield* wrong(first);
+          const firstWrongText = yield* wrong(first);
+          const secondWrongText = yield* wrong(first);
           const second = yield* challenge();
-          const c = yield* wrong(second);
+          const thirdWrongText = yield* wrong(second);
           const locked = yield* multiFactor
             .verifyTotp(second, yield* generateTotp(secret))
             .pipe(Effect.match({ onSuccess: () => "ok", onFailure: (error) => error._tag }));
-          return [a, b, c, locked];
+
+          return [firstWrongText, secondWrongText, thirdWrongText, locked];
         }).pipe(Effect.provide(services(lockout({ maxAttempts: 10, maxSecondFactorAttempts: 3 }))));
         expect(outcomes).toEqual([
           "MultiFactorError",
@@ -302,6 +307,7 @@ describe("lockout clears only when a session is issued", () => {
         const late = yield* Effect.forEach([1, 2], () => attempt(second, "not-a-code"), {
           concurrency: 1,
         });
+
         return [...early, ...late, yield* attempt(second, yield* generateTotp(secret))];
       }).pipe(
         Effect.provide(
@@ -310,7 +316,7 @@ describe("lockout clears only when a session is issued", () => {
           }),
         ),
       );
-      expect(outcomes).toEqual([...Arr.makeBy(5, () => "MultiFactorError"), "RateLimitError"]);
+      expect(outcomes).toEqual([...Array.makeBy(5, () => "MultiFactorError"), "RateLimitError"]);
     }),
   );
 
@@ -328,6 +334,7 @@ describe("lockout clears only when a session is issued", () => {
         // two more sign-ins stay under the limit of four.
         yield* challenge();
         yield* challenge();
+
         return session.userId;
       }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 }))));
       expect(outcome).not.toBe("");
@@ -414,7 +421,7 @@ const outcome = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effec
 /** Lock Ada's account with wrong passwords, and check the lock holds. */
 const lockAda = Effect.fn("lockAda")(function* (maxAttempts: number) {
   yield* Effect.forEach(
-    Array.from({ length: maxAttempts }),
+    globalThis.Array.from({ length: maxAttempts }),
     () => signInByUsername("wrong password"),
     { concurrency: 1 },
   );
@@ -457,6 +464,7 @@ describe("magic link and one-time codes under an account lock", () => {
         const ada = yield* signUpAda();
         yield* lockAda(3);
         const { session } = yield* recover;
+
         // The session the owner earned clears the lock.
         return { ada, session, lock: yield* lockoutRecord(ada.id) };
       }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 })))),
@@ -475,6 +483,7 @@ describe("magic link and one-time codes under an account lock", () => {
         yield* lockAda(3);
         yield* phoneOtp.send(phoneNumber, "sign-in");
         const { session } = yield* phoneOtp.signIn(phoneNumber, latest(phoneNumber));
+
         return { ada, session };
       }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }))));
       expect(result.session?.userId).toBe(result.ada.id);
@@ -497,9 +506,11 @@ describe("magic link and one-time codes under an account lock", () => {
               (guess) => outcome(emailOtp.signIn(email, guess)),
               { concurrency: 1 },
             );
+
             return { sent, guesses };
           });
           const rounds = yield* Effect.forEach([1, 2, 3], () => round(), { concurrency: 1 });
+
           return { rounds, password: yield* signInByUsername(password) };
         }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }), { base: Hooks.Default })));
         const refused = "EmailOtpError";
@@ -538,6 +549,7 @@ describe("magic link and one-time codes under an account lock", () => {
           (token) => outcome(magicLink.verify(token)),
           { concurrency: 1 },
         );
+
         return { guesses, tokens };
       }).pipe(
         Effect.provide(
@@ -675,7 +687,7 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
       const answers = yield* Effect.gen(function* () {
         const magicLink = yield* MagicLinkService;
         return yield* Effect.forEach(
-          Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
+          globalThis.Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
           () => outcome(magicLink.verify("guess")),
           { concurrency: 1 },
         );
@@ -717,6 +729,7 @@ describe("an impersonation leaves the target's lockout standing", () => {
           lastActivityAt: now,
           attributes: {},
         });
+
         return {
           impersonatedBy: session.attributes["impersonatedBy"],
           lock: yield* lockoutRecord(ada.id),
@@ -762,6 +775,7 @@ describe("afterAuthenticationFailure reports every failed attempt", () => {
             emailPassword.signIn({ email, password: "wrong password", captchaToken: "token" }),
           );
           yield* emailPassword.signIn({ email, password });
+
           return user.id;
         }).pipe(Effect.provide(services(withSpy(seen))));
         // The successful sign-in reports nothing.
@@ -842,6 +856,7 @@ describe("afterAuthenticationFailure reports every failed attempt", () => {
         assert(secondFactor !== undefined, "a second factor is required");
         yield* Effect.flip(multiFactor.verifyTotp(secondFactor.token, "000000x"));
         yield* Effect.flip(multiFactor.verifyTotp("no-such-challenge", "123456"));
+
         return user.id;
       }).pipe(Effect.provide(services(withSpy(seen))));
       expect(seen).toEqual([

@@ -37,10 +37,10 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
 import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "./Authorizer.ts";
@@ -268,7 +268,7 @@ const decodeJwks = Schema.decodeUnknownEffect(Jwks);
 const dateOf = (seconds: number): DateTime.Utc => DateTime.makeUnsafe(seconds * 1000);
 
 const findKey = (keys: ReadonlyArray<Types.JsonObject>, kid: string) =>
-  Arr.findFirst(keys, (key) => key["kid"] === kid);
+  Array.findFirst(keys, (key) => key["kid"] === kid);
 
 const missingKey = () => fail("key", "No Cloudflare Access key matches the token's kid");
 
@@ -279,7 +279,10 @@ const readSource = (source: CredentialSource) => (from: CloudflareAccessSource) 
   from === "header" ? source.header(ACCESS_JWT_HEADER) : source.cookie(ACCESS_JWT_COOKIE);
 
 const optionalString = (claims: Types.JsonObject, name: string): Option.Option<string> =>
-  Option.filter(R.get(claims, name), (value): value is string => P.isString(value) && value !== "");
+  Option.filter(
+    Record.get(claims, name),
+    (value): value is string => Predicate.isString(value) && value !== "",
+  );
 
 /** The identity in a verified payload, or `None` when it names neither a user nor a service token. */
 const identityOf = (
@@ -293,7 +296,7 @@ const identityOf = (
     country: Option.getOrUndefined(optionalString(claims, "country")),
     identityNonce: Option.getOrUndefined(optionalString(claims, "identity_nonce")),
     issuedAt: Option.getOrUndefined(
-      Option.map(Option.filter(R.get(claims, "iat"), P.isNumber), dateOf),
+      Option.map(Option.filter(Record.get(claims, "iat"), Predicate.isNumber), dateOf),
     ),
     expiresAt: dateOf(exp),
     claims,
@@ -324,15 +327,19 @@ const claimFailure = (
 ): Option.Option<CloudflareAccessError> => {
   if (payload["iss"] !== issuer) return Option.some(fail("issuer", "Access token issuer mismatch"));
   const aud = payload["aud"];
-  const tokenAudiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
-  if (!tokenAudiences.some((a) => P.isString(a) && audiences.includes(a))) {
+  const tokenAudiences = Predicate.isString(aud) ? [aud] : globalThis.Array.isArray(aud) ? aud : [];
+  if (
+    !tokenAudiences.some(
+      (tokenAudience) => Predicate.isString(tokenAudience) && audiences.includes(tokenAudience),
+    )
+  ) {
     return Option.some(fail("audience", "Access token audience mismatch"));
   }
   const exp = payload["exp"];
-  if (!P.isNumber(exp)) return Option.some(fail("claims", "Access token has no exp"));
+  if (!Predicate.isNumber(exp)) return Option.some(fail("claims", "Access token has no exp"));
   if (now - toleranceMs >= exp * 1000) return Option.some(fail("expired", "Access token expired"));
   const nbf = payload["nbf"];
-  if (nbf !== undefined && (!P.isNumber(nbf) || now + toleranceMs < nbf * 1000)) {
+  if (nbf !== undefined && (!Predicate.isNumber(nbf) || now + toleranceMs < nbf * 1000)) {
     return Option.some(fail("not-yet-valid", "Access token is not valid yet"));
   }
   return Option.none();
@@ -361,14 +368,17 @@ export const make = (
       );
     }
     const issuer = issuerOption.value;
-    const audiences: ReadonlyArray<string> = P.isString(config.audience)
+    const audiences: ReadonlyArray<string> = Predicate.isString(config.audience)
       ? [config.audience]
       : config.audience;
-    if (!Arr.isReadonlyArrayNonEmpty(audiences) || audiences.some((a) => a.trim() === "")) {
+    if (
+      !Array.isReadonlyArrayNonEmpty(audiences) ||
+      audiences.some((audience) => audience.trim() === "")
+    ) {
       return yield* fail("config", "Cloudflare Access audience must be one or more AUD tags");
     }
     const sources = config.sources ?? ["header"];
-    if (!Arr.isReadonlyArrayNonEmpty(sources)) {
+    if (!Array.isReadonlyArrayNonEmpty(sources)) {
       return yield* fail("config", "Cloudflare Access sources must name at least one source");
     }
     const certsUrl = config.certsUrl ?? `${issuer}/cdn-cgi/access/certs`;
@@ -443,7 +453,7 @@ export const make = (
         headerSeg === undefined ||
         payloadSeg === undefined ||
         signatureSeg === undefined ||
-        Arr.isReadonlyArrayNonEmpty(rest)
+        Array.isReadonlyArrayNonEmpty(rest)
       ) {
         return yield* fail("malformed", "Malformed Access token");
       }
@@ -462,7 +472,7 @@ export const make = (
         );
       }
       const kid = header["kid"];
-      if (!P.isString(kid) || kid === "") {
+      if (!Predicate.isString(kid) || kid === "") {
         return yield* fail("key", "Access token has no kid");
       }
       const jwk = yield* keyFor(kid);
@@ -484,16 +494,17 @@ export const make = (
 
       // `claimFailure` has checked that `exp` is a number.
       const exp = payload["exp"];
-      const identity = P.isNumber(exp) ? identityOf(payload, exp) : Option.none();
+      const identity = Predicate.isNumber(exp) ? identityOf(payload, exp) : Option.none();
       if (Option.isNone(identity)) {
         return yield* fail("claims", "Access token names neither a user nor a service token");
       }
+
       return identity.value;
     });
 
     const tokenIn = (source: CredentialSource): Option.Option<string> =>
       Option.map(
-        Arr.findFirst(sources, (from) => Option.filter(readSource(source)(from), nonBlank)),
+        Array.findFirst(sources, (from) => Option.filter(readSource(source)(from), nonBlank)),
         (token) => token.trim(),
       );
 
@@ -537,6 +548,7 @@ export const findUser = (
     if (Option.isNone(identifier) || !identifier.value.verified) return Option.none();
     const user = yield* users.get(identifier.value.userId);
     if (Option.isNone(user) || !(yield* isInGoodStanding(user.value))) return Option.none();
+
     return user;
   });
 

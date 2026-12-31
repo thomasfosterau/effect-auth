@@ -3,7 +3,7 @@
  * address: one email identifier per user, its id the user's id.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -78,7 +78,7 @@ const toIdentifier = (row: UserRow): Option.Option<Auth.Identifier.Identifier> =
   }));
 
 const firstIdentifier = (rows: ReadonlyArray<unknown>) =>
-  Option.flatMap(Arr.head(asRows(rows)), toIdentifier);
+  Option.flatMap(Array.head(asRows(rows)), toIdentifier);
 
 /** The single-table `IdentifierStore` over `users`. */
 export const make = (
@@ -105,7 +105,7 @@ export const make = (
     const readUser = (userId: string, label: string) =>
       query(label, (db) =>
         db.select(selection).from(table).where(eq(column.id, userId)).limit(1).primary().asEffect(),
-      ).pipe(Effect.map((rows) => Arr.head(asRows(rows))));
+      ).pipe(Effect.map((rows) => Array.head(asRows(rows))));
 
     const clearEmail = (userId: string, label: string) =>
       query(label, (db) =>
@@ -150,7 +150,7 @@ export const make = (
               .from(table)
               .where(and(eq(column.id, userId), isNotNull(column.email))),
           ).asEffect(),
-        ).pipe(Effect.map((rows) => Arr.getSomes(asRows(rows).map(toIdentifier)))),
+        ).pipe(Effect.map((rows) => Array.getSomes(asRows(rows).map(toIdentifier)))),
 
       create: (identifier) => {
         if (identifier.type !== "email") {
@@ -194,6 +194,7 @@ export const make = (
               message: "the user's email changed while it was being claimed",
             });
           }
+
           return claimed.value;
         });
       },

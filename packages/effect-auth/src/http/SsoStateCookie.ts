@@ -5,7 +5,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { constantTimeHashEqual } from "../TokenHash.ts";
 import type { ResolvedCookieConfig } from "./CookieConfig.ts";
@@ -38,7 +38,10 @@ export const readSsoStateCookie = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
 ): Option.Option<string> =>
-  Option.filter(Option.fromUndefinedOr(request.cookies[ssoStateCookieName(cfg)]), Str.isNonEmpty);
+  Option.filter(
+    Option.fromUndefinedOr(request.cookies[ssoStateCookieName(cfg)]),
+    String.isNonEmpty,
+  );
 
 /** Whether the pre-login cookie names exactly `state`, compared in constant time. */
 export const ssoStateMatches = (

@@ -15,9 +15,9 @@ import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { assert, describe, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -122,26 +122,26 @@ describe("identifiers", () => {
         yield* Effect.promise(() => client.signUp({ email: "ids@client.test", password: PW })),
       );
 
-      expect((yield* Effect.promise(() => client.identifiers.list())).map((i) => i.type)).toEqual([
-        "email",
-      ]);
+      expect(
+        (yield* Effect.promise(() => client.identifiers.list())).map((item) => item.type),
+      ).toEqual(["email"]);
 
       // A username handle is registered by the app, not over HTTP.
       server.registerUsername(user.id, "ids-user");
       const both = yield* Effect.promise(() => client.identifiers.list());
       expect(
-        Arr.sort(
-          both.map((i) => i.value),
+        Array.sort(
+          both.map((item) => item.value),
           Order.String,
         ),
       ).toEqual(["ids-user", "ids@client.test"]);
 
-      const username = both.find((i) => i.type === "username");
+      const username = both.find((item) => item.type === "username");
       assert(username !== undefined, "the username identifier is listed");
       yield* Effect.promise(() => client.identifiers.delete(username.id));
-      expect((yield* Effect.promise(() => client.identifiers.list())).map((i) => i.type)).toEqual([
-        "email",
-      ]);
+      expect(
+        (yield* Effect.promise(() => client.identifiers.list())).map((item) => item.type),
+      ).toEqual(["email"]);
     }),
   );
 
@@ -281,7 +281,7 @@ describe("captcha tokens on the sends", () => {
           },
         },
       ]);
-      expect(Arr.dedupe(calls.map((call) => `${call.method} ${call.path}`))).toEqual([
+      expect(Array.dedupe(calls.map((call) => `${call.method} ${call.path}`))).toEqual([
         "POST /otp-challenges",
       ]);
     }),
@@ -309,7 +309,9 @@ describe("device authorization", () => {
       };
 
       // Polling before the user decides answers 400 authorization_pending.
-      const pending = yield* Effect.promise(() => device.device.token(poll).catch((e) => e));
+      const pending = yield* Effect.promise(() =>
+        device.device.token(poll).catch((entry) => entry),
+      );
       assert.instanceOf(pending, AuthClientError);
       expect(pending.status).toBe(400);
       expect(pending.message).toBe("authorization_pending");
@@ -358,10 +360,10 @@ describe("multi-session", () => {
 
       const list = yield* Effect.promise(() => client.multiSession.list());
       expect(
-        Arr.sort(
-          Arr.filter(
+        Array.sort(
+          Array.filter(
             list.map((entry) => entry.user.email),
-            P.isString,
+            Predicate.isString,
           ),
           Order.String,
         ),
@@ -578,12 +580,12 @@ describe("organizations", () => {
         owner.organization.create({ name: "Acme", slug: "acme" }),
       );
       expect(org.slug).toBe("acme");
-      expect((yield* Effect.promise(() => owner.organization.list())).map((o) => o.id)).toEqual([
-        org.id,
-      ]);
+      expect(
+        (yield* Effect.promise(() => owner.organization.list())).map((options) => options.id),
+      ).toEqual([org.id]);
 
       const full = yield* Effect.promise(() => owner.organization.get(org.id));
-      expect(full.members.map((m) => m.role)).toEqual(["owner"]);
+      expect(full.members.map((match) => match.role)).toEqual(["owner"]);
 
       expect(
         (yield* Effect.promise(() => owner.organization.update(org.id, { name: "Acme Inc" }))).name,
@@ -598,7 +600,9 @@ describe("organizations", () => {
       );
       expect(invitation.status).toBe("pending");
       expect(
-        (yield* Effect.promise(() => owner.organization.listInvitations(org.id))).map((i) => i.id),
+        (yield* Effect.promise(() => owner.organization.listInvitations(org.id))).map(
+          (item) => item.id,
+        ),
       ).toEqual([invitation.id]);
 
       const [sent] = server.sentInvitations;
@@ -670,7 +674,9 @@ describe("organizations", () => {
       );
       expect(team.organizationId).toBe(org.id);
       expect(
-        (yield* Effect.promise(() => teammate.organization.listTeams(org.id))).map((t) => t.id),
+        (yield* Effect.promise(() => teammate.organization.listTeams(org.id))).map(
+          (target) => target.id,
+        ),
       ).toEqual([team.id]);
 
       const teamMember = yield* Effect.promise(() =>
@@ -680,11 +686,13 @@ describe("organizations", () => {
       );
       expect(teamMember).toMatchObject({ teamId: team.id, userId: signedInUser(mate).id });
       expect(
-        (yield* Effect.promise(() => owner.organization.listTeamMembers(team.id))).map((m) => m.id),
+        (yield* Effect.promise(() => owner.organization.listTeamMembers(team.id))).map(
+          (match) => match.id,
+        ),
       ).toEqual([teamMember.id]);
       expect(
         (yield* Effect.promise(() => owner.organization.listTeamsForMember(membership.id))).map(
-          (t) => t.id,
+          (target) => target.id,
         ),
       ).toEqual([team.id]);
 
@@ -717,7 +725,9 @@ describe("organizations", () => {
       );
       expect(granted).toMatchObject({ id: role.id, permissions: ["team:create"] });
       expect(
-        (yield* Effect.promise(() => teammate.organization.listRoles(org.id))).map((r) => r.role),
+        (yield* Effect.promise(() => teammate.organization.listRoles(org.id))).map(
+          (result) => result.role,
+        ),
       ).toEqual(["member"]);
 
       const memberTeam = yield* Effect.promise(() =>
@@ -737,7 +747,9 @@ describe("organizations", () => {
       expect(yield* Effect.promise(() => owner.organization.listTeamMembers(team.id))).toEqual([]);
       yield* Effect.promise(() => owner.organization.deleteTeam(team.id));
       expect(
-        (yield* Effect.promise(() => owner.organization.listTeams(org.id))).map((t) => t.name),
+        (yield* Effect.promise(() => owner.organization.listTeams(org.id))).map(
+          (target) => target.name,
+        ),
       ).toEqual(["Design"]);
     }),
   );
@@ -798,7 +810,7 @@ describe("organizations", () => {
       // The last active owner cannot be deactivated.
       const ownerMembership = (yield* Effect.promise(() =>
         owner.organization.get(org.id),
-      )).members.find((m) => m.role === "owner");
+      )).members.find((member) => member.role === "owner");
       assert(ownerMembership !== undefined, "the owner is a member");
       const lastOwner = yield* Effect.promise(() =>
         rejectionOf(
@@ -869,8 +881,8 @@ describe("organizations", () => {
 
         // The token was the address's first proof: the identifier is verified,
         // the unproven password is gone, and only the accepting session survives.
-        const email = Arr.findFirst(
-          Arr.fromIterable(server.identifierRecords),
+        const email = Array.findFirst(
+          Array.fromIterable(server.identifierRecords),
           ([, identifier]) => identifier.value === "squatted@client.test",
         );
         assert(Option.isSome(email), "the invitee has an email identifier");
@@ -918,8 +930,8 @@ describe("organizations", () => {
         expect(unverified.status).toBe(400);
 
         // Once the address is verified, it is the proof.
-        const email = Arr.findFirst(
-          Arr.fromIterable(server.identifierRecords),
+        const email = Array.findFirst(
+          Array.fromIterable(server.identifierRecords),
           ([, identifier]) => identifier.value === "dash@client.test",
         );
         assert(Option.isSome(email), "the invitee has an email identifier");
@@ -968,8 +980,8 @@ describe("organizations", () => {
       // Unverified, the address lists nothing: its invitation needs the emailed link.
       expect(yield* Effect.promise(() => invitee.organization.listMyInvitations())).toEqual([]);
 
-      const email = Arr.findFirst(
-        Arr.fromIterable(server.identifierRecords),
+      const email = Array.findFirst(
+        Array.fromIterable(server.identifierRecords),
         ([, identifier]) => identifier.value === "dash@client.test",
       );
       assert(Option.isSome(email), "the invitee has an email identifier");
@@ -1049,7 +1061,7 @@ describe("organizations", () => {
       expect(undefinedRole.status).toBe(403);
 
       const roles = (yield* Effect.promise(() => owner.organization.get(org.id))).members.map(
-        (m) => m.role,
+        (member) => member.role,
       );
       expect(roles.toSorted()).toEqual(["admin", "owner"]);
     }),
@@ -1157,7 +1169,9 @@ describe("organizations", () => {
       });
       expect(claim.verificationToken).toBeTypeOf("string");
       expect(
-        (yield* Effect.promise(() => owner.organization.listDomains(org.id))).map((d) => d.domain),
+        (yield* Effect.promise(() => owner.organization.listDomains(org.id))).map(
+          (data) => data.domain,
+        ),
       ).toEqual(["acme.test"]);
 
       // The TXT record is not published yet.

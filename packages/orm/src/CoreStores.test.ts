@@ -4,7 +4,7 @@
  */
 
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -167,10 +167,10 @@ engines.forEach(({ label, tables, database }) => {
             };
             yield* store.create(state);
             const results = yield* Effect.all(
-              Arr.makeBy(4, () => store.consume("st-race")),
+              Array.makeBy(4, () => store.consume("st-race")),
               { concurrency: "unbounded" },
             );
-            expect(Arr.getSomes(results)).toEqual([state]);
+            expect(Array.getSomes(results)).toEqual([state]);
           }),
         ),
       ),
@@ -197,14 +197,17 @@ engines.forEach(({ label, tables, database }) => {
               yield* store.delete("lockout:a");
               expect(Option.isNone(yield* store.get("lockout:a"))).toBe(true);
               yield* Effect.all(
-                Arr.makeBy(25, () =>
+                Array.makeBy(25, () =>
                   store.registerAttempt("lockout:burst", { ...opts, maxAttempts: 100 }),
                 ),
                 { concurrency: "unbounded" },
               );
-              expect(Option.map(yield* store.get("lockout:burst"), (r) => r.failures)).toEqual(
-                Option.some(25),
-              );
+              expect(
+                Option.map(
+                  yield* store.get("lockout:burst"),
+                  (accountLockoutRecord) => accountLockoutRecord.failures,
+                ),
+              ).toEqual(Option.some(25));
             }),
           ),
         ),

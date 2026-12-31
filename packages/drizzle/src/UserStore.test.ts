@@ -98,6 +98,7 @@ describe("UserStore", () => {
             yield* seedUser(db, { id: "bare" });
 
             const store = yield* Auth.UserStore.UserStore;
+
             return {
               full: yield* store.get("full"),
               bare: yield* store.get("bare"),

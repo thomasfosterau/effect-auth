@@ -1,7 +1,7 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, expect, beforeEach } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -96,13 +96,15 @@ const sessionStore = {
     }),
   deleteByUserId: (userId: string) =>
     Effect.sync(() => {
-      MutableHashMap.forEach(sessions, (s, id) => {
-        if (s.userId === userId) MutableHashMap.remove(sessions, id);
+      MutableHashMap.forEach(sessions, (session, id) => {
+        if (session.userId === userId) MutableHashMap.remove(sessions, id);
       });
     }),
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (state) => state.userId === userId,
+      ),
     ),
 };
 
@@ -283,7 +285,7 @@ describe("OtpSecondFactorService", () => {
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("OtpSecondFactorError");
       // Attempt counter incremented, record still present
-      const stored = Array.from(MutableHashMap.values(otpRecords))[0];
+      const stored = globalThis.Array.from(MutableHashMap.values(otpRecords))[0];
       expect(stored?.attempts).toBe(1);
     }),
   );
@@ -343,7 +345,7 @@ describe("OtpSecondFactorService", () => {
           const otp = recorded(sentOtps).otp;
           const wrong = otp === "000000" ? "000001" : "000000";
           // Nine wrong guesses, then the right one.
-          const guesses = [...Array.from({ length: 9 }, () => wrong), otp];
+          const guesses = [...globalThis.Array.from({ length: 9 }, () => wrong), otp];
           return yield* Effect.forEach(
             guesses,
             (guess) => Effect.result(service.verify(challenge.token, guess)),
@@ -408,6 +410,7 @@ describe("OtpSecondFactorService", () => {
           const expired = yield* Effect.flip(
             service.verify(challenge.token, recorded(sentOtps).otp),
           );
+
           return [unknown._tag, expired._tag];
         }),
         testContext,
@@ -526,6 +529,7 @@ describe("OtpSecondFactorService", () => {
         Effect.provide(testContext),
         Effect.provide(Hooks.Default),
       );
+
       return { links, result };
     });
 
@@ -533,7 +537,7 @@ describe("OtpSecondFactorService", () => {
       Effect.gen(function* () {
         const { links, result } = yield* redeem();
         assert(Result.isSuccess(result));
-        expect(Arr.fromIterable(MutableHashMap.values(links))).toEqual([
+        expect(Array.fromIterable(MutableHashMap.values(links))).toEqual([
           { ...linked(""), id: result.success.session.id },
         ]);
       }),

@@ -3,7 +3,7 @@
  * keeps its user in the same row, so spending it is one `DELETE … RETURNING`.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -80,7 +80,7 @@ export const makeOAuthStateStore = (
           db.deleteFrom(table).where(eq(table.state, state)).returning(column),
         ).pipe(
           Effect.map((rows) =>
-            Option.map(Arr.head(rowsAs<OAuthStateRow>()(rows)), (row) => presentKeys(row)),
+            Option.map(Array.head(rowsAs<OAuthStateRow>()(rows)), (row) => presentKeys(row)),
           ),
         ),
     };
@@ -139,7 +139,7 @@ export const makeOAuthAccountStore = (
           .limit(1)
           .primary()
           .asEffect(),
-      ).pipe(Effect.map((rows) => Arr.head(accounts(rows))));
+      ).pipe(Effect.map((rows) => Array.head(accounts(rows))));
 
     return {
       // The (provider, provider_id) unique index refuses a second link.
@@ -159,7 +159,7 @@ export const makeOAuthAccountStore = (
           read(
             db.select(column).from(table).where(byKey(provider, providerId)).limit(1),
           ).asEffect(),
-        ).pipe(Effect.map((rows) => Arr.head(accounts(rows)))),
+        ).pipe(Effect.map((rows) => Array.head(accounts(rows)))),
       getByUserId: (userId) =>
         query("oauthAccount.getByUserId", (db) =>
           read(db.select(column).from(table).where(eq(table.userId, userId))).asEffect(),
@@ -167,7 +167,7 @@ export const makeOAuthAccountStore = (
       update: (account) =>
         query("oauthAccount.update", (db) =>
           db.update(table).set(mutable(account)).where(eq(table.id, account.id)).returning(column),
-        ).pipe(Effect.map((rows) => Arr.head(accounts(rows)))),
+        ).pipe(Effect.map((rows) => Array.head(accounts(rows)))),
       // Only an unlinked link (empty user id) or one `userId` already holds
       // moves; a link another user holds is refused, never reassigned.
       linkToUser: (userId, account) =>

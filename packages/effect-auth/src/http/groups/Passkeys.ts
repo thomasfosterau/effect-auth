@@ -6,7 +6,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Order from "effect/Order";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { Base64Url } from "effect/encoding";
 import type {
@@ -107,7 +107,7 @@ const passkeySignInResource = (signIn: AuthenticationChallenge): R.PasskeySignIn
  * name or id.
  */
 const passkeyUserOf = (user: Types.User, identifiers: ReadonlyArray<Identifier>) => {
-  const name = Option.match(Arr.head(Arr.sort(identifiers, identifierPreference)), {
+  const name = Option.match(Array.head(Array.sort(identifiers, identifierPreference)), {
     onNone: () => user.name ?? user.id,
     onSome: (identifier) => identifier.value,
   });
@@ -143,12 +143,13 @@ const asPasskeyOwner = <A, R>(
   R
 > =>
   Effect.catchTags(self, {
-    WebAuthnVerificationError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-    PasskeyLimitError: (e) => Effect.fail(new S.Conflict({ message: e.message, code: e.code })),
-    ChallengeNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-    ChallengeExpiredError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    WebAuthnVerificationError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
+    PasskeyLimitError: (error) =>
+      Effect.fail(new S.Conflict({ message: error.message, code: error.code })),
+    ChallengeNotFoundError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
+    ChallengeExpiredError: (error) => Effect.fail(new S.BadRequest({ message: error.message })),
     CredentialNotFoundError: () => Effect.fail(new S.NotFound({ message: "Passkey not found" })),
-    AuthError: (e) => internalServerError(e),
+    AuthError: (error) => internalServerError(error),
     ImpersonationForbiddenError: forbiddenFor,
     ReauthenticationRequiredError: forbiddenFor,
     UnverifiedAccountError: forbiddenFor,
@@ -162,6 +163,7 @@ const passkeyOwner = (request: HttpServerRequest.HttpServerRequest, cfg: Resolve
   Effect.gen(function* () {
     const resolved = yield* requireSession(request, cfg);
     const webAuthn = yield* resolveWebAuthn;
+
     return { webAuthn: webAuthn.service, ...resolved };
   });
 
@@ -176,7 +178,7 @@ const ownPasskey = (
 ) =>
   Effect.flatMap(storeFailure(webAuthn.listCredentials(userId)), (credentials) =>
     Effect.fromOption(
-      Arr.findFirst(credentials, (credential) => credential.id === credentialId),
+      Array.findFirst(credentials, (credential) => credential.id === credentialId),
       () => new S.NotFound({ message: "Passkey not found" }),
     ),
   );
@@ -201,6 +203,7 @@ export const passkeyRegistrationsGroupLayer = HttpApiBuilder.group(
               webAuthn.generateRegistrationChallenge(passkeyUserOf(user, identifiers)),
             ).pipe(actingAs(session)),
           );
+
           return Handlers.data(passkeyRegistrationResource(registration));
         }).pipe(JsonApiErrors.mapHttpErrors),
       );
@@ -224,6 +227,7 @@ export const passkeysGroupLayer = HttpApiBuilder.group(AuthApi, "passkeys", (han
             user,
             yield* storeFailure(identifiers.listByUser(user.id)),
           );
+
           return Handlers.collection(credentials.map(passkeyResource), {
             meta: {
               relyingPartyId: webAuthn.relyingParty.id,
@@ -260,6 +264,7 @@ export const passkeysGroupLayer = HttpApiBuilder.group(AuthApi, "passkeys", (han
               : yield* asPasskeyOwner(
                   webAuthn.renameCredential(user.id, registered.credential.id, name),
                 );
+
           return Handlers.data(passkeyResource(stored));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -272,6 +277,7 @@ export const passkeysGroupLayer = HttpApiBuilder.group(AuthApi, "passkeys", (han
           const renamed = yield* asPasskeyOwner(
             webAuthn.renameCredential(user.id, credential.id, name),
           );
+
           return Handlers.data(passkeyResource(renamed));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
@@ -303,6 +309,7 @@ export const passkeySignInsGroupLayer = HttpApiBuilder.group(
         // to the next caller.
         yield* noStore;
         const signIn = yield* storeFailure(passkeys.service.begin());
+
         return Handlers.data(passkeySignInResource(signIn));
       }).pipe(JsonApiErrors.mapHttpErrors),
     ),

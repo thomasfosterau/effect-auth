@@ -14,7 +14,7 @@ import { drizzle, type MySqlRemoteDatabase } from "drizzle-orm/mysql-proxy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { databaseLayer } from "./Database.ts";
@@ -74,7 +74,7 @@ describe("single-table MySQL / core sign-up on a NOT NULL email", () => {
         const proxy = makeProxy();
         const writer = makeAppWriter(async (row: UserRowInsert) => {
           const { email } = row;
-          assert(P.isString(email), "sign-up hands the writer the address");
+          assert(Predicate.isString(email), "sign-up hands the writer the address");
           await proxy.db.insert(strictUsers).values({ ...row, userId: row.id, email });
         }, "writes");
 

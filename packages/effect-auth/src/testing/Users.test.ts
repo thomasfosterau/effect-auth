@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Admin from "../Admin.ts";
@@ -20,7 +20,7 @@ describe("fixtureUsers", () => {
     expect(users.admin.id).toBe(Testing.fixtureUserIds.admin);
     expect(users.member.id).toBe(Testing.fixtureUserIds.member);
     expect(users.otherMember.id).toBe(Testing.fixtureUserIds.otherMember);
-    Arr.forEach([users.admin, users.member, users.otherMember], (user) => {
+    Array.forEach([users.admin, users.member, users.otherMember], (user) => {
       expect(user.id).toMatch(uuidV4);
     });
     expect(
@@ -57,7 +57,7 @@ describe("fixtureUsers", () => {
 
   it("are valid User records that survive an encode/decode round trip", () => {
     const users = Testing.fixtureUsers();
-    Arr.forEach([users.admin, users.member, users.otherMember], (user) => {
+    Array.forEach([users.admin, users.member, users.otherMember], (user) => {
       const row = Schema.encodeSync(Types.User)(user);
       expect(Schema.decodeSync(Types.User)(row)).toEqual(user);
     });

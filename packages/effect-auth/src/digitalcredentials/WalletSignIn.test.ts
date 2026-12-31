@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,9 @@ const ORIGIN = "https://app.example";
 const EMAIL = "ada@example.com";
 
 const card = (
-  claims: Arr.NonEmptyReadonlyArray<DigitalCredentials.ClaimPath | DigitalCredentials.ClaimRequest>,
+  claims: Array.NonEmptyReadonlyArray<
+    DigitalCredentials.ClaimPath | DigitalCredentials.ClaimRequest
+  >,
   account: DigitalCredentials.CredentialAccount,
 ) =>
   ({
@@ -117,7 +119,7 @@ const run = <A, E>(
     };
     const table = memoryUserTable();
     const identifiers = MutableHashMap.empty<string, Identifier>();
-    Arr.forEach([world.ada, world.eve], (user) => {
+    Array.forEach([world.ada, world.eve], (user) => {
       MutableHashMap.set(table.users, user.id, user);
       const identifier = makeIdentifier({
         userId: user.id,
@@ -178,7 +180,8 @@ const present = (
   Effect.gen(function* () {
     const wallets = yield* WalletSignInService;
     const { state, requests: asked } = yield* wallets.begin(options.request ?? "identity", options);
-    const request = Arr.headNonEmpty(asked);
+
+    const request = Array.headNonEmpty(asked);
     const presented = presentSdJwt(held, request, { origin: ORIGIN, now: TEST_EPOCH });
     return [state, answerOpenid4vp(request, "pid", presented)] as const;
   });
@@ -210,6 +213,7 @@ const linkedSignIn = (world: World) =>
   Effect.gen(function* () {
     const held = yield* issue(world);
     yield* link(world.ada.id, held);
+
     return { result: yield* signIn(held), world };
   });
 
@@ -223,7 +227,7 @@ const rotated = (keepPrevious: boolean) =>
       RootSecret.of({
         key: () => Effect.succeed(new Uint8Array(32).fill(7)),
         ...(keepPrevious && {
-          previousKeys: (purpose) => Effect.map(held.key(purpose), Arr.of),
+          previousKeys: (purpose) => Effect.map(held.key(purpose), Array.of),
         }),
       }),
     ),
@@ -318,6 +322,7 @@ describe("wallet sign-in", () => {
       const world = yield* run((made) =>
         Effect.gen(function* () {
           yield* link(made.ada.id, yield* issue(made));
+
           return made;
         }),
       );
@@ -342,7 +347,7 @@ describe("linking", () => {
       Effect.gen(function* () {
         yield* link(world.ada.id, yield* issue(world));
         const now = DateTime.makeUnsafe(TEST_EPOCH);
-        expect(Arr.fromIterable(MutableHashMap.values(world.links))).toEqual([
+        expect(Array.fromIterable(MutableHashMap.values(world.links))).toEqual([
           {
             id: expect.any(String),
             userId: world.ada.id,
@@ -376,7 +381,7 @@ describe("linking", () => {
           [Effect.option(link(world.ada.id, held)), Effect.option(link(world.eve.id, held))],
           { concurrency: "unbounded" },
         );
-        expect(Arr.filter(outcomes, Option.isSome)).toHaveLength(1);
+        expect(Array.filter(outcomes, Option.isSome)).toHaveLength(1);
         expect(MutableHashMap.size(world.links)).toBe(1);
       }),
     ),

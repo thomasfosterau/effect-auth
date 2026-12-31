@@ -426,12 +426,12 @@ export const make = (
         // verification token so the user can complete sign-up without needing
         // a support intervention.
         const outcome = yield* emailPassword.signUp(input).pipe(
-          Effect.map((r) => ({ recovered: false as const, result: r })),
-          Effect.catchTag("EmailInUseError", (e) =>
+          Effect.map((authResult) => ({ recovered: false as const, result: authResult })),
+          Effect.catchTag("EmailInUseError", (error) =>
             Effect.gen(function* () {
               // The address `EmailPasswordService.signUp` found taken: the one
               // its `beforeSignUp` hooks returned, not the raw input.
-              const email = e.email ?? normalizeEmail(input.email);
+              const email = error.email ?? normalizeEmail(input.email);
               const foundIdentifier = yield* lookupIdentifier(identifiers, "email", email);
               const foundExisting = Option.isNone(foundIdentifier)
                 ? Option.none()
@@ -442,7 +442,7 @@ export const make = (
                 Option.isNone(foundExisting) ||
                 foundIdentifier.value.verified
               ) {
-                return yield* e;
+                return yield* error;
               }
               const identifier = foundIdentifier.value;
               const existing = foundExisting.value;
@@ -465,6 +465,7 @@ export const make = (
               // is a stand-in built only from their own input: never
               // the holder's id, profile or timestamps.
               const now = yield* DateTime.now;
+
               return {
                 recovered: true as const,
                 user: {

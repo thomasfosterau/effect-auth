@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { describe, expect, it } from "vite-plus/test";
 import { type ApiKey, ApiKeyStore } from "./ApiKey.ts";
 import { firstProofServices, proveAddress } from "./FirstProof.ts";
@@ -117,13 +117,18 @@ const memoryPasskeyStore = (
   delete: (id) => Effect.sync(() => void MutableHashMap.remove(passkeys, id)),
   listByUserId: (userId) =>
     Effect.sync(() =>
-      Arr.fromIterable(MutableHashMap.values(passkeys)).filter((p) => p.userId === userId),
+      Array.fromIterable(MutableHashMap.values(passkeys)).filter(
+        (value) => value.userId === userId,
+      ),
     ),
   deleteByUserId: (userId) =>
     Effect.sync(() => {
-      Arr.forEach(
-        Arr.filter(Arr.fromIterable(MutableHashMap.values(passkeys)), (p) => p.userId === userId),
-        (p) => void MutableHashMap.remove(passkeys, p.id),
+      Array.forEach(
+        Array.filter(
+          Array.fromIterable(MutableHashMap.values(passkeys)),
+          (value) => value.userId === userId,
+        ),
+        (value) => void MutableHashMap.remove(passkeys, value.id),
       );
     }),
 });
@@ -227,7 +232,9 @@ const fixture = (verified: boolean) => {
           oauthAccounts: (yield* credentials.oauthAccounts.getByUserId(userId))
             .map((account) => account.provider)
             .toSorted(),
-          passkeys: (yield* credentials.passkeys.listByUserId(userId)).map((p) => p.id),
+          passkeys: (yield* credentials.passkeys.listByUserId(userId)).map(
+            (webAuthnCredential) => webAuthnCredential.id,
+          ),
           clientCertificates: (yield* credentials.clientCertificates.listByUserId(userId)).map(
             (binding) => binding.id,
           ),
@@ -247,7 +254,7 @@ const fixture = (verified: boolean) => {
       .toSorted();
   /** The kinds of OIDC-provider token `userId` holds after the proof. */
   const oidcTokens = (userId: string) =>
-    Arr.fromIterable(MutableHashMap.values(tokens))
+    Array.fromIterable(MutableHashMap.values(tokens))
       .filter((token) => token.userId === userId)
       .map((token) => token.kind)
       .toSorted();
@@ -280,51 +287,66 @@ const untouched = (userId: string) => ({
 
 describe("proveAddress: the first proof removes the earlier holder's credentials", () => {
   it("removes the account's linked OAuth accounts", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, oauthAccounts: f.credentials.oauthAccounts });
-    expect(f.holdings(SQUATTER).oauthAccounts).toEqual([]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      oauthAccounts: fixtureResult.credentials.oauthAccounts,
+    });
+    expect(fixtureResult.holdings(SQUATTER).oauthAccounts).toEqual([]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's passkeys", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, passkeys: f.credentials.passkeys });
-    expect(f.holdings(SQUATTER).passkeys).toEqual([]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({ ...fixtureResult.base, passkeys: fixtureResult.credentials.passkeys });
+    expect(fixtureResult.holdings(SQUATTER).passkeys).toEqual([]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's smartcard certificate bindings", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, clientCertificates: f.credentials.clientCertificates });
-    expect(f.holdings(SQUATTER).clientCertificates).toEqual([]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      clientCertificates: fixtureResult.credentials.clientCertificates,
+    });
+    expect(fixtureResult.holdings(SQUATTER).clientCertificates).toEqual([]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's API keys", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, apiKeys: f.credentials.apiKeys });
-    expect(f.holdings(SQUATTER).apiKeys).toEqual([]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({ ...fixtureResult.base, apiKeys: fixtureResult.credentials.apiKeys });
+    expect(fixtureResult.holdings(SQUATTER).apiKeys).toEqual([]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's multi-factor enrolment (TOTP secret and backup codes)", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, multiFactor: f.credentials.multiFactor });
-    expect(f.holdings(SQUATTER).multiFactor).toBe(false);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      multiFactor: fixtureResult.credentials.multiFactor,
+    });
+    expect(fixtureResult.holdings(SQUATTER).multiFactor).toBe(false);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's trusted devices", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, trustedDevices: f.credentials.trustedDevices });
-    expect(f.holdings(SQUATTER).trustedDevice).toBe(false);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      trustedDevices: fixtureResult.credentials.trustedDevices,
+    });
+    expect(fixtureResult.holdings(SQUATTER).trustedDevice).toBe(false);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes every kind at once, with the password and sessions, and verifies the address", () => {
-    const f = fixture(false);
-    const proved = f.prove({ ...f.base, ...f.credentials }, "prover-session");
-    expect(f.holdings(SQUATTER)).toEqual({
+    const fixtureResult = fixture(false);
+    const proved = fixtureResult.prove(
+      { ...fixtureResult.base, ...fixtureResult.credentials },
+      "prover-session",
+    );
+    expect(fixtureResult.holdings(SQUATTER)).toEqual({
       oauthAccounts: [],
       passkeys: [],
       clientCertificates: [],
@@ -332,98 +354,107 @@ describe("proveAddress: the first proof removes the earlier holder's credentials
       multiFactor: false,
       trustedDevice: false,
     });
-    expect(f.phones(SQUATTER)).toEqual([]);
-    expect(f.oidcTokens(SQUATTER)).toEqual([]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
-    expect(f.oidcTokens(BYSTANDER)).toEqual(["access", "refresh"]);
-    expect(MutableHashMap.has(f.table.passwordHashes, SQUATTER)).toBe(false);
-    expect(f.revoked).toEqual([`${SQUATTER} except prover-session`]);
+    expect(fixtureResult.phones(SQUATTER)).toEqual([]);
+    expect(fixtureResult.oidcTokens(SQUATTER)).toEqual([]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    expect(fixtureResult.oidcTokens(BYSTANDER)).toEqual(["access", "refresh"]);
+    expect(MutableHashMap.has(fixtureResult.table.passwordHashes, SQUATTER)).toBe(false);
+    expect(fixtureResult.revoked).toEqual([`${SQUATTER} except prover-session`]);
     expect(Option.getOrUndefined(proved)?.verified).toBe(true);
   });
 
   it("still clears the password and sessions when the app provides no credential store", () => {
-    const f = fixture(false);
-    f.prove(f.base);
-    expect(MutableHashMap.has(f.table.passwordHashes, SQUATTER)).toBe(false);
-    expect(f.revoked).toEqual([SQUATTER]);
-    expect(f.holdings(SQUATTER)).toEqual(untouched(SQUATTER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove(fixtureResult.base);
+    expect(MutableHashMap.has(fixtureResult.table.passwordHashes, SQUATTER)).toBe(false);
+    expect(fixtureResult.revoked).toEqual([SQUATTER]);
+    expect(fixtureResult.holdings(SQUATTER)).toEqual(untouched(SQUATTER));
   });
 
   it("removes nothing from an account whose address is already verified", () => {
-    const f = fixture(true);
-    const proved = f.prove({ ...f.base, ...f.credentials });
-    expect(f.holdings(SQUATTER)).toEqual(untouched(SQUATTER));
-    expect(f.phones(SQUATTER)).toEqual(["+15550000001", "+15550000002"]);
-    expect(f.oidcTokens(SQUATTER)).toEqual(["access", "refresh"]);
-    expect(MutableHashMap.has(f.table.passwordHashes, SQUATTER)).toBe(true);
-    expect(f.revoked).toEqual([]);
+    const fixtureResult = fixture(true);
+    const proved = fixtureResult.prove({ ...fixtureResult.base, ...fixtureResult.credentials });
+    expect(fixtureResult.holdings(SQUATTER)).toEqual(untouched(SQUATTER));
+    expect(fixtureResult.phones(SQUATTER)).toEqual(["+15550000001", "+15550000002"]);
+    expect(fixtureResult.oidcTokens(SQUATTER)).toEqual(["access", "refresh"]);
+    expect(MutableHashMap.has(fixtureResult.table.passwordHashes, SQUATTER)).toBe(true);
+    expect(fixtureResult.revoked).toEqual([]);
     expect(Option.getOrUndefined(proved)?.verified).toBe(true);
   });
 });
 
 describe("proveAddress: the first proof removes the earlier holder's phone and OIDC access", () => {
   it("removes the account's phone identifiers, verified ones included", () => {
-    const f = fixture(false);
-    f.prove(f.base);
+    const fixtureResult = fixture(false);
+    fixtureResult.prove(fixtureResult.base);
     // Whoever verified a number before the address was proven may be the squatter.
-    expect(f.phones(SQUATTER)).toEqual([]);
-    expect(f.phones(BYSTANDER)).toEqual(["+15550000003"]);
+    expect(fixtureResult.phones(SQUATTER)).toEqual([]);
+    expect(fixtureResult.phones(BYSTANDER)).toEqual(["+15550000003"]);
   });
 
   it("revokes the account's OIDC-provider access and refresh tokens", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, oidcTokens: f.credentials.oidcTokens });
-    expect(f.oidcTokens(SQUATTER)).toEqual([]);
-    expect(f.oidcTokens(BYSTANDER)).toEqual(["access", "refresh"]);
-    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      oidcTokens: fixtureResult.credentials.oidcTokens,
+    });
+    expect(fixtureResult.oidcTokens(SQUATTER)).toEqual([]);
+    expect(fixtureResult.oidcTokens(BYSTANDER)).toEqual(["access", "refresh"]);
+    expect(fixtureResult.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
   it("removes the account's OIDC consents, so a client asks the prover again", () => {
-    const f = fixture(false);
-    f.prove({ ...f.base, oidcConsents: f.credentials.oidcConsents });
-    expect(f.oidcConsent(SQUATTER)).toBe(false);
-    expect(f.oidcConsent(BYSTANDER)).toBe(true);
+    const fixtureResult = fixture(false);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      oidcConsents: fixtureResult.credentials.oidcConsents,
+    });
+    expect(fixtureResult.oidcConsent(SQUATTER)).toBe(false);
+    expect(fixtureResult.oidcConsent(BYSTANDER)).toBe(true);
   });
 
   it("keeps the OIDC consents of an address already verified", () => {
-    const f = fixture(true);
-    f.prove({ ...f.base, oidcConsents: f.credentials.oidcConsents });
-    expect(f.oidcConsent(SQUATTER)).toBe(true);
+    const fixtureResult = fixture(true);
+    fixtureResult.prove({
+      ...fixtureResult.base,
+      oidcConsents: fixtureResult.credentials.oidcConsents,
+    });
+    expect(fixtureResult.oidcConsent(SQUATTER)).toBe(true);
   });
 
   it("leaves OIDC-provider tokens alone when the app provides no OidcTokenStore", () => {
-    const f = fixture(false);
-    f.prove(f.base);
-    expect(f.oidcTokens(SQUATTER)).toEqual(["access", "refresh"]);
-    expect(f.revoked).toEqual([SQUATTER]);
+    const fixtureResult = fixture(false);
+    fixtureResult.prove(fixtureResult.base);
+    expect(fixtureResult.oidcTokens(SQUATTER)).toEqual(["access", "refresh"]);
+    expect(fixtureResult.revoked).toEqual([SQUATTER]);
   });
 
   it("removes the phones and tokens before it revokes the sessions", () => {
-    const f = fixture(false);
+    const fixtureResult = fixture(false);
     const order: Array<string> = [];
-    f.prove({
-      ...f.base,
+    fixtureResult.prove({
+      ...fixtureResult.base,
       identifiers: {
-        ...f.base.identifiers,
+        ...fixtureResult.base.identifiers,
         delete: (id) =>
           Effect.andThen(
             Effect.sync(() => void order.push("phone")),
-            f.base.identifiers.delete(id),
+            fixtureResult.base.identifiers.delete(id),
           ),
       },
       oidcTokens: {
         deleteByUserId: (userId) =>
           Effect.andThen(
             Effect.sync(() => void order.push("oidc")),
-            f.credentials.oidcTokens.deleteByUserId(userId),
+            fixtureResult.credentials.oidcTokens.deleteByUserId(userId),
           ),
       },
       sessions: {
-        ...f.base.sessions,
+        ...fixtureResult.base.sessions,
         invalidateUserSessions: (userId) =>
           Effect.andThen(
             Effect.sync(() => void order.push("sessions")),
-            f.base.sessions.invalidateUserSessions(userId),
+            fixtureResult.base.sessions.invalidateUserSessions(userId),
           ),
       },
     });
@@ -448,17 +479,17 @@ describe("proveAddress: the first proof removes the earlier holder's pending gra
     ["a pending email-change or deletion token", "accountTokens"],
     ["a password-reset token", "passwordResets"],
   ] as const)("removes %s", (_, kind) => {
-    const f = fixture(false);
+    const fixtureResult = fixture(false);
     const grants = recorder();
-    f.prove({ ...f.base, [kind]: grants.store });
+    fixtureResult.prove({ ...fixtureResult.base, [kind]: grants.store });
     expect(grants.deleted).toEqual([SQUATTER]);
   });
 
   it("removes none of them from an account whose address is already verified", () => {
-    const f = fixture(true);
+    const fixtureResult = fixture(true);
     const grants = recorder();
-    f.prove({
-      ...f.base,
+    fixtureResult.prove({
+      ...fixtureResult.base,
       deviceGrants: grants.store,
       oidcCodes: grants.store,
       oneTimeTokens: grants.store,
@@ -471,11 +502,11 @@ describe("proveAddress: the first proof removes the earlier holder's pending gra
 
 describe("firstProofServices", () => {
   it("resolves the pending-grant stores too, and never the email verifications sent to the prover", () => {
-    const f = fixture(false);
+    const fixtureResult = fixture(false);
     const devices = memoryDeviceAuthorizationStore();
     const codes = memoryOidcCodeStore();
     const resolved = Effect.runSync(
-      firstProofServices(f.base).pipe(
+      firstProofServices(fixtureResult.base).pipe(
         Effect.provide(
           Context.merge(
             Context.make(DeviceAuthorizationStore, devices),
@@ -494,25 +525,25 @@ describe("firstProofServices", () => {
         ),
       ),
     );
-    expect(resolved).toEqual({ ...f.base, deviceGrants: devices, oidcCodes: codes });
+    expect(resolved).toEqual({ ...fixtureResult.base, deviceGrants: devices, oidcCodes: codes });
   });
 
   it("adds each credential store the context provides to the caller's services, and leaves the rest undefined", () => {
-    const f = fixture(false);
+    const fixtureResult = fixture(false);
     const resolved = Effect.runSync(
-      firstProofServices(f.base).pipe(
+      firstProofServices(fixtureResult.base).pipe(
         Effect.provide(
           Context.merge(
-            Context.make(ApiKeyStore, f.credentials.apiKeys),
+            Context.make(ApiKeyStore, fixtureResult.credentials.apiKeys),
             Context.merge(
-              Context.make(CredentialStore, f.credentials.passkeys),
+              Context.make(CredentialStore, fixtureResult.credentials.passkeys),
               Context.merge(
-                Context.make(MultiFactorStore, f.credentials.multiFactor),
+                Context.make(MultiFactorStore, fixtureResult.credentials.multiFactor),
                 Context.merge(
-                  Context.make(TrustedDeviceStore, f.credentials.trustedDevices),
+                  Context.make(TrustedDeviceStore, fixtureResult.credentials.trustedDevices),
                   Context.merge(
-                    Context.make(OidcTokenStore, f.credentials.oidcTokens),
-                    Context.make(OidcConsentStore, f.credentials.oidcConsents),
+                    Context.make(OidcTokenStore, fixtureResult.credentials.oidcTokens),
+                    Context.make(OidcConsentStore, fixtureResult.credentials.oidcConsents),
                   ),
                 ),
               ),
@@ -522,14 +553,14 @@ describe("firstProofServices", () => {
       ),
     );
     expect(resolved).toEqual({
-      ...f.base,
+      ...fixtureResult.base,
       oauthAccounts: undefined,
-      passkeys: f.credentials.passkeys,
-      apiKeys: f.credentials.apiKeys,
-      multiFactor: f.credentials.multiFactor,
-      trustedDevices: f.credentials.trustedDevices,
-      oidcTokens: f.credentials.oidcTokens,
-      oidcConsents: f.credentials.oidcConsents,
+      passkeys: fixtureResult.credentials.passkeys,
+      apiKeys: fixtureResult.credentials.apiKeys,
+      multiFactor: fixtureResult.credentials.multiFactor,
+      trustedDevices: fixtureResult.credentials.trustedDevices,
+      oidcTokens: fixtureResult.credentials.oidcTokens,
+      oidcConsents: fixtureResult.credentials.oidcConsents,
     });
   });
 });

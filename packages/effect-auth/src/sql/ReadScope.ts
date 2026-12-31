@@ -9,8 +9,8 @@
 
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { SqlClient, type Statement } from "effect/sql";
 import { ReadScope } from "../index.ts";
@@ -51,8 +51,8 @@ export const readScopeWhere = (
       binding.columns[name] ?? none;
     const render = (predicate: ReadScope.Predicate): Statement.Fragment =>
       Match.valueTags(predicate, {
-        And: ({ predicates }): Statement.Fragment => sql.and(Arr.map(predicates, render)),
-        Or: ({ predicates }): Statement.Fragment => sql.or(Arr.map(predicates, render)),
+        And: ({ predicates }): Statement.Fragment => sql.and(Array.map(predicates, render)),
+        Or: ({ predicates }): Statement.Fragment => sql.or(Array.map(predicates, render)),
         Not: ({ predicate: inner }): Statement.Fragment => sql`NOT (${render(inner)})`,
         IsNull: ({ attribute }): Statement.Fragment => sql`${column(attribute)} IS NULL`,
         Eq: ({ attribute, value }): Statement.Fragment =>
@@ -66,7 +66,7 @@ export const readScopeWhere = (
       });
     // A predicate reading a column the binding lacks lists nothing.
     const filter = (predicate: ReadScope.Predicate): Statement.Fragment =>
-      Arr.some(ReadScope.attributes(predicate), (name) => binding.columns[name] === undefined)
+      Array.some(ReadScope.attributes(predicate), (name) => binding.columns[name] === undefined)
         ? none
         : render(predicate);
     return Match.valueTags(narrowed, {
@@ -78,7 +78,7 @@ export const readScopeWhere = (
 
 /** SQLite has no boolean, and its drivers refuse to bind one. */
 const sqliteValue = (value: ReadScope.Scalar["value"]): string | number =>
-  P.isBoolean(value) ? Number(value) : value;
+  Predicate.isBoolean(value) ? Number(value) : value;
 
 const INT4_MAX = 2_147_483_647;
 
@@ -90,7 +90,7 @@ const INT4_MAX = 2_147_483_647;
 const bound = (sql: SqlClient.SqlClient, scalar: ReadScope.Scalar): Statement.Fragment =>
   sql.onDialectOrElse({
     pg: (): Statement.Fragment => {
-      if (!P.isTagged(scalar, "Integer") && !P.isTagged(scalar, "Instant")) {
+      if (!Predicate.isTagged(scalar, "Integer") && !Predicate.isTagged(scalar, "Instant")) {
         return sql`${scalar.value}`;
       }
       if (!Number.isSafeInteger(scalar.value)) return sql`CAST(${scalar.value} AS NUMERIC)`;
@@ -117,7 +117,7 @@ const arrayOp = (
   column: Statement.Fragment | Statement.Identifier,
   values: ReadonlyArray<ReadScope.Scalar>,
 ): Statement.Fragment => {
-  const raw = Arr.map(values, (scalar) => scalar.value);
+  const raw = Array.map(values, (scalar) => scalar.value);
   return sql.onDialectOrElse({
     pg: (): Statement.Fragment => {
       const jsonb = (items: ReadonlyArray<unknown>): Statement.Fragment =>
@@ -126,8 +126,8 @@ const arrayOp = (
       return Match.value(op).pipe(
         Match.when("containsAll", (): Statement.Fragment => sql`${held} @> ${jsonb(raw)}`),
         Match.when("containsAny", (): Statement.Fragment =>
-          Arr.isReadonlyArrayNonEmpty(raw)
-            ? sql.or(Arr.map(raw, (value) => sql`${held} @> ${jsonb([value])}`))
+          Array.isReadonlyArrayNonEmpty(raw)
+            ? sql.or(Array.map(raw, (value) => sql`${held} @> ${jsonb([value])}`))
             : sql.literal("1 = 0"),
         ),
         Match.when("within", (): Statement.Fragment => sql`${jsonb(raw)} @> ${held}`),
@@ -135,19 +135,19 @@ const arrayOp = (
       );
     },
     orElse: (): Statement.Fragment => {
-      const items = Arr.map(raw, sqliteValue);
+      const items = Array.map(raw, sqliteValue);
       const elements = sql`SELECT 1 FROM json_each(${column})`;
       return Match.value(op).pipe(
         Match.when("containsAll", (): Statement.Fragment =>
-          sql.and(Arr.map(items, (value) => sql`EXISTS (${elements} WHERE value = ${value})`)),
+          sql.and(Array.map(items, (value) => sql`EXISTS (${elements} WHERE value = ${value})`)),
         ),
         Match.when("containsAny", (): Statement.Fragment =>
-          Arr.isReadonlyArrayNonEmpty(items)
+          Array.isReadonlyArrayNonEmpty(items)
             ? sql`EXISTS (${elements} WHERE value IN ${sql.in(items)})`
             : sql.literal("1 = 0"),
         ),
         Match.when("within", (): Statement.Fragment =>
-          Arr.isReadonlyArrayNonEmpty(items)
+          Array.isReadonlyArrayNonEmpty(items)
             ? // `NULL NOT IN (…)` is not true, so a null element is named on its own.
               sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN ${sql.in(items)})`
             : sql`NOT EXISTS (${elements})`,

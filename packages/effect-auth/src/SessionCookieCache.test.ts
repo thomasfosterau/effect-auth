@@ -537,6 +537,7 @@ describe("untrusted cache cookie properties", () => {
         const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);
         if (Option.isNone(cookie)) return false;
         const decoded = yield* decode(cookie.value, cache, now, snapshot.session.id);
+
         expect(decoded).toEqual(Option.some(snapshot));
         return true;
       }),
@@ -561,6 +562,7 @@ describe("untrusted cache cookie properties", () => {
           secret: Redacted.make("7d2e8b4f1a6c093e5d8a2f7b4c1e9d06"),
         };
         expect(yield* decode(cookie.value, other, now, snapshot.session.id)).toEqual(Option.none());
+
         return true;
       }),
   );

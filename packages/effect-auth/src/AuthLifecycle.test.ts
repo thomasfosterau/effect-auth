@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Struct from "effect/Struct";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import { type DeliveryFailure, Hooks, makePlugin } from "./Hooks.ts";
 import { AuthError, EmailVerificationError, InvalidCredentialsError } from "./Errors.ts";
@@ -80,8 +80,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
 };
 
 const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
-  Arr.findFirst(
-    Array.from(MutableHashMap.values(identifierRecords)),
+  Array.findFirst(
+    globalThis.Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
   );
 
@@ -120,7 +120,9 @@ const sessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(sessions)).filter((session) => session.userId === userId),
+      globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+        (session) => session.userId === userId,
+      ),
     ),
 };
 
@@ -187,12 +189,14 @@ const emailVerificationStore = {
   getLatestByUserId: (userId: string) =>
     Effect.sync(() => {
       let latest = Option.none<EmailVerification>();
-      MutableHashMap.forEach(verifications, (v) => {
+      MutableHashMap.forEach(verifications, (verification) => {
         if (
-          v.userId === userId &&
-          !Option.exists(latest, (l) => DateTime.isGreaterThanOrEqualTo(l.createdAt, v.createdAt))
+          verification.userId === userId &&
+          !Option.exists(latest, (emailVerification) =>
+            DateTime.isGreaterThanOrEqualTo(emailVerification.createdAt, verification.createdAt),
+          )
         ) {
-          latest = Option.some(v);
+          latest = Option.some(verification);
         }
       });
       return latest;
@@ -421,9 +425,9 @@ describe("AuthLifecycleService", () => {
       // the holder, not to the stand-in.
       expect(Option.getOrUndefined(MutableHashMap.get(users, pending.id))).toEqual(pending);
       expect(sentEmails.map((sent) => sent.email)).toEqual(["pending@example.com"]);
-      expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
-        pending.id,
-      ]);
+      expect(
+        Array.fromIterable(MutableHashMap.values(verifications)).map((value) => value.userId),
+      ).toEqual([pending.id]);
     }),
   );
 
@@ -526,6 +530,7 @@ describe("AuthLifecycleService", () => {
             requireEmailVerification: true,
             sendOnSignIn: true,
           });
+
           const signIn = service.signIn({
             email: "cooldown@example.com",
             password: "password-123-strong",
@@ -589,10 +594,10 @@ describe("AuthLifecycleService", () => {
       ).pipe(Effect.provide(TestHooks));
 
       expect(results.map((result) => result.needsEmailVerification)).toEqual(
-        Arr.makeBy(7, () => true),
+        Array.makeBy(7, () => true),
       );
       expect(sentEmails.map((sent) => sent.email)).toEqual(
-        Arr.makeBy(5, () => "capped@example.com"),
+        Array.makeBy(5, () => "capped@example.com"),
       );
     }),
   );
@@ -615,6 +620,7 @@ describe("AuthLifecycleService", () => {
         Effect.gen(function* () {
           const verification = yield* EmailVerificationService;
           const created = yield* verification.createVerification(user.id, "verify@example.com");
+
           return created.token;
         }),
         testContext,
@@ -715,6 +721,7 @@ const recordingVerificationHooks = (calls: Array<readonly [string, string]>) =>
     Hooks,
     Effect.gen(function* () {
       const base = yield* Hooks;
+
       return {
         ...base,
         beforeCreateVerification: (args) =>
@@ -761,6 +768,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       const service = yield* AuthLifecycle.make(config);
       const fresh = yield* service.signUp({ email: FRESH, password: PASSWORD, name: "Probe" });
       const held = yield* service.signUp({ email: HELD, password: PASSWORD, name: "Probe" });
+
       return { fresh, held };
     }).pipe(Effect.provide(context), Effect.provide(TestHooks));
 
@@ -800,7 +808,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       expect(fresh.session).toBeUndefined();
 
       // One verification record, for the fresh user; none for the stand-in.
-      const records = Arr.fromIterable(MutableHashMap.values(verifications));
+      const records = Array.fromIterable(MutableHashMap.values(verifications));
       expect(records.map((record) => [record.userId, record.email])).toEqual([
         [fresh.user.id, FRESH],
       ]);
@@ -843,7 +851,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
             recipientSendLimit: { max: 2, window: 60_000 },
           });
           return yield* Effect.forEach(
-            Arr.range(1, 3),
+            Array.range(1, 3),
             () => service.signUp({ email: HELD, password: PASSWORD, name: "Probe" }),
             { concurrency: 1 },
           );
@@ -864,7 +872,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       expect(held.needsEmailVerification).toBe(true);
       expect(sentEmails.map((sent) => sent.email)).toEqual([FRESH]);
       expect(
-        Arr.fromIterable(MutableHashMap.values(verifications)).map((record) => record.email),
+        Array.fromIterable(MutableHashMap.values(verifications)).map((record) => record.email),
       ).toEqual([FRESH]);
     }),
   );
@@ -914,6 +922,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
         });
         const fresh = yield* service.signUp({ email: FRESH, password: PASSWORD });
         const held = yield* service.signUp({ email: HELD, password: PASSWORD });
+
         return { fresh, held };
       }).pipe(
         Effect.provide(context),
@@ -931,7 +940,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
 });
 
 const sessionsOf = (userId: string) =>
-  Arr.fromIterable(MutableHashMap.values(sessions)).filter((session) => session.userId === userId)
+  Array.fromIterable(MutableHashMap.values(sessions)).filter((session) => session.userId === userId)
     .length;
 
 describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
@@ -1077,6 +1086,7 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
         const { token } = yield* verification.createVerification(user.id, VICTIM);
         const service = yield* AuthLifecycle.make({});
         yield* service.verifyEmail({ token });
+
         return {
           apiKeys: yield* apiKeys.listByUserId(user.id),
           multiFactor: Option.getOrNull(yield* multiFactor.get(user.id)),
@@ -1154,6 +1164,7 @@ describe("AuthLifecycleService.signUp recovers the address the beforeSignUp hook
     Hooks,
     Effect.gen(function* () {
       const base = yield* Hooks;
+
       return {
         ...base,
         beforeSignUp: (input) =>
@@ -1181,9 +1192,9 @@ describe("AuthLifecycleService.signUp recovers the address the beforeSignUp hook
       assert(Result.isSuccess(result));
       expect(result.success.identifier).toEqual({ type: "email", value: "alice@example.com" });
       expect(sentEmails.map((sent) => sent.email)).toEqual(["alice@example.com"]);
-      expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
-        "user-rewritten",
-      ]);
+      expect(
+        Array.fromIterable(MutableHashMap.values(verifications)).map((value) => value.userId),
+      ).toEqual(["user-rewritten"]);
     }),
   );
 

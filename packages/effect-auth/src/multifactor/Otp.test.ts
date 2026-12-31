@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Otp from "./Otp.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
@@ -33,7 +33,7 @@ describe("OTP Secret Generation", () => {
     Effect.gen(function* () {
       const secret = yield* Otp.generateBase32Secret(PlatformCrypto.instance, 20);
 
-      expect(P.isString(secret)).toBe(true);
+      expect(Predicate.isString(secret)).toBe(true);
       expect(secret.length).toBeGreaterThan(0);
       // Base32 should only contain A-Z and 2-7
       expect(/^[A-Z2-7]+$/.test(secret)).toBe(true);
@@ -102,7 +102,7 @@ describe("Base32 Encoding/Decoding", () => {
 
   it.effect("round-trips a large buffer", () =>
     Effect.gen(function* () {
-      const original = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 131) & 0xff);
+      const original = Uint8Array.from({ length: 100_000 }, (_, index) => (index * 131) & 0xff);
       const decoded = yield* Otp.decodeBase32(Otp.encodeBase32(original));
       expect(decoded).toEqual(original);
     }),
@@ -267,6 +267,7 @@ describe("TOTP (RFC 6238)", () => {
       yield* TestClock.setTime((step + offset) * period * 1000);
       const code = yield* Otp.generateTotp(rfcSecret, { period });
       yield* TestClock.setTime(step * period * 1000);
+
       return code;
     });
 

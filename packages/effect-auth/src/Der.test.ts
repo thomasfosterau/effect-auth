@@ -1,9 +1,9 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Der from "./Der.ts";
@@ -12,7 +12,7 @@ import { GOOD_CERTIFICATE } from "./testing/IdpCertificates.ts";
 
 const certificateItems = Result.getSuccess(X509.derItems(GOOD_CERTIFICATE, "CERTIFICATE"));
 assert(Option.isSome(certificateItems), "certificate fixture parses");
-const certificateDerOption = Arr.head(certificateItems.value);
+const certificateDerOption = Array.head(certificateItems.value);
 assert(Option.isSome(certificateDerOption), "certificate fixture is non-empty");
 const certificateDer = certificateDerOption.value;
 
@@ -43,7 +43,9 @@ const TlvRecord = Schema.Struct({
 
 const expectCertificateRead = (der: Uint8Array) => {
   const result = X509.readCertificate(der);
-  expect(Option.exists(Result.getFailure(result), (error) => !P.isString(error))).toBe(false);
+  expect(Option.exists(Result.getFailure(result), (error) => !Predicate.isString(error))).toBe(
+    false,
+  );
 };
 
 describe("dottedOid", () => {
@@ -69,7 +71,7 @@ describe("untrusted DER and X.509 input", () => {
       start: 0,
       end: bytes.length,
     };
-    expect(Result.map(Der.children(bytes, parent), Arr.length)).toEqual(Result.succeed(count));
+    expect(Result.map(Der.children(bytes, parent), Array.length)).toEqual(Result.succeed(count));
   });
 
   it("dottedOid reads a long identifier in linear time", () => {
@@ -104,7 +106,7 @@ describe("untrusted DER and X.509 input", () => {
     ([list, index, tag]) =>
       Result.match(Der.nth(list, index, tag, "an element"), {
         onSuccess: (found) => found.tag === tag,
-        onFailure: (error) => P.isString(error),
+        onFailure: (error) => Predicate.isString(error),
       }),
   );
 

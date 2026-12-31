@@ -54,12 +54,12 @@ const capturingHttpClient = (onRequest: (req: Request) => void, respond: () => R
 const drive = <A, E>(
   pluginLayer: Layer.Layer<Hooks, never, Hooks | HttpClient.HttpClient | Digest.Digest>,
   clientLayer: Layer.Layer<HttpClient.HttpClient>,
-  f: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>,
+  transform: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const hooks = yield* Hooks;
-      return yield* f(hooks);
+      return yield* transform(hooks);
     }).pipe(
       Effect.provide(
         pluginLayer.pipe(
@@ -237,8 +237,8 @@ const driveWith = <A, E>(
   plugin: ReturnType<typeof HaveIBeenPwnedPlugin>,
   users: Layer.Layer<UserServiceStore>,
   client: Layer.Layer<HttpClient.HttpClient>,
-  f: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>,
-) => drive(plugin.pipe(Layer.provide(users)), client, f);
+  transform: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>,
+) => drive(plugin.pipe(Layer.provide(users)), client, transform);
 
 describe("HaveIBeenPwnedPlugin checkOnSignIn", () => {
   const pwd = "password123";

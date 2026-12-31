@@ -23,7 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
@@ -320,6 +320,7 @@ const cases: ReadonlyArray<Case> = [
           });
           yield* service.send(EMAIL);
           const error = yield* Effect.flip(service.verify(sent[0] ?? ""));
+
           return error._tag;
         }).pipe(Effect.provide(layer)),
       );
@@ -345,6 +346,7 @@ const cases: ReadonlyArray<Case> = [
           });
           yield* service.send(EMAIL, "sign-in");
           const error = yield* Effect.flip(service.signIn(EMAIL, sent[0] ?? ""));
+
           return error._tag;
         }).pipe(Effect.provide(layer)),
       );
@@ -370,6 +372,7 @@ const cases: ReadonlyArray<Case> = [
           });
           yield* service.send(PHONE, "sign-in");
           const error = yield* Effect.flip(service.signIn(PHONE, sent[0] ?? ""));
+
           return error._tag;
         }).pipe(Effect.provide(layer)),
       );
@@ -404,6 +407,7 @@ const cases: ReadonlyArray<Case> = [
             });
             const nonce = yield* service.createNonce;
             const error = yield* Effect.flip(service.signIn(signGoogleCredential(nonce), nonce));
+
             return error._tag;
           }).pipe(Effect.provide(layer)),
         ),
@@ -426,13 +430,14 @@ const cases: ReadonlyArray<Case> = [
           getById: (id) => Effect.succeed(MutableHashMap.get(providers, id)),
           getByDomain: (domain) =>
             Effect.succeed(
-              Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain),
+              Array.findFirst(MutableHashMap.values(providers), (value) => value.domain === domain),
             ),
-          list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
-          update: (p) =>
+          list: Effect.sync(() => Array.fromIterable(MutableHashMap.values(providers))),
+          update: (ssoProvider) =>
             Effect.sync(() =>
-              MutableHashMap.has(providers, p.id)
-                ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+              MutableHashMap.has(providers, ssoProvider.id)
+                ? (MutableHashMap.set(providers, ssoProvider.id, ssoProvider),
+                  Option.some(ssoProvider))
                 : Option.none(),
             ),
           delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
@@ -469,6 +474,7 @@ const cases: ReadonlyArray<Case> = [
           const error = yield* Effect.flip(
             sso.handleSamlCallback(provider.id, response, start.state),
           );
+
           return error._tag;
         }).pipe(Effect.provide(layer)),
       );
@@ -552,6 +558,7 @@ const cases: ReadonlyArray<Case> = [
             createdAt: yield* DateTime.now,
           };
           const error = yield* Effect.flip(scim.createUser(connection, { userName: EMAIL }));
+
           return error._tag;
         }).pipe(Effect.provide(layer)),
       );
@@ -575,7 +582,7 @@ describe("a store whose createUser reports created: false", () => {
       // The owner's identifier is as the writer left it: not re-claimed, not
       // verified. No session, and nothing else written.
       expect(
-        Arr.fromIterable(MutableHashMap.values(world.identifierRecords)).map(
+        Array.fromIterable(MutableHashMap.values(world.identifierRecords)).map(
           ({ userId, verified }) => ({ userId, verified }),
         ),
       ).toEqual([{ userId: world.owner.id, verified: false }]);

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Errors from "../Errors.ts";
 import type {
@@ -440,15 +440,15 @@ export const memoryOrganizationDomainStore = (
   getById: (domainId) => Effect.sync(() => MutableHashMap.get(records, domainId)),
   getVerifiedByDomain: (domain) =>
     Effect.sync(() =>
-      Arr.findFirst(
+      Array.findFirst(
         MutableHashMap.values(records),
         (record) => record.domain === domain && record.verificationState === "verified",
       ),
     ),
   listByOrganization: (organizationId) =>
     Effect.sync(() =>
-      Arr.sort(
-        Arr.fromIterable(MutableHashMap.values(records)).filter(
+      Array.sort(
+        Array.fromIterable(MutableHashMap.values(records)).filter(
           (record) => record.organizationId === organizationId,
         ),
         Order.mapInput(DateTime.Order, (record: OrganizationDomain) => record.createdAt),
@@ -456,8 +456,8 @@ export const memoryOrganizationDomainStore = (
     ),
   listByDomain: (domain) =>
     Effect.sync(() =>
-      Arr.sort(
-        Arr.fromIterable(MutableHashMap.values(records)).filter(
+      Array.sort(
+        Array.fromIterable(MutableHashMap.values(records)).filter(
           (record) => record.domain === domain,
         ),
         Order.mapInput(DateTime.Order, (record: OrganizationDomain) => record.createdAt),

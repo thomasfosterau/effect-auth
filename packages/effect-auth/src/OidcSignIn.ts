@@ -3,10 +3,10 @@
  * §3.1.2.1): the pure half of `OidcProviderService.authorize`'s `prompt`,
  * `max_age` and `id_token_hint` handling. Internal.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Types from "./Types.ts";
 
 /** The `prompt` values the provider implements. */
@@ -61,11 +61,11 @@ export const requiredSignIn = (input: {
     Option.exists(authentication, ({ at }) => isStale(at, maxAge, now));
   if (mustProve && !provedSince) return Option.some("login");
   if (Option.isSome(startedAt)) return Option.none();
-  return Arr.findFirst(["create", "select_account"] as const, (page) => prompts.includes(page));
+  return Array.findFirst(["create", "select_account"] as const, (page) => prompts.includes(page));
 };
 
 /** RFC 8176 `amr` values for the library's sign-in methods; one not listed has none. */
-const METHOD_REFERENCES: R.ReadonlyRecord<string, ReadonlyArray<string>> = {
+const METHOD_REFERENCES: Record.ReadonlyRecord<string, ReadonlyArray<string>> = {
   password: ["pwd"],
   passkey: ["pop"],
   "client-certificate": ["sc"],
@@ -79,7 +79,7 @@ const METHOD_REFERENCES: R.ReadonlyRecord<string, ReadonlyArray<string>> = {
 
 /** The default `assurance`: `amr` from {@link METHOD_REFERENCES}, and no `acr`. */
 export const defaultAssurance = (methods: ReadonlyArray<string>) => ({
-  amr: Arr.dedupe(
-    methods.flatMap((method) => Option.getOrElse(R.get(METHOD_REFERENCES, method), () => [])),
+  amr: Array.dedupe(
+    methods.flatMap((method) => Option.getOrElse(Record.get(METHOD_REFERENCES, method), () => [])),
   ),
 });

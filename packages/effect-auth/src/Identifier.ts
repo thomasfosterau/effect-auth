@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
@@ -232,7 +232,7 @@ export const lookupIdentifier = (
 ): Effect.Effect<Option.Option<Identifier>, Errors.AuthError> =>
   Effect.filterOrElse(
     store.getByValue(type, value),
-    (found) => !Option.exists(found, (i) => i.type !== type || i.value !== value),
+    (found) => !Option.exists(found, (item) => item.type !== type || item.value !== value),
     () =>
       Effect.as(
         Effect.logWarning(
@@ -264,8 +264,8 @@ const byCreatedAt: Order.Order<Identifier> = Order.mapInput(
  * earliest `createdAt` is primary.
  */
 export const primaryEmail = (identifiers: ReadonlyArray<Identifier>): Option.Option<Identifier> =>
-  Arr.head(
-    Arr.sort(
+  Array.head(
+    Array.sort(
       identifiers.filter((id) => id.type === "email" && id.verified),
       byCreatedAt,
     ),
@@ -282,8 +282,8 @@ export const primaryEmailValue = (identifiers: ReadonlyArray<Identifier>): Optio
  */
 export const anyEmail = (identifiers: ReadonlyArray<Identifier>): Option.Option<Identifier> =>
   Option.orElse(primaryEmail(identifiers), () =>
-    Arr.head(
-      Arr.sort(
+    Array.head(
+      Array.sort(
         identifiers.filter((id) => id.type === "email"),
         byCreatedAt,
       ),
@@ -456,6 +456,7 @@ export const replaceIdentifier = (
         id: from.id,
       });
     }
+
     return replaced.value;
   });
 
@@ -472,7 +473,7 @@ export const memoryIdentifierStore = (
   records: MutableHashMap.MutableHashMap<string, Identifier> = MutableHashMap.empty(),
 ): typeof IdentifierStore.Service => {
   const byValue = (type: IdentifierType, value: string): Option.Option<Identifier> =>
-    Arr.findFirst(
+    Array.findFirst(
       MutableHashMap.values(records),
       (identifier) => identifier.type === type && identifier.value === value,
     );
@@ -480,8 +481,11 @@ export const memoryIdentifierStore = (
     getByValue: (type, value) => Effect.sync(() => byValue(type, value)),
     listByUser: (userId) =>
       Effect.sync(() =>
-        Arr.sort(
-          Arr.filter(MutableHashMap.values(records), (identifier) => identifier.userId === userId),
+        Array.sort(
+          Array.filter(
+            MutableHashMap.values(records),
+            (identifier) => identifier.userId === userId,
+          ),
           byCreatedAt,
         ),
       ),
@@ -533,7 +537,7 @@ export const memoryIdentifierStore = (
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(records, id)),
     deleteByUser: (userId) =>
       Effect.sync(() => {
-        Arr.forEach(Arr.fromIterable(records), ([id, identifier]) => {
+        Array.forEach(Array.fromIterable(records), ([id, identifier]) => {
           if (identifier.userId === userId) MutableHashMap.remove(records, id);
         });
       }),
@@ -559,6 +563,7 @@ export const resolveUserByIdentifier = <E>(
     if (Option.isNone(found)) return Option.none();
     const identifier = found.value;
     const owner = yield* getUser(identifier.userId);
+
     return Option.map(owner, (user) => ({ user, identifier }));
   });
 
@@ -586,5 +591,6 @@ export const findIdentifierOwner = <E, E2>(
     const identifier = found.value;
     const user = yield* getUser(identifier.userId);
     if (Option.isNone(user)) return yield* Effect.fail(onDangling());
+
     return Option.some({ identifier, user: user.value });
   });

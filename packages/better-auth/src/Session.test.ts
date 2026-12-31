@@ -2,9 +2,9 @@ import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { fromNow, makeAuth, requestWith, rowOf, run, runExit, signUp } from "./testing/Fixtures.ts";
 import { BetterAuthInstance } from "./BetterAuth.ts";
@@ -29,8 +29,8 @@ describe("BetterAuthSessions.lookup", () => {
       const lookup = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-            s.lookup(requestWith({ cookie })),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({ cookie })),
           ),
         ),
       );
@@ -41,7 +41,7 @@ describe("BetterAuthSessions.lookup", () => {
       expect(found.session.userId).toBe(user.id);
       expect(found.session.id).not.toBe(token);
       expect(found.session).not.toHaveProperty("token");
-      expect(R.values(found.session.attributes)).not.toContain(token);
+      expect(Record.values(found.session.attributes)).not.toContain(token);
       expect(Auth.Types.sessionCredentialClass(found.session)).toBe("interactive");
     }),
   );
@@ -53,15 +53,17 @@ describe("BetterAuthSessions.lookup", () => {
       const anonymous = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) => s.lookup(requestWith({}))),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({})),
+          ),
         ),
       );
       expect(Option.isNone(anonymous.session)).toBe(true);
       const forged = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-            s.lookup(requestWith({ cookie: `better-auth.session_token=${token}.forged` })),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({ cookie: `better-auth.session_token=${token}.forged` })),
           ),
         ),
       );
@@ -78,8 +80,8 @@ describe("BetterAuthSessions.lookup", () => {
       const lookup = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-            s.lookup(requestWith({ authorization: `Bearer ${signed}` })),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({ authorization: `Bearer ${signed}` })),
           ),
         ),
       );
@@ -92,12 +94,14 @@ describe("BetterAuthSessions.lookup", () => {
     Effect.gen(function* () {
       const { auth, db } = makeAuth();
       const { cookie, user } = yield* Effect.promise(() => signUp(auth));
-      const row = rowOf(db, "user", (u) => u["id"] === user.id);
+      const row = rowOf(db, "user", (input) => input["id"] === user.id);
       row["banned"] = true;
       const lookup = (headers: Record<string, string>) =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) => s.lookup(requestWith(headers))),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith(headers)),
+          ),
         );
       expect(Option.isNone((yield* Effect.promise(() => lookup({ cookie }))).session)).toBe(true);
       row["banExpires"] = fromNow(-1000);
@@ -114,8 +118,8 @@ describe("BetterAuthSessions.lookup", () => {
       const lookup = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-            s.lookup(requestWith({ cookie })),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({ cookie })),
           ),
         ),
       );
@@ -134,8 +138,8 @@ describe("BetterAuthSessions.lookup", () => {
       const exit = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(Effect.service(BetterAuthSessions), (s) =>
-            s.lookup(requestWith({ cookie })),
+          Effect.flatMap(Effect.service(BetterAuthSessions), (state) =>
+            state.lookup(requestWith({ cookie })),
           ),
         ),
       );
@@ -173,7 +177,7 @@ describe("credentialConfig", () => {
       const config = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.map(Effect.service(BetterAuthSessions), (s) => s.credentialConfig),
+          Effect.map(Effect.service(BetterAuthSessions), (state) => state.credentialConfig),
         ),
       );
       const detect = (headers: Record<string, string>) =>
@@ -197,7 +201,7 @@ describe("SessionService over BetterAuth", () => {
       const valid = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession(token)),
+          Effect.flatMap(sessions, (state) => state.validateSession(token)),
         ),
       );
       expect(valid.user.id).toBe(user.id);
@@ -206,7 +210,7 @@ describe("SessionService over BetterAuth", () => {
       const unknown = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession("nope")),
+          Effect.flatMap(sessions, (state) => state.validateSession("nope")),
         ),
       );
       expect(failureTag(unknown)).toBeInstanceOf(Auth.Errors.SessionNotFoundError);
@@ -216,7 +220,7 @@ describe("SessionService over BetterAuth", () => {
       const banned = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession(token)),
+          Effect.flatMap(sessions, (state) => state.validateSession(token)),
         ),
       );
       expect(failureTag(banned)).toBeInstanceOf(Auth.Errors.UserBannedError);
@@ -227,7 +231,7 @@ describe("SessionService over BetterAuth", () => {
       const expired = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession(token)),
+          Effect.flatMap(sessions, (state) => state.validateSession(token)),
         ),
       );
       expect(failureTag(expired)).toBeInstanceOf(Auth.Errors.SessionExpiredError);
@@ -249,13 +253,13 @@ describe("SessionService over BetterAuth", () => {
         }),
       );
       const userId = first.user.id;
-      const stale = rowOf(db, "session", (s) => s["token"] === third.token);
+      const stale = rowOf(db, "session", (row) => row["token"] === third.token);
       stale["expiresAt"] = fromNow(-1000);
 
       const listed = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.listSessions(userId)),
+          Effect.flatMap(sessions, (state) => state.listSessions(userId)),
         ),
       );
       expect(listed).toHaveLength(2);
@@ -263,14 +267,14 @@ describe("SessionService over BetterAuth", () => {
       const keep = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession(first.token)),
+          Effect.flatMap(sessions, (state) => state.validateSession(first.token)),
         ),
       );
       expect(
         yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(sessions, (s) => s.revokeSessionById(userId, "no-such-id")),
+            Effect.flatMap(sessions, (state) => state.revokeSessionById(userId, "no-such-id")),
           ),
         ),
       ).toBe(false);
@@ -278,7 +282,9 @@ describe("SessionService over BetterAuth", () => {
         yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(sessions, (s) => s.revokeSessionById("someone-else", keep.session.id)),
+            Effect.flatMap(sessions, (state) =>
+              state.revokeSessionById("someone-else", keep.session.id),
+            ),
           ),
         ),
       ).toBe(false);
@@ -286,17 +292,17 @@ describe("SessionService over BetterAuth", () => {
       yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.revokeOtherSessions(userId, keep.session.id)),
+          Effect.flatMap(sessions, (state) => state.revokeOtherSessions(userId, keep.session.id)),
         ),
       );
-      expect(db["session"]?.map((s) => s["token"])).toEqual([first.token]);
+      expect(db["session"]?.map((row) => row["token"])).toEqual([first.token]);
       expect(second.token).not.toBe(first.token);
 
       expect(
         yield* Effect.promise(() =>
           run(
             auth,
-            Effect.flatMap(sessions, (s) => s.revokeSessionById(userId, keep.session.id)),
+            Effect.flatMap(sessions, (state) => state.revokeSessionById(userId, keep.session.id)),
           ),
         ),
       ).toBe(true);
@@ -307,19 +313,21 @@ describe("SessionService over BetterAuth", () => {
   it.effect("invalidates one session by token, and every session of a user", () =>
     Effect.gen(function* () {
       const { auth, db } = makeAuth();
-      const a = yield* Effect.promise(() => signUp(auth));
-      const b = yield* Effect.promise(() => signUp(auth));
+      const firstPromiseResult = yield* Effect.promise(() => signUp(auth));
+      const secondPromiseResult = yield* Effect.promise(() => signUp(auth));
       yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.invalidateSession(a.token)),
+          Effect.flatMap(sessions, (state) => state.invalidateSession(firstPromiseResult.token)),
         ),
       );
-      expect(db["session"]?.map((s) => s["token"])).toEqual([b.token]);
+      expect(db["session"]?.map((row) => row["token"])).toEqual([secondPromiseResult.token]);
       yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.invalidateUserSessions(b.user.id)),
+          Effect.flatMap(sessions, (state) =>
+            state.invalidateUserSessions(secondPromiseResult.user.id),
+          ),
         ),
       );
       expect(db["session"]).toHaveLength(0);
@@ -333,13 +341,15 @@ describe("SessionService over BetterAuth", () => {
       const { session } = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.validateSession(token)),
+          Effect.flatMap(sessions, (state) => state.validateSession(token)),
         ),
       );
       const updated = yield* Effect.promise(() =>
         run(
           auth,
-          Effect.flatMap(sessions, (s) => s.setSessionAttributes(session.id, { device: "laptop" })),
+          Effect.flatMap(sessions, (state) =>
+            state.setSessionAttributes(session.id, { device: "laptop" }),
+          ),
         ),
       );
       expect(updated.attributes["device"]).toBe("laptop");
@@ -347,21 +357,25 @@ describe("SessionService over BetterAuth", () => {
 
       const refused = yield* Effect.promise(() =>
         Promise.all(
-          Arr.map(["undeclared", "userId", "token", "impersonatedBy", "expiresAt"], (key) =>
+          Array.map(["undeclared", "userId", "token", "impersonatedBy", "expiresAt"], (key) =>
             runExit(
               auth,
-              Effect.flatMap(sessions, (s) => s.setSessionAttributes(session.id, { [key]: "x" })),
+              Effect.flatMap(sessions, (state) =>
+                state.setSessionAttributes(session.id, { [key]: "x" }),
+              ),
             ),
           ),
         ),
       );
-      Arr.forEach(refused, (exit) =>
+      Array.forEach(refused, (exit) =>
         expect(failureTag(exit)).toBeInstanceOf(Auth.Errors.AuthError),
       );
       const missing = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(sessions, (s) => s.setSessionAttributes("no-such-id", { device: "x" })),
+          Effect.flatMap(sessions, (state) =>
+            state.setSessionAttributes("no-such-id", { device: "x" }),
+          ),
         ),
       );
       expect(failureTag(missing)).toBeInstanceOf(Auth.Errors.SessionNotFoundError);
@@ -375,7 +389,7 @@ describe("SessionService over BetterAuth", () => {
       const exit = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(sessions, (s) => s.createSession(user.id)),
+          Effect.flatMap(sessions, (state) => state.createSession(user.id)),
         ),
       );
       expect(failureTag(exit)).toBeInstanceOf(Auth.Errors.AuthError);

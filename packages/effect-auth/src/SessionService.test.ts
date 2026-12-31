@@ -11,9 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { AuthError, SessionConfigError } from "./Errors.ts";
@@ -73,7 +73,7 @@ const mockSessionStore = {
 
   listByUserId: (userId: string) =>
     Effect.sync(() =>
-      Array.from(MutableHashMap.values(mockSessionStore.sessions)).filter(
+      globalThis.Array.from(MutableHashMap.values(mockSessionStore.sessions)).filter(
         (session) => session.userId === userId,
       ),
     ),
@@ -131,6 +131,7 @@ const initialLifetime = (sessionExpiresIn: SessionConfig["sessionExpiresIn"]) =>
     Effect.gen(function* () {
       const manager = yield* make({ sessionExpiresIn });
       const { session } = yield* manager.createSession("user1");
+
       return DateTime.toEpochMillis(session.expiresAt) - DateTime.toEpochMillis(session.createdAt);
     }),
     Context.merge(SessionStoreTest, UserStoreTest),
@@ -162,6 +163,7 @@ describe("SessionService", () => {
             const { token } = yield* manager.createSession("user1");
             const before = userReads;
             const validated = yield* manager.validateSession(token);
+
             return { validated, userReadsWhileValidating: userReads - before };
           }),
           Context.mergeAll(
@@ -298,10 +300,13 @@ describe("SessionService", () => {
           Effect.gen(function* () {
             const manager = yield* make(sessionConfig);
             const { session, token } = yield* manager.createSession("user1");
-            const storedKeys = Array.from(MutableHashMap.keys(mockSessionStore.sessions));
+            const storedKeys = globalThis.Array.from(
+              MutableHashMap.keys(mockSessionStore.sessions),
+            );
             const validated = yield* manager.validateSession(token);
             // The stored id is not a credential: presenting it finds nothing.
             const byStoredId = yield* Effect.result(manager.validateSession(session.id));
+
             return { token, session, storedKeys, validated, byStoredId };
           }),
           Context.merge(SessionStoreTest, UserStoreTest),
@@ -328,6 +333,7 @@ describe("SessionService", () => {
           const kept = yield* manager.createSession("user1");
           const other = yield* manager.createSession("user1");
           yield* manager.revokeOtherSessions("user1", kept.session.id);
+
           return {
             kept: yield* Effect.result(manager.validateSession(kept.token)),
             other: yield* Effect.result(manager.validateSession(other.token)),
@@ -353,6 +359,7 @@ describe("SessionService", () => {
           const byToken = yield* Effect.result(
             manager.setSessionAttributes(token, { theme: "light" }),
           );
+
           return { session, updated, byToken };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
@@ -410,6 +417,7 @@ describe("SessionService", () => {
             deviceGrant: { clientId: "cli", scopes: ["read"] },
           });
           const interactive = yield* manager.createSession("user1");
+
           return {
             machine: yield* manager.setSessionAttributes(machine.session.id, {
               credentialClass: "interactive",
@@ -449,6 +457,7 @@ describe("SessionService", () => {
           const manager = yield* make(sessionConfig);
           const issued = yield* manager.createSession("user1");
           yield* manager.invalidateSession(issued.token);
+
           return issued;
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
@@ -614,7 +623,9 @@ describe("SessionService", () => {
             }),
           listByUserId: (userId: string) =>
             Effect.sync(() =>
-              Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+              globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+                (state) => state.userId === userId,
+              ),
             ),
         };
 
@@ -632,6 +643,7 @@ describe("SessionService", () => {
             const session = yield* manager.createSession("user1");
             // First validate: created just now, timeSinceUpdate ≈ 0 < 100ms → skip.
             yield* manager.validateSession(session.token);
+
             return session.token;
           }),
           Context.merge(
@@ -691,6 +703,7 @@ describe("SessionService", () => {
           Effect.gen(function* () {
             const manager = yield* make(writeEveryCall);
             const issued = yield* manager.createSession("user1", { a: 1 });
+
             return {
               validated: yield* manager.validateSession(issued.token),
               stored: yield* store.get(issued.session.id),
@@ -726,6 +739,7 @@ describe("SessionService", () => {
             Effect.gen(function* () {
               const manager = yield* make(writeEveryCall);
               const issued = yield* manager.createSession("user1");
+
               return {
                 result: yield* Effect.result(manager.validateSession(issued.token)),
                 stored: yield* store.get(issued.session.id),
@@ -774,7 +788,9 @@ describe("SessionService", () => {
             }),
           listByUserId: (userId: string) =>
             Effect.sync(() =>
-              Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+              globalThis.Array.from(MutableHashMap.values(sessions)).filter(
+                (state) => state.userId === userId,
+              ),
             ),
         };
 
@@ -865,6 +881,7 @@ describe("SessionService", () => {
           const refreshed = yield* manager.validateSession(issued.token);
           yield* TestClock.adjust("31 seconds");
           const late = yield* Effect.result(manager.validateSession(issued.token));
+
           return { deadline, issued, refreshed, late };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
@@ -912,6 +929,7 @@ describe("session input hooks", () => {
           const manager = yield* make(sessionConfig);
           const issued = yield* manager.createSession("user1");
           const answered = yield* manager.validateSession(issued.token);
+
           return { token: issued.token, validated: answered };
         }),
         hooks,
@@ -935,6 +953,7 @@ describe("session input hooks", () => {
           const manager = yield* make(sessionConfig);
           const issued = yield* manager.createSession("user1");
           yield* manager.invalidateSession(issued.token);
+
           return issued.token;
         }),
         hooks,
@@ -976,6 +995,7 @@ describe("session input hooks", () => {
           const manager = yield* make(sessionConfig);
           const issued = yield* manager.createSession("user1");
           const outcome = yield* Effect.result(manager.invalidateSession(issued.token));
+
           return { token: issued.token, result: outcome };
         }),
         hooks,
@@ -1006,6 +1026,7 @@ describe("session input hooks", () => {
           const answered = yield* manager.validateSession(mine.token);
           target = theirs.session.id;
           yield* manager.invalidateSession(mine.token);
+
           return { first: mine, second: theirs, validated: answered };
         }),
         hooks,
@@ -1027,7 +1048,10 @@ describe("session input hooks", () => {
       const Spy = makePlugin(
         Effect.gen(function* () {
           const inner = yield* Hooks;
-          const impls: PluginImpls = R.fromEntries(Arr.map(R.keys(inner), (key) => [key, record]));
+
+          const impls: PluginImpls = Record.fromEntries(
+            Array.map(Record.keys(inner), (key) => [key, record]),
+          );
           return impls;
         }),
       );
@@ -1039,6 +1063,7 @@ describe("session input hooks", () => {
           const issued = yield* manager.createSession("user1");
           yield* manager.validateSession(issued.token);
           yield* manager.invalidateSession(issued.token);
+
           return issued.token;
         }),
         hooks,
@@ -1184,6 +1209,7 @@ describe("user standing, enforced with no plugin", () => {
             const refused = yield* Effect.result(manager.validateSession(token));
             setUser(standing("standing-user", {}));
             const served = yield* manager.validateSession(token);
+
             return { refused, served };
           }),
         ),

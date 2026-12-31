@@ -3,7 +3,7 @@
  * receives, each behind its own `Http.make` handler, and every request between
  * them goes through those handlers.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -54,6 +54,7 @@ const connectedTo = (handler: () => Handler) =>
     HttpClient.make(
       Effect.fnUntraced(function* (request) {
         const web = yield* Effect.orDie(HttpClientRequest.toWeb(request));
+
         return HttpClientResponse.fromWeb(request, yield* Effect.promise(() => handler()(web)));
       }),
     ),
@@ -285,7 +286,7 @@ describe("Shared Signals over HTTP", () => {
     const list = await idp.handler(manage("GET", "/ssf/streams"));
     expect(await list.json()).toEqual([]);
     const more = await Promise.all(
-      Arr.makeBy(10, () => statusOf(manage("POST", "/ssf/streams", newStream))),
+      Array.makeBy(10, () => statusOf(manage("POST", "/ssf/streams", newStream))),
     );
     expect(more).toContain(201);
     expect(await statusOf(manage("POST", "/ssf/streams", newStream))).toBe(409);

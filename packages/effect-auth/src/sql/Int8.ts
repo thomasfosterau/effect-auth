@@ -7,8 +7,8 @@
  */
 
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Auth from "../index.ts";
@@ -19,10 +19,10 @@ import { schemaStatements } from "./Schema.ts";
  * every table that has it (`Int8.test.ts` pins this), so a row's column of
  * that name is an `int8` on Postgres.
  */
-export const bigintColumns: ReadonlyArray<string> = Arr.dedupe(
+export const bigintColumns: ReadonlyArray<string> = Array.dedupe(
   schemaStatements.flatMap((statement) =>
-    Arr.getSomes(
-      Arr.map([...statement.matchAll(/^\s*(\w+)\s+BIGINT\b/gm)], (match) => Arr.get(match, 1)),
+    Array.getSomes(
+      Array.map([...statement.matchAll(/^\s*(\w+)\s+BIGINT\b/gm)], (match) => Array.get(match, 1)),
     ),
   ),
 );
@@ -75,18 +75,18 @@ export const decodeBigintColumns = <A extends object>(
     Effect.mapError(failure("row")),
     Effect.flatMap((record) =>
       Effect.forEach(
-        Arr.filter(
-          R.toEntries(record),
-          ([column, value]) => value != null && Arr.contains(bigintColumns, column),
+        Array.filter(
+          Record.toEntries(record),
+          ([column, value]) => value != null && Array.contains(bigintColumns, column),
         ),
         ([column, value]) =>
           decodeInt8(value).pipe(
-            Effect.map((n) => [column, n] as const),
+            Effect.map((count) => [column, count] as const),
             Effect.mapError(failure(column)),
           ),
         { concurrency: 1 },
       ),
     ),
-    Effect.map((entries): A => Object.assign({}, row, R.fromEntries(entries))),
+    Effect.map((entries): A => Object.assign({}, row, Record.fromEntries(entries))),
   );
 };

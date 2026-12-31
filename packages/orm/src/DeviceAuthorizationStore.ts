@@ -3,7 +3,7 @@
  * pending requests, settled once and claimed once.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,7 +41,7 @@ const toRecord = ({ userId, ...row }: Row): DeviceRecord => ({
   ...presentKeys({ userId }),
 });
 
-const first = (rows: ReadonlyArray<unknown>) => Option.map(Arr.head(asRows(rows)), toRecord);
+const first = (rows: ReadonlyArray<unknown>) => Option.map(Array.head(asRows(rows)), toRecord);
 
 /** `DeviceAuthorizationStore` over the device authorizations table of `tables`. */
 export const make = (

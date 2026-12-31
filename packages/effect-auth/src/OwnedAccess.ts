@@ -11,7 +11,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { ServeableAxis } from "./Cacheability.ts";
 import * as Condition from "./Condition.ts";
@@ -336,7 +336,7 @@ const ask = <I, S>(
   subject: Option.Option<string>,
   question: (seam: S, subject: string) => Effect.Effect<boolean, RelationLookupError>,
 ): Effect.Effect<boolean, RelationLookupError> =>
-  Option.match(Option.filter(subject, P.isString), {
+  Option.match(Option.filter(subject, Predicate.isString), {
     onNone: () => Effect.succeed(false),
     onSome: (asked) =>
       Effect.flatMap(Effect.serviceOption(key), (seam) =>
@@ -615,7 +615,7 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
         visibility: row.visibility,
         draft: row.draft === true,
         unapproved: row.unapproved === true,
-        ...definedKeys({ group: P.isString(row.groupId) ? row.groupId : undefined }),
+        ...definedKeys({ group: Predicate.isString(row.groupId) ? row.groupId : undefined }),
       },
     });
     return Policy.decidePure(
@@ -638,6 +638,7 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
       // only for a signed-in viewer: ask the seams then, and not before.
       if (Option.isNone(viewer)) return false;
       const facts = yield* relationFacts(viewer.value.id, questionsFor(row));
+
       return (facts.follows || facts.member) && decide(viewer, row, facts);
     });
 

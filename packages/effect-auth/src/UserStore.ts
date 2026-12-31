@@ -162,6 +162,7 @@ export const createUserWithIdentifier = <E, R>(
               held.id,
               identifier.verifiedAt ?? (yield* DateTime.now),
             );
+
             return Option.getOrElse(verified, () => held);
           }),
         // A store that cannot hold the first identifier cannot serve this
@@ -169,5 +170,6 @@ export const createUserWithIdentifier = <E, R>(
         IdentifierRefusedError: (error) => Effect.fail(Identifier.refusalAuthError(error)),
       }),
     );
+
     return { user, identifier: claimed };
   });

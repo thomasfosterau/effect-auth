@@ -131,6 +131,7 @@ const make = (
         const user = found.value;
         const check = verified.userVerified && userVerifiedSkips ? satisfied : checkSecondFactor;
         const outcome = yield* sessionOrChallenge(sessions, check, user, "passkey", attributes);
+
         return { user, ...outcome };
       }),
     };

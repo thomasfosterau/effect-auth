@@ -12,9 +12,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
 import * as Condition from "./Condition.ts";
@@ -51,7 +51,7 @@ export const inSlot: TemplateScope = { _tag: "inSlot" };
 
 /** Is this template scope a slot awaiting a link value? */
 export const isSlot = (scope: TemplateScope): boolean =>
-  P.isTagged(scope, "eqSlot") || P.isTagged(scope, "inSlot");
+  Predicate.isTagged(scope, "eqSlot") || Predicate.isTagged(scope, "inSlot");
 
 /**
  * A policy with slots. Same shape as {@link Policy.DeclarativePolicy} except
@@ -396,7 +396,7 @@ export const effectivePolicies = (
     const links = yield* store.listLinks();
     // One `listTemplates` for every link, not a `getTemplate` per link.
     const templates = MutableHashMap.fromIterable(
-      Arr.map(yield* store.listTemplates, (found) => [found.id, found] as const),
+      Array.map(yield* store.listTemplates, (found) => [found.id, found] as const),
     );
     const linked = yield* Effect.forEach(
       links,
@@ -420,6 +420,7 @@ export const effectivePolicies = (
       },
       { concurrency: 1 },
     );
+
     return [...stored, ...linked];
   });
 
@@ -489,28 +490,28 @@ export const memoryPolicyStore = (
 
   return {
     getPolicy: (id) => Effect.sync(() => MutableHashMap.get(policies, id)),
-    listPolicies: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(policies))),
+    listPolicies: Effect.sync(() => Array.fromIterable(MutableHashMap.values(policies))),
     createPolicy: (policy) => bounded("Policy", policy, insert(policies, "Policy", policy)),
     updatePolicy: (policy) => bounded("Policy", policy, replace(policies, policy)),
     deletePolicy: (id) => Effect.sync(() => void MutableHashMap.remove(policies, id)),
 
     getTemplate: (id) => Effect.sync(() => MutableHashMap.get(templates, id)),
-    listTemplates: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(templates))),
+    listTemplates: Effect.sync(() => Array.fromIterable(MutableHashMap.values(templates))),
     createTemplate: (value) =>
       bounded("Policy template", value, insert(templates, "Policy template", value)),
     updateTemplate: (value) => bounded("Policy template", value, replace(templates, value)),
     deleteTemplate: (id) =>
       Effect.sync(() => {
         MutableHashMap.remove(templates, id);
-        Arr.forEach(
-          Arr.filter(Arr.fromIterable(links), ([, link]) => link.templateId === id),
+        Array.forEach(
+          Array.filter(Array.fromIterable(links), ([, link]) => link.templateId === id),
           ([linkId]) => void MutableHashMap.remove(links, linkId),
         );
       }),
 
     listLinks: (templateId) =>
       Effect.sync(() =>
-        Arr.fromIterable(MutableHashMap.values(links)).filter(
+        Array.fromIterable(MutableHashMap.values(links)).filter(
           (link) => templateId === undefined || link.templateId === templateId,
         ),
       ),
@@ -520,8 +521,8 @@ export const memoryPolicyStore = (
   } satisfies typeof PolicyStore.Service;
 };
 
-const scope = (s: TemplateScope): Policy.Scope =>
-  Match.value(s).pipe(
+const scope = (slot: TemplateScope): Policy.Scope =>
+  Match.value(slot).pipe(
     Match.tag("eqSlot", "inSlot", (): Policy.Scope => Policy.any),
     Match.orElse((fixed) => fixed),
   );

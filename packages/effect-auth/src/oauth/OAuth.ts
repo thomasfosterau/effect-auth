@@ -16,12 +16,12 @@ import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
 import { guardRecentSession } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { Base64, Base64Url, Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -425,6 +425,7 @@ export const derivedPKCE = (
 > =>
   Effect.gen(function* () {
     const codeVerifier = yield* (yield* RootSecret.pkceVerifier)(state);
+
     return { codeVerifier, codeChallenge: yield* pkceChallenge(codeVerifier) };
   });
 
@@ -518,17 +519,17 @@ const readTokenResponse = (
     Effect.map((body): OAuthTokenResponse => ({
       access_token: body.access_token,
       token_type: body.token_type ?? "Bearer",
-      ...(P.isNotNullish(body.expires_in) && { expires_in: body.expires_in }),
-      ...(P.isNotNullish(body.refresh_token) && { refresh_token: body.refresh_token }),
-      ...(P.isNotNullish(body.scope) && {
-        scope: P.isString(body.scope) ? body.scope : body.scope.join(" "),
+      ...(Predicate.isNotNullish(body.expires_in) && { expires_in: body.expires_in }),
+      ...(Predicate.isNotNullish(body.refresh_token) && { refresh_token: body.refresh_token }),
+      ...(Predicate.isNotNullish(body.scope) && {
+        scope: Predicate.isString(body.scope) ? body.scope : body.scope.join(" "),
       }),
-      ...(P.isNotNullish(body.id_token) && { id_token: body.id_token }),
+      ...(Predicate.isNotNullish(body.id_token) && { id_token: body.id_token }),
     })),
   );
 
 /** Whether a JSON value is an object (not an array or `null`). */
-const isJsonObject = (json: Schema.Json): json is Types.JsonObject => P.isObject(json);
+const isJsonObject = (json: Schema.Json): json is Types.JsonObject => Predicate.isObject(json);
 
 const isJsonObjectValue = Schema.is(Types.JsonObject);
 
@@ -565,7 +566,7 @@ const splitIdToken = (idToken: string): Option.Option<readonly [string, string, 
   return headerSeg === undefined ||
     payloadSeg === undefined ||
     signatureSeg === undefined ||
-    Arr.isReadonlyArrayNonEmpty(rest)
+    Array.isReadonlyArrayNonEmpty(rest)
     ? Option.none()
     : Option.some([headerSeg, payloadSeg, signatureSeg]);
 };
@@ -604,6 +605,7 @@ const fetchProviderJwks = (
           }),
       ),
     );
+
     return jwks.keys ?? [];
   });
 
@@ -622,8 +624,8 @@ const fetchIdTokenJwk = (
     const kid = header["kid"];
     const pick: RemoteJwks.Pick = (keys) =>
       Option.orElse(
-        Arr.findFirst(keys, (k) => k["kid"] === kid),
-        () => (keys.length === 1 ? Arr.head(keys) : Option.none()),
+        Array.findFirst(keys, (key) => key["kid"] === kid),
+        () => (keys.length === 1 ? Array.head(keys) : Option.none()),
       );
     const fetch = fetchProviderJwks(params.provider, params.jwksEndpoint);
     const keySets = yield* Effect.serviceOption(RemoteJwks.KeySets);
@@ -638,12 +640,13 @@ const fetchIdTokenJwk = (
         provider: params.provider,
       });
     }
+
     return jwk.value;
   });
 
 /** Whether a claim is the expected value, or one of them. */
 const isOneOf = (claim: unknown, expected: string | ReadonlyArray<string>) =>
-  P.isString(claim) && Arr.ensure(expected).includes(claim);
+  Predicate.isString(claim) && Array.ensure(expected).includes(claim);
 
 /** `iss` is the expected issuer, or one of them. */
 const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) =>
@@ -655,7 +658,7 @@ const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) =>
  */
 const audienceFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
   const aud = payload["aud"];
-  const audiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
+  const audiences = Predicate.isString(aud) ? [aud] : globalThis.Array.isArray(aud) ? aud : [];
   if (!audiences.includes(params.audience)) return Option.some("id_token audience mismatch");
   const azp = payload["azp"];
   return (audiences.length > 1 || azp !== undefined) && azp !== params.audience
@@ -667,10 +670,10 @@ const audienceFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
 const lifetimeFailure = (payload: Types.JsonObject, now: number) => {
   const nowSec = now / 1000;
   const exp = payload["exp"];
-  if (!P.isNumber(exp)) return Option.some("id_token has no exp");
+  if (!Predicate.isNumber(exp)) return Option.some("id_token has no exp");
   if (nowSec >= exp) return Option.some("id_token expired");
   const nbf = payload["nbf"];
-  return nbf !== undefined && (!P.isNumber(nbf) || nbf > nowSec)
+  return nbf !== undefined && (!Predicate.isNumber(nbf) || nbf > nowSec)
     ? Option.some("id_token not yet valid")
     : Option.none();
 };
@@ -762,14 +765,14 @@ const verifyIdTokenClaims = (
  * which {@link provider} refuses.
  */
 const idString = (id: unknown): string =>
-  P.isString(id) ? id : P.isNumber(id) || P.isBigInt(id) ? `${id}` : "";
+  Predicate.isString(id) ? id : Predicate.isNumber(id) || Predicate.isBigInt(id) ? `${id}` : "";
 
 /**
  * `email_verified` as a boolean: providers send it as one, or (Apple) as the
  * string `"true"` / `"false"`. Anything else is left out, so unverified.
  */
 const emailVerifiedClaim = (value: unknown): { readonly email_verified?: boolean } =>
-  P.isBoolean(value)
+  Predicate.isBoolean(value)
     ? { email_verified: value }
     : value === "true" || value === "false"
       ? { email_verified: value === "true" }
@@ -799,10 +802,10 @@ const claimsToUserInfo = (claims: Types.JsonObject): OAuthUserInfo => {
     {},
     withoutAddress(claims),
     { id: idString(claims["sub"] ?? claims["id"]) },
-    P.isString(email) ? { email } : {},
+    Predicate.isString(email) ? { email } : {},
     emailVerifiedClaim(email_verified),
-    P.isString(name) ? { name } : {},
-    P.isString(picture) ? { picture } : {},
+    Predicate.isString(name) ? { name } : {},
+    Predicate.isString(picture) ? { picture } : {},
   );
 };
 
@@ -914,6 +917,7 @@ const fetchProviderOk = (
         provider,
       });
     }
+
     return response;
   });
 
@@ -1013,7 +1017,7 @@ export const provider = (
         if (nonce) {
           params.set("nonce", nonce);
         }
-        Arr.forEach(R.toEntries(config.authorizationParams ?? {}), ([key, value]) =>
+        Array.forEach(Record.toEntries(config.authorizationParams ?? {}), ([key, value]) =>
           params.set(key, value),
         );
 
@@ -1429,6 +1433,7 @@ export const make = (
           account.refreshToken !== undefined
             ? yield* sealer.seal(account.refreshToken, tokenRow(account, "refresh"))
             : undefined;
+
         return {
           ...account,
           accessToken,
@@ -1443,6 +1448,7 @@ export const make = (
           account.refreshToken !== undefined
             ? yield* sealer.open(account.refreshToken, tokenRow(account, "refresh"))
             : undefined;
+
         return {
           ...account,
           accessToken,
@@ -1484,6 +1490,7 @@ export const make = (
             state,
           });
         }
+
         return stateEntry;
       });
 
@@ -1507,6 +1514,7 @@ export const make = (
         });
         // A hand-written provider is held to the account-id rule too.
         const userInfo = yield* requireAccountId(providerInstance.name, profile);
+
         return { tokens, userInfo };
       }).pipe(OutboundHttp.provide(outbound));
 
@@ -1528,7 +1536,7 @@ export const make = (
           return yield* providerMismatch(binding.provider, stateEntry.provider);
         }
 
-        const providerInstance = Option.getOrUndefined(R.get(providers, stateEntry.provider));
+        const providerInstance = Option.getOrUndefined(Record.get(providers, stateEntry.provider));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${stateEntry.provider} not found`,
@@ -1650,6 +1658,7 @@ export const make = (
         if (!existing.verified) {
           yield* proveAddress({ ...firstProof, oauthAccounts: accountStore }, existing);
         }
+
         return user;
       });
 
@@ -1671,6 +1680,7 @@ export const make = (
               identifier,
             }),
         ).pipe(Effect.catchTag("IdentifierTakenError", () => Effect.fail(emailInUse(email))));
+
         return created.user;
       });
 
@@ -1681,7 +1691,7 @@ export const make = (
           urlOptions?: { scopes?: readonly string[]; returnTo?: string; linkUserId?: string },
         ) =>
           Effect.gen(function* () {
-            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
+            const providerInstance = Option.getOrUndefined(Record.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -1859,7 +1869,7 @@ export const make = (
           return yield* providerMismatch(providerName, stateEntry.provider);
         }
 
-        const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
+        const providerInstance = Option.getOrUndefined(Record.get(providers, providerName));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${providerName} not found`,
@@ -1948,7 +1958,7 @@ export const make = (
         yield* guardCurrentSession;
         yield* guardRecentSession("Confirm it's you to change your linked accounts");
         const accounts = yield* accountStore.getByUserId(userId);
-        const account = accounts.find((a) => a.provider === providerName);
+        const account = accounts.find((oAuthAccount) => oAuthAccount.provider === providerName);
 
         if (!account) {
           return yield* new OAuthAccountNotFoundError({
@@ -1963,7 +1973,9 @@ export const make = (
         // implement `hasPassword`, the guard fails open — it assumes another
         // credential exists and permits the unlink.
         if (!(opts?.allowUnlinkingAll ?? false)) {
-          const remainingOAuth = accounts.filter((a) => a.provider !== providerName).length;
+          const remainingOAuth = accounts.filter(
+            (oAuthAccount) => oAuthAccount.provider !== providerName,
+          ).length;
           const hasPass = accountStore.hasPassword ? yield* accountStore.hasPassword(userId) : true;
           if (remainingOAuth === 0 && !hasPass) {
             return yield* new OAuthLastCredentialError({
@@ -1980,7 +1992,7 @@ export const make = (
         (userId: string, providerName: string) =>
           Effect.gen(function* () {
             const accounts = yield* accountStore.getByUserId(userId);
-            const account = accounts.find((a) => a.provider === providerName);
+            const account = accounts.find((oAuthAccount) => oAuthAccount.provider === providerName);
 
             if (!account) {
               return yield* new OAuthAccountNotFoundError({
@@ -2005,7 +2017,7 @@ export const make = (
               });
             }
 
-            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
+            const providerInstance = Option.getOrUndefined(Record.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -2098,8 +2110,8 @@ const githubPrimaryEmail = (
   ).pipe(
     Effect.flatMap((response) => readJson("github", response, "email list")),
     Effect.map((body) => {
-      const primary = Array.isArray(body)
-        ? Arr.findFirst(body, (entry) => isJsonObject(entry) && entry["primary"] === true).pipe(
+      const primary = globalThis.Array.isArray(body)
+        ? Array.findFirst(body, (entry) => isJsonObject(entry) && entry["primary"] === true).pipe(
             Option.filter(isJsonObject),
           )
         : Option.none();
@@ -2153,6 +2165,7 @@ export const GitHubProvider = (config: {
           ),
         ),
       );
+
       if (Option.isNone(primary)) return info;
       return { ...info, email: primary.value.email, email_verified: primary.value.verified };
     });
@@ -2221,7 +2234,8 @@ export interface OAuthClientConfig {
 }
 
 /** A value as a `string`: `None` for anything else. */
-export const str = (v: unknown): Option.Option<string> => Option.liftPredicate(v, P.isString);
+export const str = (value: unknown): Option.Option<string> =>
+  Option.liftPredicate(value, Predicate.isString);
 
 /**
  * Safely traverse a nested object by a chain of keys. Returns `undefined`
@@ -2230,10 +2244,11 @@ export const str = (v: unknown): Option.Option<string> => Option.liftPredicate(v
  * @example
  * nested(raw["picture"], "data", "url") // → raw.picture?.data?.url
  */
-export const nested = (v: unknown, ...path: string[]): unknown =>
+export const nested = (value: unknown, ...path: string[]): unknown =>
   path.reduce<unknown>(
-    (acc, key) => (P.isObjectOrArray(acc) && P.hasProperty(acc, key) ? acc[key] : undefined),
-    v,
+    (acc, key) =>
+      Predicate.isObjectOrArray(acc) && Predicate.hasProperty(acc, key) ? acc[key] : undefined,
+    value,
   );
 
 /**
@@ -2242,7 +2257,7 @@ export const nested = (v: unknown, ...path: string[]): unknown =>
  * trusts them.
  */
 const withoutAddress = (raw: Types.JsonObject): Types.JsonObject =>
-  R.filter(raw, (_, key) => key !== "email" && key !== "email_verified");
+  Record.filter(raw, (_, key) => key !== "email" && key !== "email_verified");
 
 /**
  * Build an {@link OAuthUserInfo} from a base record plus normalized identity
@@ -2458,7 +2473,9 @@ export const SpotifyProvider = (config: OAuthClientConfig): OAuthProvider =>
       tokenAuthMethod: "basic",
       mapProfile: (raw) => {
         const images = raw["images"];
-        const picture = Array.isArray(images) ? str(nested(images[0], "url")) : Option.none();
+        const picture = globalThis.Array.isArray(images)
+          ? str(nested(images[0], "url"))
+          : Option.none();
         return profile(raw, {
           id: raw["id"],
           email: str(raw["email"]),
@@ -2596,7 +2613,7 @@ export const SlackProvider = (config: OAuthClientConfig): OAuthProvider =>
         const sub = str(raw["sub"]);
         return profile(raw, {
           id: Option.getOrElse(
-            Option.zipWith(team, sub, (t, s) => `${t}:${s}`),
+            Option.zipWith(team, sub, (firstText, secondText) => `${firstText}:${secondText}`),
             () => "",
           ),
           email: str(raw["email"]),
@@ -2621,11 +2638,14 @@ export const ZoomProvider = (config: OAuthClientConfig): OAuthProvider =>
       scopes: ["user:read"],
       tokenAuthMethod: "basic",
       mapProfile: (raw) => {
-        const name = Arr.join(Arr.getSomes([str(raw["first_name"]), str(raw["last_name"])]), " ");
+        const name = Array.join(
+          Array.getSomes([str(raw["first_name"]), str(raw["last_name"])]),
+          " ",
+        );
         return profile(raw, {
           id: raw["id"],
           email: str(raw["email"]),
-          name: Option.liftPredicate(name, Str.isNonEmpty),
+          name: Option.liftPredicate(name, String.isNonEmpty),
           picture: str(raw["pic_url"]),
         });
       },
@@ -2699,7 +2719,7 @@ export const KickProvider = (config: OAuthClientConfig): OAuthProvider =>
       mapProfile: (raw) => {
         const data = raw["data"];
         // Kick's users endpoint answers `{ data: [user] }`.
-        const user = userObject(raw, Array.isArray(data) ? data[0] : undefined);
+        const user = userObject(raw, globalThis.Array.isArray(data) ? data[0] : undefined);
         return profile(user, {
           id: user["user_id"] ?? user["id"],
           email: str(user["email"]),
@@ -2779,9 +2799,11 @@ export const discoverOAuthEndpoints = (
       });
     }
     const authorization = Option.getOrUndefined(
-      Option.filter(str(doc["authorization_endpoint"]), Str.isNonEmpty),
+      Option.filter(str(doc["authorization_endpoint"]), String.isNonEmpty),
     );
-    const token = Option.getOrUndefined(Option.filter(str(doc["token_endpoint"]), Str.isNonEmpty));
+    const token = Option.getOrUndefined(
+      Option.filter(str(doc["token_endpoint"]), String.isNonEmpty),
+    );
     if (authorization === undefined || token === undefined) {
       return yield* new OAuthProviderError({
         message: "OIDC discovery document is missing authorization_endpoint or token_endpoint",
@@ -2798,13 +2820,16 @@ export const discoverOAuthEndpoints = (
     }
     const userInfo = Option.getOrUndefined(str(doc["userinfo_endpoint"]));
     const jwks = Option.getOrUndefined(str(doc["jwks_uri"]));
-    const endpoints = [issuer, authorization, token, userInfo, jwks].filter(P.isNotUndefined);
+    const endpoints = [issuer, authorization, token, userInfo, jwks].filter(
+      Predicate.isNotUndefined,
+    );
     if (!endpoints.every(isHttpsUrl)) {
       return yield* new OAuthProviderError({
         message: "OIDC discovery document names an endpoint that is not https",
         provider: issuerUrl,
       });
     }
+
     return {
       issuer,
       authorizationEndpoint: authorization,

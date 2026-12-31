@@ -9,7 +9,7 @@
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -120,7 +120,7 @@ export const HaveIBeenPwnedPlugin = (config: HibpConfig = {}) => {
             Effect.map((response) => response.body),
             Effect.timeout(timeout),
             Effect.map((body) =>
-              Arr.findFirst(body.split("\n"), (line) => {
+              Array.findFirst(body.split("\n"), (line) => {
                 const [suf, count] = line.trim().split(":");
                 return suf === suffix ? Option.some(Number(count) || 0) : Option.none();
               }).pipe(Option.getOrElse(() => 0)),
@@ -176,6 +176,7 @@ export const HaveIBeenPwnedPlugin = (config: HibpConfig = {}) => {
             });
           }
           yield* setMark(args.userId, breached);
+
           return args;
         });
 

@@ -7,8 +7,8 @@
  * @module redirect
  */
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 
 /** C0 controls and DEL: a browser strips some of them while parsing a URL, which can turn `/\t/evil` into `//evil`. */
 const isControlCharacter = (character: string): boolean => {
@@ -46,12 +46,12 @@ const PROBE_ORIGIN = "https://redirect.invalid";
  * @category redirects
  */
 export const safeRedirect = (given: string | Option.Option<string>, fallback: string): string => {
-  const candidate = P.isString(given) ? Option.some(given) : given;
+  const candidate = Predicate.isString(given) ? Option.some(given) : given;
   if (Option.isNone(candidate)) return fallback;
   const target = candidate.value;
   if (!target.startsWith("/")) return fallback;
   if (target.startsWith("//") || target.includes("\\")) return fallback;
-  if (Arr.some(Arr.fromIterable(target), isControlCharacter)) return fallback;
+  if (Array.some(Array.fromIterable(target), isControlCharacter)) return fallback;
   return URL.canParse(target, PROBE_ORIGIN) && new URL(target, PROBE_ORIGIN).origin === PROBE_ORIGIN
     ? target
     : fallback;

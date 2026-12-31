@@ -2,7 +2,7 @@
  * Pushed authorization requests (RFC 9126) and the checks of the FAPI 2.0
  * profile that need no store. `OidcProvider` re-exports the public part.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -149,7 +149,7 @@ export const conflicts = (
   sent: Partial<OidcAuthorizationParameters>,
   pushed: OidcAuthorizationParameters,
 ): boolean =>
-  Arr.some(PARAMETERS, (name) => sent[name] !== undefined && sent[name] !== pushed[name]);
+  Array.some(PARAMETERS, (name) => sent[name] !== undefined && sent[name] !== pushed[name]);
 
 /** Whether `jkt` is a SHA-256 thumbprint, base64url. */
 export const isThumbprint = (jkt: string): boolean => /^[A-Za-z0-9_-]{43}$/.test(jkt);
@@ -180,10 +180,10 @@ export interface Fapi2Facts {
 
 /** Everything that keeps a configuration from FAPI 2.0 Security Profile §5.3.2 and §5.4. */
 export const fapi2Problems = (facts: Fapi2Facts): ReadonlyArray<string> =>
-  Arr.getSomes([
+  Array.getSomes([
     Option.liftPredicate(
       `clients without jwks (only private_key_jwt is allowed): ${facts.clientsWithoutKeys.join(", ")}`,
-      () => Arr.isReadonlyArrayNonEmpty(facts.clientsWithoutKeys),
+      () => Array.isReadonlyArrayNonEmpty(facts.clientsWithoutKeys),
     ),
     Option.liftPredicate(
       "an http redirect URI that is not a loopback address",
@@ -203,6 +203,8 @@ export const fapi2Problems = (facts: Fapi2Facts): ReadonlyArray<string> =>
     Option.liftPredicate(
       "a JwtService that signs with none of PS256, ES256 and EdDSA",
       () =>
-        !Arr.some(facts.idTokenAlgorithms, (alg) => Arr.contains(FAPI2_ID_TOKEN_ALGORITHMS, alg)),
+        !Array.some(facts.idTokenAlgorithms, (alg) =>
+          Array.contains(FAPI2_ID_TOKEN_ALGORITHMS, alg),
+        ),
     ),
   ]);

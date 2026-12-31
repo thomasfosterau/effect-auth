@@ -4,13 +4,13 @@
  * which subjects name a user at all.
  */
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -250,7 +250,7 @@ describe("SsfReceiver.receive", () => {
       const { session } = yield* (yield* SessionService).createSession("ada");
       yield* receive(sign(claimsOf()));
       // The same claims in another key order, as a database may return them.
-      yield* receive(sign(R.fromEntries(Arr.reverse(R.toEntries(claimsOf())))));
+      yield* receive(sign(Record.fromEntries(Array.reverse(Record.toEntries(claimsOf())))));
       expect(yield* sessionsOf("ada")).toEqual([session.id]);
     }).pipe(Effect.provide(world())),
   );
@@ -666,7 +666,7 @@ describe("SsfReceiver.layer", () => {
     Effect.gen(function* () {
       yield* atTestEpoch;
       const { session } = yield* seedUser("ada");
-      const deep = Arr.reduce<number, Schema.Json>(Arr.range(1, 2000), 0, (nested) => [nested]);
+      const deep = Array.reduce<number, Schema.Json>(Array.range(1, 2000), 0, (nested) => [nested]);
       expect(yield* refusal(sign(claimsOf({ extra: deep })))).toBe("invalid_request");
       expect(yield* sessionsOf("ada")).toEqual([session.id]);
     }).pipe(Effect.provide(world())),
@@ -691,7 +691,7 @@ describe("SsfReceiver.layer", () => {
         };
         const sets = [
           claimsOf(),
-          ...R.values(EventType).map((type) => claimsOf(event(type, details))),
+          ...Record.values(EventType).map((type) => claimsOf(event(type, details))),
           claimsOf({ sub_id: { format: "iss_sub", iss: ISSUER, sub: "ada" } }),
           claimsOf({ sub_id: { format: "complex", user: ada } }),
           claimsOf({ sub_id: { format: "aliases", identifiers: [ada] } }),
@@ -705,7 +705,7 @@ describe("SsfReceiver.layer", () => {
             sign(claims["jti"] === "set-1" ? { ...claims, jti: `set-${count}` } : claims),
           );
         };
-        const spared = Effect.map(sessionsOf("grace"), Arr.contains(bystander.session.id));
+        const spared = Effect.map(sessionsOf("grace"), Array.contains(bystander.session.id));
         expect(
           yield* failingJsonSeeds(sets, (mutant) =>
             Effect.andThen(

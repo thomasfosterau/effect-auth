@@ -6,9 +6,9 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import { columnOf } from "./Columns.ts";
 import { presentKeys, type PresentKeys, rowsAs, writeOptional } from "./internal.ts";
@@ -29,8 +29,8 @@ export const nulls = <A extends object>(
   value: A,
   optional: ReadonlyArray<keyof A & string>,
 ): WriteRow<A> => {
-  const absent = R.fromEntries(
-    Arr.map(optional, (key) => [key, writeOptional(value[key])] as const),
+  const absent = Record.fromEntries(
+    Array.map(optional, (key) => [key, writeOptional(value[key])] as const),
   );
   // SAFETY: `absent` fills every optional key named, with `Option.none()` when it was absent.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion, effect/casting-awareness -- the spread loses which keys `absent` holds
@@ -42,7 +42,7 @@ export const columnsOf = (
   table: OrmTable.AnyTable,
   fields: ReadonlyArray<string>,
 ): Readonly<Record<string, OrmTable.AnyColumn>> =>
-  R.fromEntries(Arr.map(fields, (field) => [field, columnOf(table, field)] as const));
+  Record.fromEntries(Array.map(fields, (field) => [field, columnOf(table, field)] as const));
 
 // oxlint-disable-next-line effect/no-unsafe-dictionary-type -- a row for whichever table, which effect-orm encodes
 export type Values = Readonly<Record<string, unknown>>;

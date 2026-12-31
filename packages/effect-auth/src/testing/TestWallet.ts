@@ -13,12 +13,12 @@ import {
   randomBytes,
   sign,
 } from "node:crypto";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { KeyFormat, Signature } from "effect/crypto";
 import { Base64, Base64Url } from "effect/encoding";
@@ -52,9 +52,13 @@ export const makeTestIssuer = (
     const root = yield* X509Builder.makeSigner("Test IACA Root");
     const signer = yield* X509Builder.makeSigner("Test Document Signer");
     const valid = { notBefore: now - DAY, notAfter: now + 365 * DAY };
-    const { kty, crv, x, y } = yield* Effect.orDie(
-      KeyFormat.encode(KeyFormat.jwk, signer.keys.publicKey),
-    );
+    const {
+      kty,
+      crv,
+      x: firstText,
+      y: secondText,
+    } = yield* Effect.orDie(KeyFormat.encode(KeyFormat.jwk, signer.keys.publicKey));
+
     return {
       root: yield* X509Builder.certificate({
         subject: root,
@@ -73,7 +77,7 @@ export const makeTestIssuer = (
         ],
       }),
       signer,
-      jwk: R.filter({ kty, crv, x, y }, P.isNotUndefined),
+      jwk: Record.filter({ kty, crv, x: firstText, y: secondText }, Predicate.isNotUndefined),
       now,
     };
   });
@@ -93,11 +97,11 @@ export interface TestHolder {
 
 export const makeTestHolder = (): TestHolder => {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const { x = "", y = "" } = publicKey.export({ format: "jwk" });
+  const { x: firstText = "", y: secondText = "" } = publicKey.export({ format: "jwk" });
   return {
     privateKey: privateKey.export({ type: "pkcs8", format: "pem" }),
-    x: new Uint8Array(Buffer.from(x, "base64url")),
-    y: new Uint8Array(Buffer.from(y, "base64url")),
+    x: new Uint8Array(Buffer.from(firstText, "base64url")),
+    y: new Uint8Array(Buffer.from(secondText, "base64url")),
   };
 };
 
@@ -111,7 +115,11 @@ const signHolder = (holder: TestHolder, message: Uint8Array) =>
 type ElementValue = string | number | boolean;
 
 const cborOf = (value: ElementValue) =>
-  P.isString(value) ? Cbor.text(value) : P.isNumber(value) ? Cbor.int(value) : Cbor.bool(value);
+  Predicate.isString(value)
+    ? Cbor.text(value)
+    : Predicate.isNumber(value)
+      ? Cbor.int(value)
+      : Cbor.bool(value);
 
 const PROTECTED_ES256 = Cbor.map([[Cbor.int(1), Cbor.int(-7)]]);
 
@@ -132,7 +140,7 @@ export interface TestMdoc {
 }
 
 export interface MdocOptions {
-  readonly elements: R.ReadonlyRecord<string, ElementValue>;
+  readonly elements: Record.ReadonlyRecord<string, ElementValue>;
   readonly holder?: TestHolder;
   readonly doctype?: string;
   readonly signed?: number;
@@ -163,7 +171,7 @@ export const issueMdoc = (
   Effect.gen(function* () {
     const holder = options.holder ?? makeTestHolder();
     const doctype = options.doctype ?? MDL_DOCTYPE;
-    const elements = Arr.map(R.toEntries(options.elements), ([name, value], index) => ({
+    const elements = Array.map(Record.toEntries(options.elements), ([name, value], index) => ({
       name,
       item: Cbor.embedded(element(name, value, index, options.randomBytes ?? 16)),
     }));
@@ -177,7 +185,7 @@ export const issueMdoc = (
           [
             Cbor.text(MDL_NAMESPACE),
             Cbor.map(
-              Arr.map(elements, ({ item }, index) => [Cbor.int(index), Cbor.bytes(sha256(item))]),
+              Array.map(elements, ({ item }, index) => [Cbor.int(index), Cbor.bytes(sha256(item))]),
             ),
           ],
         ]),
@@ -226,16 +234,16 @@ export interface WalletRequest {
   readonly data: Types.JsonObject;
 }
 
-const isObject = (value: Types.Json): value is Types.JsonObject => P.isObjectOrArray(value);
+const isObject = (value: Types.Json): value is Types.JsonObject => Predicate.isObjectOrArray(value);
 
 /** Arrays included: an element answers to its index. */
 const stepInto = (held: Option.Option<Types.Json>, step: string): Option.Option<Types.Json> =>
-  Option.flatMap(Option.filter(held, isObject), R.get(step));
+  Option.flatMap(Option.filter(held, isObject), Record.get(step));
 
 /** The text at `path` in the request's data. */
-const textAt = (request: WalletRequest, ...path: Arr.NonEmptyReadonlyArray<string>): string =>
-  Arr.reduce(path, Option.some<Types.Json>(request.data), stepInto).pipe(
-    Option.filter(P.isString),
+const textAt = (request: WalletRequest, ...path: Array.NonEmptyReadonlyArray<string>): string =>
+  Array.reduce(path, Option.some<Types.Json>(request.data), stepInto).pipe(
+    Option.filter(Predicate.isString),
     Option.getOrElse(() => ""),
   );
 
@@ -288,7 +296,7 @@ export const deviceResponse = (
   },
 ): Uint8Array => {
   const tamper = options.tamper ?? ((item: Uint8Array) => item);
-  const shown = Arr.filter(
+  const shown = Array.filter(
     mdoc.elements,
     ({ name }) => options.disclose === undefined || options.disclose.includes(name),
   );
@@ -315,7 +323,7 @@ export const deviceResponse = (
         [
           Cbor.text("nameSpaces"),
           Cbor.map([
-            [Cbor.text(MDL_NAMESPACE), Cbor.array(Arr.map(shown, ({ item }) => tamper(item)))],
+            [Cbor.text(MDL_NAMESPACE), Cbor.array(Array.map(shown, ({ item }) => tamper(item)))],
           ]),
         ],
         [Cbor.text("issuerAuth"), mdoc.issuerAuth],
@@ -339,7 +347,7 @@ export const deviceResponse = (
   ]);
   return Cbor.map([
     [Cbor.text("version"), Cbor.text("1.0")],
-    [Cbor.text("documents"), Cbor.array(Arr.replicate(document, options.copies ?? 1))],
+    [Cbor.text("documents"), Cbor.array(Array.replicate(document, options.copies ?? 1))],
     [Cbor.text("status"), Cbor.int(options.status ?? 0)],
   ]);
 };
@@ -387,7 +395,7 @@ export const issueSdJwt = (
 ): Effect.Effect<TestSdJwt, never, Signature.Signature> =>
   Effect.gen(function* () {
     const holder = options.holder ?? makeTestHolder();
-    const disclosures = Arr.map(R.toEntries(options.claims), ([name, value]) =>
+    const disclosures = Array.map(Record.toEntries(options.claims), ([name, value]) =>
       disclosureOf(name, value),
     );
     const header = {
@@ -402,12 +410,13 @@ export const issueSdJwt = (
       nbf: issuer.now / 1000,
       exp: (issuer.now + 30 * DAY) / 1000,
       cnf: { jwk: holderJwk(holder) },
-      _sd: Arr.map(disclosures, ({ digest }) => digest),
+      _sd: Array.map(disclosures, ({ digest }) => digest),
       _sd_alg: "sha-256",
       ...options.open,
     };
     const signed = `${encodeText(header)}.${encodeText(payload)}`;
     const signature = yield* signAs(issuer.signer, utf8(signed));
+
     return { jwt: `${signed}.${Base64Url.encode(signature)}`, disclosures, holder };
   });
 
@@ -425,14 +434,14 @@ export const presentSdJwt = (
     readonly keyBinding?: false;
   },
 ): string => {
-  const shown = Arr.filter(
+  const shown = Array.filter(
     credential.disclosures,
     ({ name }) => options.disclose === undefined || options.disclose.includes(name),
   );
-  const presented = `${Arr.join(
+  const presented = `${Array.join(
     [
       credential.jwt,
-      ...Arr.map(shown, ({ encoded }) => encoded),
+      ...Array.map(shown, ({ encoded }) => encoded),
       ...(options.extraDisclosures ?? []),
     ],
     "~",
@@ -495,7 +504,7 @@ const sealJwe = (request: WalletRequest, plaintext: Uint8Array): string => {
   ).slice(0, 16);
   const nonce = new Uint8Array(randomBytes(12));
   const { ciphertext, tag } = sealGcm(key, nonce, plaintext, utf8(header));
-  return `${header}..${Arr.join(Arr.map([nonce, ciphertext, tag], Base64Url.encode), ".")}`;
+  return `${header}..${Array.join(Array.map([nonce, ciphertext, tag], Base64Url.encode), ".")}`;
 };
 
 const hmac = (key: Uint8Array, data: Uint8Array) =>
@@ -567,10 +576,10 @@ export const answerOpenid4vp = (
 export const answerIso = (request: WalletRequest, origin: string, response: Uint8Array) => {
   // The recipient key is the only 32-byte pair in `encryptionInfo`, after its -2 and -3 labels.
   const info = decodeBase64Url(textAt(request, "encryptionInfo"));
-  const y = info.slice(-32);
-  const x = info.slice(-67, -35);
+  const firstBytes = info.slice(-32);
+  const secondBytes = info.slice(-67, -35);
   const sealed = sealHpke(
-    Cbor.concat([Uint8Array.of(4), x, y]),
+    Cbor.concat([Uint8Array.of(4), secondBytes, firstBytes]),
     transcript(request, origin),
     response,
   );

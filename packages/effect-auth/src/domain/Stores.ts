@@ -1,5 +1,5 @@
 /** The store contracts over the aggregates: a command per write, `Records` per read. */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -165,10 +165,11 @@ export const registerUser = (user: Types.User) =>
  */
 export const makeUserServiceStore = Effect.fnUntraced(function* () {
   const backend = yield* Effect.context<Backend<"User">>();
+
   const run = <A, E>(operation: string, effect: Effect.Effect<A, E, Backend<"User">>) =>
     effect.pipe(orAuthError(operation), Effect.provideContext(backend));
   return UserServiceStore.of({
-    get: (id) => run("user.get", Effect.map(find(User, { id }), Arr.head)),
+    get: (id) => run("user.get", Effect.map(find(User, { id }), Array.head)),
     update: (user) => run("user.update", execute(User, user.id, ReplaceUser.makeEffect({ user }))),
     updateProfile: (id, update) =>
       run("user.updateProfile", noneWhenMissing(execute(User, id, EditProfile.makeEffect(update)))),
@@ -189,13 +190,14 @@ export const makeUserServiceStore = Effect.fnUntraced(function* () {
  */
 export const makeApiKeyStore = Effect.fnUntraced(function* () {
   const backend = yield* Effect.context<Backend<"ApiKey">>();
+
   const run = <A, E>(operation: string, effect: Effect.Effect<A, E, Backend<"ApiKey">>) =>
     effect.pipe(orAuthError(operation), Effect.provideContext(backend));
   return ApiKeyStore.of({
     create: (key) => run("apiKey.create", execute(ApiKey, key.id, IssueApiKey.makeEffect({ key }))),
-    get: (id) => run("apiKey.get", Effect.map(find(ApiKey, { id }), Arr.head)),
+    get: (id) => run("apiKey.get", Effect.map(find(ApiKey, { id }), Array.head)),
     getByHash: (keyHash) =>
-      run("apiKey.getByHash", Effect.map(find(ApiKey, { keyHash }), Arr.head)),
+      run("apiKey.getByHash", Effect.map(find(ApiKey, { keyHash }), Array.head)),
     update: (id, changes) =>
       run(
         "apiKey.update",
@@ -225,7 +227,7 @@ const eraseTeams = (ids: ReadonlyArray<string>) =>
 
 const eraseOrganization = Effect.fnUntraced(function* (id: string) {
   const teams = yield* find(Team, { organizationId: id });
-  yield* eraseTeams(Arr.map(teams, (team) => team.id));
+  yield* eraseTeams(Array.map(teams, (team) => team.id));
   yield* erase(OrganizationRole, { organizationId: id });
   yield* erase(Invitation, { organizationId: id });
   yield* erase(Membership, { organizationId: id });
@@ -236,14 +238,15 @@ const eraseOrganization = Effect.fnUntraced(function* (id: string) {
 const teamsForMember = Effect.fnUntraced(function* (organizationId: string, userId: string) {
   const joined = yield* find(TeamMembership, { userId });
   const teams = yield* find(Team, { organizationId });
-  return Arr.filter(teams, (team) => Arr.some(joined, ({ teamId }) => teamId === team.id));
+
+  return Array.filter(teams, (team) => Array.some(joined, ({ teamId }) => teamId === team.id));
 });
 
 /** Define a role, or redefine it under the id and creation time it already has. */
 const upsertRole = (orgRole: OrgRole) =>
   Effect.gen(function* () {
     const { organizationId, role } = orgRole;
-    const held = Arr.head(yield* find(OrganizationRole, { organizationId, role }));
+    const held = Array.head(yield* find(OrganizationRole, { organizationId, role }));
     return yield* Option.match(held, {
       onNone: () => execute(OrganizationRole, orgRole.id, OrganizationRole.create(orgRole)),
       onSome: ({ id, createdAt }) =>
@@ -267,9 +270,9 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
   const stores: OrganizationStoresImplementation = {
     createOrganization: (organization) =>
       run("create", execute(Organization, organization.id, Organization.create(organization))),
-    getOrganizationById: (id) => run("get", Effect.map(find(Organization, { id }), Arr.head)),
+    getOrganizationById: (id) => run("get", Effect.map(find(Organization, { id }), Array.head)),
     getOrganizationBySlug: (slug) =>
-      run("getBySlug", Effect.map(find(Organization, { slug }), Arr.head)),
+      run("getBySlug", Effect.map(find(Organization, { slug }), Array.head)),
     updateOrganization: (organization) =>
       run("update", execute(Organization, organization.id, Organization.replace(organization))),
     deleteOrganization: (id) => run("delete", transact(eraseOrganization(id))),
@@ -277,8 +280,8 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     createMember: (member) =>
       run("createMember", execute(Membership, member.id, Join.makeEffect({ member }))),
     getMember: (organizationId, userId) =>
-      run("getMember", Effect.map(find(Membership, { organizationId, userId }), Arr.head)),
-    getMemberById: (id) => run("getMemberById", Effect.map(find(Membership, { id }), Arr.head)),
+      run("getMember", Effect.map(find(Membership, { organizationId, userId }), Array.head)),
+    getMemberById: (id) => run("getMemberById", Effect.map(find(Membership, { id }), Array.head)),
     updateMember: (member) =>
       run("updateMember", execute(Membership, member.id, ChangeMembership.makeEffect({ member }))),
     deleteMember: (id) => run("deleteMember", transact(erase(Membership, { id }))),
@@ -288,12 +291,12 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     countMembersByOrganization: (organizationId) =>
       run(
         "countMembersByOrganization",
-        Effect.map(find(Membership, { organizationId }), Arr.length),
+        Effect.map(find(Membership, { organizationId }), Array.length),
       ),
 
     createInvitation: (invitation) =>
       run("createInvitation", execute(Invitation, invitation.id, Invitation.create(invitation))),
-    getInvitation: (id) => run("getInvitation", Effect.map(find(Invitation, { id }), Arr.head)),
+    getInvitation: (id) => run("getInvitation", Effect.map(find(Invitation, { id }), Array.head)),
     updateInvitation: (invitation) =>
       run("updateInvitation", execute(Invitation, invitation.id, Invitation.replace(invitation))),
     listInvitationsByOrganization: (organizationId) =>
@@ -301,7 +304,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     listInvitationsByEmail: (email) => run("listInvitationsByEmail", find(Invitation, { email })),
 
     createTeam: (team) => run("createTeam", execute(Team, team.id, Team.create(team))),
-    getTeam: (id) => run("getTeam", Effect.map(find(Team, { id }), Arr.head)),
+    getTeam: (id) => run("getTeam", Effect.map(find(Team, { id }), Array.head)),
     updateTeam: (team) =>
       run("updateTeam", noneWhenMissing(execute(Team, team.id, Team.replace(team)))),
     deleteTeam: (id) => run("deleteTeam", transact(eraseTeams([id]))),
@@ -313,7 +316,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
         execute(TeamMembership, teamMember.id, TeamMembership.create(teamMember)),
       ),
     getTeamMemberById: (id) =>
-      run("getTeamMemberById", Effect.map(find(TeamMembership, { id }), Arr.head)),
+      run("getTeamMemberById", Effect.map(find(TeamMembership, { id }), Array.head)),
     removeTeamMember: (teamId, userId) =>
       run("removeTeamMember", transact(erase(TeamMembership, { teamId, userId }))),
     listTeamMembers: (teamId) => run("listTeamMembers", find(TeamMembership, { teamId })),
@@ -322,9 +325,9 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
 
     upsertOrgRole: (orgRole) => run("upsertOrgRole", upsertRole(orgRole)),
     getOrgRole: (organizationId, role) =>
-      run("getOrgRole", Effect.map(find(OrganizationRole, { organizationId, role }), Arr.head)),
+      run("getOrgRole", Effect.map(find(OrganizationRole, { organizationId, role }), Array.head)),
     getOrgRoleById: (id) =>
-      run("getOrgRoleById", Effect.map(find(OrganizationRole, { id }), Arr.head)),
+      run("getOrgRoleById", Effect.map(find(OrganizationRole, { id }), Array.head)),
     listOrgRoles: (organizationId) =>
       run("listOrgRoles", find(OrganizationRole, { organizationId })),
     deleteOrgRole: (organizationId, role) =>
@@ -344,17 +347,18 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
 export const makePolicyStore = Effect.fnUntraced(function* () {
   type PolicyBackend = Backend<"Policy" | "PolicyTemplate" | "TemplateLink">;
   const backend = yield* Effect.context<PolicyBackend>();
+
   const run = <A, E>(operation: string, effect: Effect.Effect<A, E, PolicyBackend>) =>
     effect.pipe(orAuthError(`policy.${operation}`), Effect.provideContext(backend));
   return PolicyStore.of({
-    getPolicy: (id) => run("get", Effect.map(find(Policy, { id }), Arr.head)),
+    getPolicy: (id) => run("get", Effect.map(find(Policy, { id }), Array.head)),
     listPolicies: run("list", find(Policy, {})),
     createPolicy: (policy) => run("create", execute(Policy, policy.id, Policy.create(policy))),
     updatePolicy: (policy) =>
       run("update", noneWhenMissing(execute(Policy, policy.id, Policy.replace(policy)))),
     deletePolicy: (id) => run("delete", transact(erase(Policy, { id }))),
 
-    getTemplate: (id) => run("getTemplate", Effect.map(find(PolicyTemplate, { id }), Arr.head)),
+    getTemplate: (id) => run("getTemplate", Effect.map(find(PolicyTemplate, { id }), Array.head)),
     listTemplates: run("listTemplates", find(PolicyTemplate, {})),
     createTemplate: (template) =>
       run("createTemplate", execute(PolicyTemplate, template.id, PolicyTemplate.create(template))),
@@ -373,7 +377,7 @@ export const makePolicyStore = Effect.fnUntraced(function* () {
 
     listLinks: (templateId) =>
       run("listLinks", find(TemplateLink, templateId === undefined ? {} : { templateId })),
-    getLink: (id) => run("getLink", Effect.map(find(TemplateLink, { id }), Arr.head)),
+    getLink: (id) => run("getLink", Effect.map(find(TemplateLink, { id }), Array.head)),
     createLink: (link) =>
       run("createLink", execute(TemplateLink, link.id, TemplateLink.create(link))),
     deleteLink: (id) => run("deleteLink", transact(erase(TemplateLink, { id }))),

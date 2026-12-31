@@ -9,12 +9,12 @@
  *
  * @module cedar-evaluator
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { CedarValueJson, PolicyJson } from "@cedar-policy/cedar-wasm";
@@ -54,15 +54,15 @@ const cedarAttributes = (
 ): Result.Result<{ readonly [key: string]: CedarValueJson }, CedarUnsupported> =>
   Result.map(
     Result.all(
-      Arr.map(R.toEntries(attributes), ([name, value]) => {
+      Array.map(Record.toEntries(attributes), ([name, value]) => {
         const converted = Result.all([cedarString(name), toCedarValue(value)]);
         if (Result.isSuccess(converted)) return Result.succeed(Option.some(converted.success));
-        return Arr.contains(read, name)
+        return Array.contains(read, name)
           ? unsupported("attribute", `attribute "${name}": ${converted.failure.message}`)
           : Result.succeed(Option.none());
       }),
     ),
-    (entries) => R.fromEntries(Arr.getSomes(entries)),
+    (entries) => Record.fromEntries(Array.getSomes(entries)),
   );
 
 const cedarCall = (
@@ -73,21 +73,22 @@ const cedarCall = (
 ) =>
   Result.gen(function* () {
     const entities = yield* Result.all(
-      Arr.map(Arr.fromIterable(HashMap.values(slice.entities)), (entity) =>
+      Array.map(Array.fromIterable(HashMap.values(slice.entities)), (entity) =>
         Result.all({
           uid: cedarUid(entity.ref),
           attrs: cedarAttributes(entity.attributes, read),
-          parents: Result.all(Arr.map(entity.parents, cedarUid)),
+          parents: Result.all(Array.map(entity.parents, cedarUid)),
         }),
       ),
     );
+
     return {
       principal: yield* cedarUid(request.principal),
       action: yield* cedarUid(request.action),
       resource: yield* cedarUid(request.resource),
       context: yield* cedarAttributes(request.context, read),
       entities,
-      policies: { staticPolicies: R.fromEntries(policies) },
+      policies: { staticPolicies: Record.fromEntries(policies) },
     };
   });
 
@@ -107,10 +108,10 @@ const errored =
   });
 
 const denied = (outcomes: ReadonlyArray<Policy.PolicyOutcome>): Policy.Decision => {
-  const determining = Arr.filter(outcomes, ({ effect }) => effect === "forbid");
+  const determining = Array.filter(outcomes, ({ effect }) => effect === "forbid");
   return {
     allowed: false,
-    reason: Arr.isReadonlyArrayNonEmpty(determining) ? "forbid" : "default-deny",
+    reason: Array.isReadonlyArrayNonEmpty(determining) ? "forbid" : "default-deny",
     determining,
     outcomes,
   };
@@ -137,7 +138,7 @@ export const decide = (
   slice: Entity.EntitySlice,
 ): Policy.Decision => {
   // Keyed by position: the kernel allows two policies with one id.
-  const [exported, refused] = Arr.partition(
+  const [exported, refused] = Array.partition(
     policies,
     (policy, index): Result.Result<Exported, Policy.PolicyOutcome> =>
       Result.match(toCedarJson(policy), {
@@ -145,12 +146,12 @@ export const decide = (
         onSuccess: (json) => Result.succeed({ key: `policy${index}`, policy, json }),
       }),
   );
-  const read = Arr.flatMap(exported, ({ policy }) =>
+  const read = Array.flatMap(exported, ({ policy }) =>
     policy.when === undefined ? [] : attributeNames(policy.when),
   );
   const answer = Result.flatMap(
     cedarCall(
-      Arr.map(exported, ({ key, json }) => [key, json] as const),
+      Array.map(exported, ({ key, json }) => [key, json] as const),
       read,
       request,
       slice,
@@ -158,33 +159,33 @@ export const decide = (
     (call) => ask(authorizedAnswer, () => wasm.isAuthorized(call)),
   );
   if (Result.isFailure(answer)) {
-    return denied(Arr.map(policies, errored(answer.failure.message)));
+    return denied(Array.map(policies, errored(answer.failure.message)));
   }
   const { decision, diagnostics } = answer.success.response;
-  const outcomes = Arr.map(exported, ({ key, policy }): Policy.PolicyOutcome =>
+  const outcomes = Array.map(exported, ({ key, policy }): Policy.PolicyOutcome =>
     Option.match(
-      Arr.findFirst(diagnostics.errors, ({ policyId }) => policyId === key),
+      Array.findFirst(diagnostics.errors, ({ policyId }) => policyId === key),
       {
         onSome: ({ error }) => errored(error.message)(policy),
         onNone: () => ({
           policyId: policy.id,
           effect: policy.effect,
-          result: Arr.contains(diagnostics.reason, key) ? "matched" : "not-matched",
+          result: Array.contains(diagnostics.reason, key) ? "matched" : "not-matched",
         }),
       },
     ),
   );
   const all = [...refused, ...outcomes];
   const determining = [
-    ...Arr.filter(refused, ({ effect }) => effect === "forbid"),
-    ...Arr.filter(outcomes, ({ result }) => result === "matched"),
+    ...Array.filter(refused, ({ effect }) => effect === "forbid"),
+    ...Array.filter(outcomes, ({ result }) => result === "matched"),
   ];
-  const isForbidden = Arr.some(determining, ({ effect }) => effect === "forbid");
+  const isForbidden = Array.some(determining, ({ effect }) => effect === "forbid");
   if (isForbidden) {
     return {
       allowed: false,
       reason: "forbid",
-      determining: Arr.filter(determining, ({ effect }) => effect === "forbid"),
+      determining: Array.filter(determining, ({ effect }) => effect === "forbid"),
       outcomes: all,
     };
   }

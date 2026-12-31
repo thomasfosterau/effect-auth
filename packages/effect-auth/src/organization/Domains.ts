@@ -102,6 +102,7 @@ const getDomainOrFail = (
     if (Option.isNone(foundDomain) || foundDomain.value.organizationId !== organizationId) {
       return yield* new OrganizationError({ message: "Domain not found" });
     }
+
     const domain = foundDomain.value;
     return domain;
   });
@@ -121,6 +122,7 @@ const make = Effect.fnUntraced(function* () {
         message: "Organization domains are not enabled: provide an OrganizationDomainStore layer",
       });
     }
+
     return domainStoreOption.value;
   });
 
@@ -144,6 +146,7 @@ const make = Effect.fnUntraced(function* () {
       const domainStore = yield* requireDomainStore();
       yield* memberships.requirePermission(actorUserId, organizationId, "domain:manage");
       const domain = yield* getDomainOrFail(domainStore, organizationId, domainId);
+
       return { domainStore, domain };
     });
 
@@ -236,6 +239,7 @@ const make = Effect.fnUntraced(function* () {
           ? { verificationState: "verified", verifiedAt: yield* DateTime.now }
           : { verificationState: "failed" },
       );
+
       // The claim changed while DNS answered (attested by the operator, or
       // checked by another call): what is stored stands, not this result.
       return Option.isSome(recorded)
@@ -286,6 +290,7 @@ const make = Effect.fnUntraced(function* () {
         });
       }
       yield* domainStore.delete(claim.id);
+
       return claim;
     }),
 
@@ -327,6 +332,7 @@ const make = Effect.fnUntraced(function* () {
         if (Option.isSome(existing)) return Option.none<Member>();
 
         yield* memberships.ensureCapacity(organization.id);
+
         return Option.some(
           yield* memberships.createMembership(organization.id, userId, defaultRoleOf(organization)),
         );

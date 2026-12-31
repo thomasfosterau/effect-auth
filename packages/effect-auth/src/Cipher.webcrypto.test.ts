@@ -8,7 +8,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 
@@ -106,8 +106,8 @@ describe("derToP1363", () => {
 
   it("gives an r || s that node:crypto verifies as ieee-p1363", () => {
     // Enough signatures that some r or s has its high bit set or is short.
-    Arr.forEach(Arr.range(0, 63), (i) => {
-      const message = enc(`message-${i}`);
+    Array.forEach(Array.range(0, 63), (index) => {
+      const message = enc(`message-${index}`);
       const p1363 = Cipher.derToP1363(crypto.sign("sha256", message, privateKey), 32);
       assert(Option.isSome(p1363) && p1363.value.length === 64);
       expect(
@@ -131,7 +131,7 @@ describe("derToP1363", () => {
     ["an empty integer", [0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x01]],
     [
       "an r longer than the curve",
-      [0x30, 0x26, 0x02, 0x21, ...Arr.replicate(0x11, 33), 0x02, 0x01, 0x01],
+      [0x30, 0x26, 0x02, 0x21, ...Array.replicate(0x11, 33), 0x02, 0x01, 0x01],
     ],
   ])("refuses %s", (_label, bytes) => {
     expect(Cipher.derToP1363(new Uint8Array(bytes), 32)).toEqual(Option.none());
@@ -190,9 +190,11 @@ describe("verifySpkiSignature", () => {
   it.effect("builds the same SPKI from a JWK as node:crypto", () =>
     Effect.gen(function* () {
       const { publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-      const { x, y } = publicKey.export({ format: "jwk" });
-      assert(x !== undefined && y !== undefined);
-      const spki = yield* run(Cipher.jwkToSpkiDer("ES256", { kty: "EC", crv: "P-256", x, y }));
+      const { x: firstText, y: secondText } = publicKey.export({ format: "jwk" });
+      assert(firstText !== undefined && secondText !== undefined);
+      const spki = yield* run(
+        Cipher.jwkToSpkiDer("ES256", { kty: "EC", crv: "P-256", x: firstText, y: secondText }),
+      );
       expect(spki).toEqual(new Uint8Array(publicKey.export({ format: "der", type: "spki" })));
     }),
   );
