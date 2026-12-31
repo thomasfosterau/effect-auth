@@ -47,7 +47,9 @@
         isUsername
           ? client.signInUsername({ username: identifier, password })
           : client.signIn({ email: identifier, password }),
-      labels.error, routeSignInResult(onSuccess, onSecondFactor), onError,
+      labels.error,
+      routeSignInResult(onSuccess, onSecondFactor),
+      onError,
     );
   };
 </script>

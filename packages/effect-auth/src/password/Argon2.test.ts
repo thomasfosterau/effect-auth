@@ -31,7 +31,10 @@ const nodeKdf = () => {
     derive: (algorithm, secret, { salt, length }) =>
       Effect.callback((resume) => {
         calls++;
-        if (!("memory" in algorithm)) return resume(Effect.die("argon2id only"));
+        if (!("memory" in algorithm)) {
+          resume(Effect.die("argon2id only"));
+          return;
+        }
         crypto.argon2(
           "argon2id",
           {

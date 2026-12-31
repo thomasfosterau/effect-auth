@@ -931,15 +931,12 @@ export const issuersMayIssue = (path: Path): boolean =>
     (issuer, index) =>
       isCa(issuer) &&
       allowsUse(issuer, KEY_USAGE.keyCertSign) &&
-      Option.match(issuer.extensions.basicConstraints, {
-        onNone: () => false,
-        // The intermediates below this issuer: the path between the leaf and it.
-        onSome: (constraints) =>
-          Option.match(constraints.pathLength, {
-            onNone: () => true,
-            onSome: (limit) => index <= limit,
-          }),
-      }),
+      Option.exists(
+        issuer.extensions.basicConstraints,
+        (constraints) =>
+          // The intermediates below this issuer: the path between the leaf and it.
+          Option.getOrElse(constraints.pathLength, () => Number.POSITIVE_INFINITY) >= index,
+      ),
   );
 
 /**

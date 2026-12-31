@@ -33,7 +33,12 @@
   const field = $derived(
     method === "password"
       ? ({ name: "password", type: "password", autocomplete: "current-password" } as const)
-      : ({ name: "code", type: "text", inputmode: "numeric", autocomplete: "one-time-code" } as const),
+      : ({
+          name: "code",
+          type: "text",
+          inputmode: "numeric",
+          autocomplete: "one-time-code",
+        } as const),
   );
 
   let secret = $state("");

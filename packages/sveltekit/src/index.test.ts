@@ -106,7 +106,13 @@ describe("handle", () => {
     let degraded = 0;
     const hook = handle({
       lookup: () => Effect.fail("binding unreachable"),
-      failure: { mode: "open", onDegraded: () => Effect.sync(() => void degraded++) },
+      failure: {
+        mode: "open",
+        onDegraded: () =>
+          Effect.sync(() => {
+            degraded++;
+          }),
+      },
     });
     const input = event(sessionCookie);
     await hook({ event: input, resolve: () => new Response("page") });

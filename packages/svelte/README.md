@@ -36,10 +36,12 @@ export const registry = AtomRegistry.make();
 {#if $session.isPending}
   Loading…
 {:else if Option.isSome($session.data)}
-  Signed in as {$session.data.value.user.email} — {Option.match($sessions.data, {
+  Signed in as {$session.data.value.user.email} —
+  {Option.match($sessions.data, {
     onNone: () => 0,
     onSome: (list) => list.length,
-  })} active sessions
+  })}
+  active sessions
   <button onclick={sessions.refetch}>Refresh</button>
 {/if}
 ```

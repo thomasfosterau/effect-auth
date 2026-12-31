@@ -63,19 +63,25 @@
     "vitest"
   ],
   "rules": {
-    "unused-files": "error",
-    "unused-exports": "error",
-    "unused-types": "error",
-    "unused-dependencies": "error",
-    "unused-dev-dependencies": "warn",
-    "unused-enum-members": "error",
-    "unused-class-members": "warn",
-    "unresolved-imports": "error",
-    "unlisted-dependencies": "error",
-    "duplicate-exports": "off",
-    "circular-dependencies": "error",
+    "unused-file": "error",
+    "unused-export": "error",
+    "unused-type": "error",
+    "unused-dependency": "error",
+    "unused-dev-dependency": "warn",
+    "unused-enum-member": "error",
+    "unused-class-member": "warn",
+    "unresolved-import": "error",
+    "unlisted-dependency": "error",
+    "duplicate-export": "off",
+    "circular-dependency": "error",
     "boundary-violation": "error",
-    "stale-suppressions": "warn"
+    "stale-suppression": "warn",
+    "boundary-coverage": "error",
+    "boundary-call-violation": "error",
+    // Fallow 4 only warns on these by default; here they fail the audit.
+    "complexity": "error",
+    "unresolved-catalog-reference": "error",
+    "misconfigured-dependency-override": "error"
   },
   "boundaries": {
     "zones": [
@@ -160,14 +166,14 @@
       }
     ]
   },
-  "duplicates": {
-    "ignoredClones": [
-      "dup:5ac29770:3",
-      "dup:7dd6ad23:2",
-      "dup:ec52e80e:2",
-      "dup:c1ec1bb0:3",
-      "dup:e487ff07:2"
-    ]
+  "duplication": {
+    "ignoredClones": ["dup:68a6c8bce487ff07:2"],
+    "mode": "exact",
+    "ignoreSymlinks": false,
+    "tests": {
+      "ignore": false
+    },
+    "ignore": ["**/*.test.*"]
   },
   "health": {
     "maxCyclomatic": 20,

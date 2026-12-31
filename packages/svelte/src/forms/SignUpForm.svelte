@@ -41,7 +41,9 @@
     const trimmedName = name.trim();
     // `name` is optional on the wire; spread it in only when there is one.
     const payload =
-      showName && trimmedName.length > 0 ? { email, password, name: trimmedName } : { email, password };
+      showName && trimmedName.length > 0
+        ? { email, password, name: trimmedName }
+        : { email, password };
     void submission.run(() => client.signUp(payload), labels.error, onSuccess, onError);
   };
 </script>

@@ -132,10 +132,10 @@ export const memoryAccountLockoutStore = (
         prune((record, staleKey) => {
           const stale =
             record.lockedUntil === undefined
-              ? Option.match(MutableHashMap.get(lastAttemptAt, staleKey), {
-                  onNone: () => false,
-                  onSome: (at) => at + options.lockoutDurationMs <= options.now,
-                })
+              ? Option.exists(
+                  MutableHashMap.get(lastAttemptAt, staleKey),
+                  (at) => at + options.lockoutDurationMs <= options.now,
+                )
               : record.lockedUntil <= options.now;
           if (stale) MutableHashMap.remove(lastAttemptAt, staleKey);
           return stale;

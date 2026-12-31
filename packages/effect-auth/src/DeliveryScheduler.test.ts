@@ -40,7 +40,9 @@ describe("makeDetachedSend", () => {
         const detached = yield* makeDetachedSend;
         yield* detached(
           "magic-link",
-          Effect.sync(() => void sent++),
+          Effect.sync(() => {
+            sent++;
+          }),
         );
         expect(scheduled).toHaveLength(1);
         expect(sent).toBe(0);
@@ -54,7 +56,10 @@ describe("makeDetachedSend", () => {
     Effect.gen(function* () {
       let scheduled = 0;
       const perRequest = Layer.succeed(DeliveryScheduler, {
-        schedule: () => Effect.sync(() => void scheduled++),
+        schedule: () =>
+          Effect.sync(() => {
+            scheduled++;
+          }),
       });
 
       const detached = yield* makeDetachedSend;

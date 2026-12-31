@@ -214,10 +214,7 @@ const hasTable = (name: string): Effect.Effect<boolean, SqlError.SqlError, SqlCl
           readonly found: unknown;
         }>`SELECT COUNT(*) > 0 AS found FROM sqlite_master WHERE type = 'table' AND name = ${name}`,
     });
-    return Option.match(Arr.head(rows), {
-      onNone: () => false,
-      onSome: (first) => Boolean(first.found),
-    });
+    return Option.exists(Arr.head(rows), (first) => Boolean(first.found));
   });
 
 const hasPresetTables = hasTable(Portable.defaultPortableTableNames.tokens);

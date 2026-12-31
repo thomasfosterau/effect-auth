@@ -11,7 +11,14 @@
     name: string;
     type: "email" | "password" | "text";
     /** The browser's autofill hint; every form sets a real one, or `off` for a label of the user's own. */
-    autocomplete: "email" | "username" | "name" | "current-password" | "new-password" | "one-time-code" | "off";
+    autocomplete:
+      | "email"
+      | "username"
+      | "name"
+      | "current-password"
+      | "new-password"
+      | "one-time-code"
+      | "off";
     label: string;
     value: string;
     onValueChange: (value: string) => void;

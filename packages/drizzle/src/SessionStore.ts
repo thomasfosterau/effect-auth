@@ -81,7 +81,7 @@ const textOf = (column: Column): SQL<string> =>
 // SAFETY: drizzle's own `select` takes an expression wherever it takes a
 // column, and `textOf` reads back as the string its cast yields.
 const asField = (expression: SQLWrapper): StoreColumn<string> =>
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, effect/casting-awareness -- see above
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment, effect/casting-awareness -- see above
   expression as StoreColumn<string>;
 
 /** `text` equals `value`; binary on MySQL, whose collations ignore case. */

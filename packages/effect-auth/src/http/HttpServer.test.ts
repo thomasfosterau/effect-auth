@@ -394,7 +394,10 @@ const streamedBody = (text: string, chunkSize: number) => {
   const pulled = { bytes: 0 };
   const stream = new ReadableStream<Uint8Array>({
     pull(controller) {
-      if (offset >= bytes.length) return controller.close();
+      if (offset >= bytes.length) {
+        controller.close();
+        return;
+      }
       const chunk = bytes.slice(offset, offset + chunkSize);
       offset += chunk.length;
       pulled.bytes += chunk.length;

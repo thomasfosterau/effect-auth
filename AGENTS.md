@@ -41,4 +41,4 @@ Follow the shared [testing policy](https://github.com/thomasfosterau/create/blob
 
 The pre-commit hook runs `vp run fallow:audit` (a full coverage run, then the audit); fix a `fail` verdict rather than skipping the hook. Only findings your change introduces count. Before deleting "unused" code, trace it: `vp exec fallow dead-code --trace <file>:<export>`.
 
-The `fallow` agent skill is linked into `.claude/skills/` from the installed package after `vp install`.
+The `fallow` agent skill is linked into `.claude/skills/` and `.agents/skills/` from the installed package after `vp install`.
