@@ -48,7 +48,7 @@ catalog:
   "@thomasfosterau/alchemy-github": ^0.1.1
   alchemy: 2.0.0-beta.87
   # The release the backend package is tested against; its peer floor is `catalogs.better-auth-peers`.
-  better-auth: 1.7.28
+  better-auth: 1.7.32
   better-sqlite3: ^13.2.0
   # The tagged rc; `drizzleApplicationsPin` in scripts/check-dist.ts tracks the apps' build.
   drizzle-orm: 1.0.0-rc.6
