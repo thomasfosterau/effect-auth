@@ -193,7 +193,8 @@ describe("sessions", () => {
           const { token } = yield* signUpAndIn();
           assert(token !== undefined);
           const sessions = yield* Auth.SessionService.SessionService;
-          const flipped = token.slice(0, -2) + (token.endsWith("A") ? "BA" : "AA");
+          const at = token.length - 2;
+          const flipped = token.slice(0, at) + (token[at] === "A" ? "B" : "A") + token.slice(-1);
           const results = yield* Effect.forEach(
             [flipped, "w1~00000000~AAAA", "{}", ""],
             (bad) => Effect.flip(sessions.validateSession(bad)),
