@@ -16,8 +16,10 @@ import {
   oidcProvider,
   registerClient,
   type Service,
+  TOKEN_ENDPOINT,
   user,
 } from "../testing/OidcProviderFixture.ts";
+import { dpopKey, dpopProof } from "../testing/TestDpop.ts";
 import * as ResourceServer from "./ResourceServer.ts";
 
 const MCP = "https://site.test/mcp";
@@ -208,6 +210,37 @@ describe("ResourceServer", () => {
       const other = yield* call(layer, post({ authorization: `Bearer ${theirs.accessToken}` }));
       expect(other.status).toBe(401);
       expect(challengeOf(other)).toContain('error="invalid_token"');
+    }),
+  );
+
+  it.live("accepts a DPoP proof on a request with a query, still checking its path", () =>
+    Effect.gen(function* () {
+      const service = oidcProvider({ config: { resources: [MCP] }, replayStore: true });
+      const { client } = yield* Effect.promise(() => registerClient(service));
+      const key = dpopKey();
+      const { accessToken } = yield* exchange(
+        service,
+        client.clientId,
+        { dpopProof: dpopProof(key, { htm: "POST", htu: TOKEN_ENDPOINT }) },
+        { resource: MCP },
+      );
+      const layer = app(providerVerifier(service));
+      const status = (url: string, htu: string) =>
+        call(
+          layer,
+          post(
+            {
+              authorization: `DPoP ${accessToken}`,
+              dpop: dpopProof(key, { htm: "POST", htu, accessToken }),
+            },
+            url,
+          ),
+        ).pipe(Effect.map((response) => response.status));
+
+      expect(yield* status(MCP, MCP)).toBe(200);
+      expect(yield* status(`${MCP}?page[limit]=1`, MCP)).toBe(200);
+      expect(yield* status(`${MCP}?page[limit]=1`, `${OTHER}?page[limit]=1`)).toBe(401);
+      expect(yield* status(`${MCP}?page[limit]=1`, `${MCP}/other`)).toBe(401);
     }),
   );
 
