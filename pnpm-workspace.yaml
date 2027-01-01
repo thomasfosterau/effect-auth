@@ -18,7 +18,7 @@ catalog:
   "@effect/tsgo": 0.80.0
   # Moves with `effect` (its peer is `^<effect>`).
   "@effect/vitest": 4.2.1
-  "@electric-sql/pglite": ^0.6.0
+  "@electric-sql/pglite": ^0.6.4
   "@enfect/oxlint": ^0.15.0
   # CVE fixes in 5.1.0; never lower the floor below it.
   "@node-saml/node-saml": ^5.2.0
