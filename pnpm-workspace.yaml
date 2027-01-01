@@ -21,7 +21,7 @@ catalog:
   "@electric-sql/pglite": ^0.6.0
   "@enfect/oxlint": ^0.15.0
   # CVE fixes in 5.1.0; never lower the floor below it.
-  "@node-saml/node-saml": ^5.2.0
+  "@node-saml/node-saml": ^5.3.0
   "@sveltejs/package": ^3.0.3
   "@sveltejs/vite-plugin-svelte": ^7.3.2
   "@testing-library/svelte": ^5.4.2
@@ -74,7 +74,7 @@ catalog:
 catalogs:
   peers:
     "@thomasfosterau/effect-jsonapi": ^0.24.0 || ^0.25.0 || ^0.26.0 || ^0.27.0 || ^0.28.0 || ^0.29.0 || ^0.30.0 || ^0.31.0 || ^0.32.0 || ^0.33.0 || ^0.34.0 || ^0.35.0 || ^0.36.0 || ^0.37.0 || ^0.38.0
-    "@node-saml/node-saml": ^5.2.0
+    "@node-saml/node-saml": ^5.3.0
     "@thomasfosterau/bcrypt": ^0.1.1
     # Raised from ^4.0.0: the core uses `effect/crypto` (4.1), its `Password` module (4.1.5)
     # and its ML-DSA signatures (4.2.0), for post-quantum passkeys.
