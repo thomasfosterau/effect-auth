@@ -319,6 +319,8 @@ overrides:
   vitest@*: 5.1.2
   '@vitest/coverage-istanbul': 5.1.2
   mysql2: ^3.25.0
+  glob: ^15.0.14
+  minimatch: ^11.0.25
 
 packageExtensionsChecksum: sha256-BjURLhZH78dDTuNwvYQiWVUOJgwUcclbjM2T6SuKo3U=
 
@@ -551,7 +553,7 @@ importers:
         version: 26.6.11
       better-auth:
         specifier: 'catalog:'
-        version: 1.7.28(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7))(pg@8.23.0)(svelte@5.59.2)(vitest@5.1.2)
+        version: 1.7.28(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7))(pg@8.23.0)(svelte@5.59.2)(vitest@5.1.2)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -628,7 +630,7 @@ importers:
         version: 13.2.0
       drizzle-orm:
         specifier: 'catalog:'
-        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -1691,8 +1693,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
-    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+  '@isaacs/nonrecursive-glob-match@1.1.14':
+    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
 
   '@istanbuljs/schema@0.1.6':
     resolution: {integrity: sha512-+Sg6GCR/wy1oSmQDFq4LQDAhm3ETKnorxN+y5nbLULOR3P0c14f2Wurzj3/xqPXtasLFfHd5iRFQ7AJt4KH2cw==}
@@ -2976,8 +2978,8 @@ packages:
     resolution: {integrity: sha512-Z8Q/9x/uNyKxA1v4FNodyItRVRw1TeKBrmj32JhxhR0ceNcBY+wMobt/Bv7M7TzwPAXjnZRtNaEsATnUZSKWZQ==}
     engines: {node: '>=22'}
 
-  brace-expansion@5.0.12:
-    resolution: {integrity: sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ==}
+  brace-expansion@5.1.6:
+    resolution: {integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==}
     engines: {node: 20 || >=22}
 
   buffer-from@1.1.2:
@@ -3361,9 +3363,9 @@ packages:
     resolution: {integrity: sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q==}
     engines: {node: '>=18'}
 
-  glob@14.0.6:
-    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
-    engines: {node: 18 || 20 || >=22}
+  glob@15.0.20:
+    resolution: {integrity: sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==}
+    engines: {node: 20 || >=22}
 
   gray-matter@3.1.1:
     resolution: {integrity: sha512-nZ1qjLmayEv0/wt3sHig7I0s3/sJO0dkAaKYQ5YAOApUtYEOonXSFdWvL1khvnZMTvov4UufkqlFsilPnejEXA==}
@@ -3621,20 +3623,12 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  minimatch@10.2.6:
-    resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
-    engines: {node: 18 || 20 || >=22}
-
-  minimatch@11.0.10:
-    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
     engines: {node: 20 || >=22}
 
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
-
-  minipass@7.1.3:
-    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
-    engines: {node: '>=16 || 14 >=14.17'}
 
   mixin-deep@1.3.2:
     resolution: {integrity: sha512-WRoDn//mXBiJ1H40rqa3vH0toePwSsGb45iInWlTySa+Uu4k3tYUSxa2v1KqAiLtvlrSzaExqS1gtk96A9zvEA==}
@@ -3723,9 +3717,9 @@ packages:
   path-browserify@1.0.1:
     resolution: {integrity: sha512-b7uo2UCUOYZcnF/3ID0lulOJi/bafxa1xPe7ZPsammBSpjSWQkjNxlt635YGS2MiR9GjvuXCtz2emr3jbsz98g==}
 
-  path-scurry@3.0.0:
-    resolution: {integrity: sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg==}
-    engines: {node: 18 || 20 || >=22}
+  path-scurry@4.1.8:
+    resolution: {integrity: sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q==}
+    engines: {node: 20 || >=22}
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
@@ -4081,14 +4075,6 @@ packages:
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
-  valibot@1.2.0:
-    resolution: {integrity: sha512-mm1rxUsmOxzrwnX5arGS+U4T25RdvpPjPN4yR0u9pUBov9+zGVtO84tif1eY4r6zWxVxu3KzIyknJy3rxfRZZg==}
-    peerDependencies:
-      typescript: '>=5'
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
   vite-plus@1.12.0:
     resolution: {integrity: sha512-J0WhghI4/pbrmVAfdOOXcd7GdHJR2qyClgSLVPv/xY3OIw+vSmZ+WZctJTw2o2KMQfSvsSv1eFzHuR3q8vN+RA==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
@@ -4433,12 +4419,12 @@ snapshots:
       nanostores: 1.5.5
       zod: 4.6.7
 
-  '@better-auth/drizzle-adapter@1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7))':
+  '@better-auth/drizzle-adapter@1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7))':
     dependencies:
       '@better-auth/core': 1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)
       '@better-auth/utils': 0.5.1
     optionalDependencies:
-      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
+      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7)
 
   '@better-auth/kysely-adapter@1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(kysely@0.29.9)':
     dependencies:
@@ -4682,7 +4668,7 @@ snapshots:
       chalk: 6.0.1
       doctrine: 3.0.0
       effect: 4.2.1
-      glob: 14.0.6
+      glob: 15.0.20
       prettier: 3.10.1
       ts-morph: 28.0.0
       tsconfck: 3.1.6(@typescript/typescript6@6.0.2)
@@ -5012,7 +4998,7 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.0': {}
+  '@isaacs/nonrecursive-glob-match@1.1.14': {}
 
   '@istanbuljs/schema@0.1.6': {}
 
@@ -5450,7 +5436,7 @@ snapshots:
 
   '@ts-morph/common@0.29.0':
     dependencies:
-      minimatch: 10.2.6
+      minimatch: 11.0.31
       path-browserify: 1.0.1
       tinyglobby: 0.2.17
 
@@ -5884,10 +5870,10 @@ snapshots:
       is-alphanumerical: 2.0.1
       is-decimal: 2.0.1
 
-  better-auth@1.7.28(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7))(pg@8.23.0)(svelte@5.59.2)(vitest@5.1.2):
+  better-auth@1.7.28(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7))(pg@8.23.0)(svelte@5.59.2)(vitest@5.1.2):
     dependencies:
       '@better-auth/core': 1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)
-      '@better-auth/drizzle-adapter': 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7))
+      '@better-auth/drizzle-adapter': 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7))
       '@better-auth/kysely-adapter': 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(kysely@0.29.9)
       '@better-auth/memory-adapter': 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)
       '@better-auth/mongo-adapter': 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)
@@ -5904,7 +5890,7 @@ snapshots:
       nanostores: 1.5.5
       zod: 4.6.7
     optionalDependencies:
-      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
+      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7)
       pg: 8.23.0
       svelte: 5.59.2
       vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(jsdom@31.0.1(@noble/hashes@2.4.0))
@@ -5924,7 +5910,7 @@ snapshots:
     dependencies:
       node-addon-api: 8.9.2
 
-  brace-expansion@5.0.12:
+  brace-expansion@5.1.6:
     dependencies:
       balanced-match: 4.0.4
 
@@ -6014,7 +6000,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(valibot@1.2.0(@typescript/typescript6@6.0.2))(zod@4.6.7):
+  drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.1))(@effect/sql-pg@4.1.5(effect@4.2.1))(@effect/sql-pglite@4.1.5(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@electric-sql/pglite@0.6.0)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.1)(pg@8.23.0)(zod@4.6.7):
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261119.1
       '@effect/sql-d1': 4.1.4(effect@4.2.1)
@@ -6028,7 +6014,6 @@ snapshots:
       better-sqlite3: 13.2.0
       effect: 4.2.1
       pg: 8.23.0
-      valibot: 1.2.0(@typescript/typescript6@6.0.2)
       zod: 4.6.7
 
   effect-oxlint@0.5.1(effect@4.2.1):
@@ -6156,11 +6141,10 @@ snapshots:
 
   get-east-asian-width@1.7.0: {}
 
-  glob@14.0.6:
+  glob@15.0.20:
     dependencies:
-      minimatch: 11.0.10
-      minipass: 7.1.3
-      path-scurry: 3.0.0
+      minimatch: 11.0.31
+      path-scurry: 4.1.8
 
   gray-matter@3.1.1:
     dependencies:
@@ -6403,18 +6387,12 @@ snapshots:
 
   mime@4.1.2: {}
 
-  minimatch@10.2.6:
+  minimatch@11.0.31:
     dependencies:
-      brace-expansion: 5.0.12
-
-  minimatch@11.0.10:
-    dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
-      brace-expansion: 5.0.12
+      '@isaacs/nonrecursive-glob-match': 1.1.14
+      brace-expansion: 5.1.6
 
   minimist@1.2.8: {}
-
-  minipass@7.1.3: {}
 
   mixin-deep@1.3.2:
     dependencies:
@@ -6506,10 +6484,7 @@ snapshots:
 
   path-browserify@1.0.1: {}
 
-  path-scurry@3.0.0:
-    dependencies:
-      lru-cache: 11.5.3
-      minipass: 7.1.3
+  path-scurry@4.1.8: {}
 
   pathe@2.0.3: {}
 
@@ -6906,11 +6881,6 @@ snapshots:
       pathe: 2.0.3
 
   util-deprecate@1.0.2: {}
-
-  valibot@1.2.0(@typescript/typescript6@6.0.2):
-    optionalDependencies:
-      typescript: '@typescript/typescript6@6.0.2'
-    optional: true
 
   vite-plus@1.12.0(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(jsdom@31.0.1(@noble/hashes@2.4.0))(svelte@5.59.2)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1):
     dependencies:

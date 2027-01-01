@@ -120,6 +120,10 @@ overrides:
   # GHSA-f763-mv98-7rv9 (high): drizzle-orm's optional mysql2 peer, test-only
   # here. Drop once drizzle-orm requires the fixed release.
   mysql2: "^3.25.0"
+  # GHSA-w4g8-mp59-hhc3 and others (moderate): what docgen and its ts-morph
+  # glob with, development only. Drop each once they ask for the fixed release.
+  glob: "^15.0.14"
+  minimatch: "^11.0.25"
 
 allowBuilds:
   better-sqlite3: true
