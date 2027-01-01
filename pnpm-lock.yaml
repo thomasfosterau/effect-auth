@@ -225,23 +225,23 @@ catalogs:
       specifier: ^5.4.2
       version: 5.4.2
     '@thomasfosterau/alchemy-github':
-      specifier: ^0.1.1
-      version: 0.1.1
+      specifier: ^0.3.3
+      version: 0.3.3
     '@thomasfosterau/argon2':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.3.0
+      version: 0.3.0
     '@thomasfosterau/bcrypt':
       specifier: ^0.1.1
       version: 0.1.1
     '@thomasfosterau/effect-connect':
-      specifier: ^0.10.0
-      version: 0.10.0
+      specifier: ^0.18.1
+      version: 0.18.1
     '@thomasfosterau/effect-domain':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.2.1
+      version: 0.2.1
     '@thomasfosterau/effect-jsonapi':
-      specifier: ^0.38.0
-      version: 0.38.0
+      specifier: ^0.38.1
+      version: 0.38.1
     '@thomasfosterau/effect-orm':
       specifier: ^0.9.0
       version: 0.9.0
@@ -354,7 +354,7 @@ importers:
         version: 0.15.0
       '@thomasfosterau/alchemy-github':
         specifier: 'catalog:'
-        version: 0.1.1(@alchemy.run/github@2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1))(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1)
+        version: 0.3.3(@alchemy.run/github@2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1))(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -506,7 +506,7 @@ importers:
     dependencies:
       '@thomasfosterau/argon2':
         specifier: 'catalog:'
-        version: 0.2.0
+        version: 0.3.0
       '@thomasfosterau/effect-auth':
         specifier: workspace:^
         version: link:../effect-auth
@@ -645,10 +645,10 @@ importers:
     dependencies:
       '@thomasfosterau/effect-connect':
         specifier: 'catalog:'
-        version: 0.10.0(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
+        version: 0.18.1(@thomasfosterau/effect-domain@0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
       '@thomasfosterau/effect-domain':
         specifier: 'catalog:'
-        version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
     devDependencies:
       '@effect/sql-pglite':
         specifier: 'catalog:'
@@ -667,7 +667,7 @@ importers:
         version: 0.1.1
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
-        version: 0.38.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.38.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -703,7 +703,7 @@ importers:
         version: link:../effect-auth
       '@thomasfosterau/effect-domain':
         specifier: 'catalog:'
-        version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
     devDependencies:
       '@effect/docgen':
         specifier: 'catalog:'
@@ -2276,33 +2276,36 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@thomasfosterau/alchemy-github@0.1.1':
-    resolution: {integrity: sha512-4sNgzHeuVow7ytAoQOWgPDmBbdrbKbIinTFQBY8kpenQw5fzgLaS34WIAMcCoxQAsGowFMNhK/9db6FgVBxNwA==}
+  '@thomasfosterau/alchemy-github@0.3.3':
+    resolution: {integrity: sha512-t1EX6uvH6m5C9McRdHP55nB5baz68IjE9oUIdc2yWY0GBtB9fLC6nMXS8jZLtbJemgkTYk8/xFoPdOTR19Xyug==}
     peerDependencies:
       '@alchemy.run/github': ^2.0.0-beta.87
       alchemy: ^2.0.0-beta.87
       effect: 4.2.1
 
-  '@thomasfosterau/argon2@0.2.0':
-    resolution: {integrity: sha512-cbmqrnW5KEAd9Dp17OsO9vfKdqRjrSekTb/BVq8zYI2HBEhu6hksu0x45q1irmg4S6Ib/3cXtXq2P7oWcTg2Fg==}
+  '@thomasfosterau/argon2@0.3.0':
+    resolution: {integrity: sha512-1QAeB9WdzX/aOUjMbXtMaBAqvz4P8s8yRwOgKAljhblfMYpi0rnmpzWVxSLoWmAXnMxMbdBkpnrMP4Jt3Te/pw==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   '@thomasfosterau/bcrypt@0.1.1':
     resolution: {integrity: sha512-A+IwExNW+q/VyzixujfEAh1P+5RL2nJgM0U7jNrgtKl24ENh+Qnp8secNEhKTdSSigPhQMy/SQrvb1eIPf4Mgw==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@thomasfosterau/effect-connect@0.10.0':
-    resolution: {integrity: sha512-c0RKq8qoCcft7qp//odytByMk5XWR6iKk9RpqIsvozTl6xAWvKkUwTPuRJkb9veSXtQy5bIIQam5zpKvdVV6TQ==}
+  '@thomasfosterau/effect-connect@0.18.1':
+    resolution: {integrity: sha512-LrzYkHp86UKZE8H4Wua1aQrOxD9SpOhKr7/WpO1MJehGPwFdRF76qwjM665VY1UHumdfbKrz9Bc0Ak/k8okirQ==}
     engines: {node: '>=22'}
     peerDependencies:
-      '@thomasfosterau/effect-domain': 0.0.0 || ^0.1.0
+      '@thomasfosterau/effect-domain': ^0.1.0 || ^0.2.0
+      '@thomasfosterau/effect-xml': ^0.6.0
       effect: 4.2.1
     peerDependenciesMeta:
       '@thomasfosterau/effect-domain':
         optional: true
+      '@thomasfosterau/effect-xml':
+        optional: true
 
-  '@thomasfosterau/effect-domain@0.2.0':
-    resolution: {integrity: sha512-dUWqBZNIz5pUlokPBYSn++HyUCYgoKLLhPWE3vlau5cgmdqB2TLoMKNZpy5j0uLgvl70ySgfVdZ+wpFczo9VOg==}
+  '@thomasfosterau/effect-domain@0.2.1':
+    resolution: {integrity: sha512-g6qx28eS6djP9sf4mqWyFjq9mm2BfCzJ67zzzzygcgRICv7tfCQe5LXAzB6M3kPl0KGDnNWqkxGaob1xiiSzoQ==}
     engines: {node: '>=22'}
     peerDependencies:
       effect: 4.2.1
@@ -2324,8 +2327,8 @@ packages:
       '@thomasfosterau/effect-xml':
         optional: true
 
-  '@thomasfosterau/effect-jsonapi@0.38.0':
-    resolution: {integrity: sha512-mEuYB6/1qHv+9Xex7A088RuoOhJDfEopdGB5Mq/ufObU5JzwazC9Yv/l+sqyhqNZ2JPU5O5ZYWviyb2gdwtfCg==}
+  '@thomasfosterau/effect-jsonapi@0.38.1':
+    resolution: {integrity: sha512-e9ZjBwgEZLKq0tk6JTCddghIE9tStce6xuhh4QDeW0yMO4ITmM9OBlQRB0kUM2Mo72ho68Nz9g1NwyM3tzOC4g==}
     engines: {node: '>=22'}
     peerDependencies:
       effect: 4.2.1
@@ -5373,24 +5376,24 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.2
 
-  '@thomasfosterau/alchemy-github@0.1.1(@alchemy.run/github@2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1))(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1)':
+  '@thomasfosterau/alchemy-github@0.3.3(@alchemy.run/github@2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1))(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1)':
     dependencies:
       '@alchemy.run/github': 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4))(effect@4.2.1)
       '@distilled.cloud/github': 1.0.0-rc.20(effect@4.2.1)
       alchemy: 2.0.0-beta.87(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(effect@4.2.1)(ws@8.23.4)
       effect: 4.2.1
 
-  '@thomasfosterau/argon2@0.2.0': {}
+  '@thomasfosterau/argon2@0.3.0': {}
 
   '@thomasfosterau/bcrypt@0.1.1': {}
 
-  '@thomasfosterau/effect-connect@0.10.0(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)':
+  '@thomasfosterau/effect-connect@0.18.1(@thomasfosterau/effect-domain@0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
     optionalDependencies:
-      '@thomasfosterau/effect-domain': 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-domain': 0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
 
-  '@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-domain@0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
       '@thomasfosterau/effect-ext': 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
@@ -5405,7 +5408,7 @@ snapshots:
     optionalDependencies:
       '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0)
 
-  '@thomasfosterau/effect-jsonapi@0.38.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-jsonapi@0.38.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
       '@thomasfosterau/effect-ext': 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
