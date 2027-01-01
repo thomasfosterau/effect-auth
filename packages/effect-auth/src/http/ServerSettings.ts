@@ -5,13 +5,18 @@
  */
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
-import { BAN_ATTRIBUTES, PASSWORD_COMPROMISED_ATTRIBUTE } from "../User.ts";
+import {
+  BAN_ATTRIBUTES,
+  IDENTITY_VERIFICATION_ATTRIBUTE,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
+} from "../User.ts";
 
 /**
  * The attribute keys a user's `users` resource leaves out by default: the ban
  * state (`banned`, `banReason`, `banExpires`) and the SCIM provisioning keys
- * (`scimUserName`, `scimExternalId`, `scimDeactivated`) and the breached-password
- * mark (`passwordCompromised`). Server-side state the
+ * (`scimUserName`, `scimExternalId`, `scimDeactivated`), the breached-password
+ * mark (`passwordCompromised`) and the identity verification under way
+ * (`identityVerification`). Server-side state the
  * account holder has no use for, which an admin reads through `/admin/users`
  * and `/user-bans`. `isAnonymous` and `role` stay visible: the client and the
  * browser `Ladder` read them.
@@ -22,6 +27,7 @@ import { BAN_ATTRIBUTES, PASSWORD_COMPROMISED_ATTRIBUTE } from "../User.ts";
 export const CLIENT_HIDDEN_ATTRIBUTES: ReadonlyArray<string> = [
   ...BAN_ATTRIBUTES,
   PASSWORD_COMPROMISED_ATTRIBUTE,
+  IDENTITY_VERIFICATION_ATTRIBUTE,
   "scimUserName",
   "scimExternalId",
   "scimDeactivated",

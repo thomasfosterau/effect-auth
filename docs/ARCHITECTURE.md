@@ -219,7 +219,9 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   `OneTimeToken.ts`, `Scim.ts` (SCIM 2.0, see
   [guides/scim.md](guides/scim.md)), `sharedsignals/` (CAEP and RISC events in and out, see
   [guides/shared-signals.md](guides/shared-signals.md)), `digitalcredentials/` (wallet credentials
-  presented as mdoc or SD-JWT VC, see [guides/digital-credentials.md](guides/digital-credentials.md)), `Saml.ts` (the `SamlVerifier` seam that
+  presented as mdoc or SD-JWT VC, see [guides/digital-credentials.md](guides/digital-credentials.md)),
+  `identityverification/` (document checks by Stripe Identity or Persona, see
+  [guides/identity-verification.md](guides/identity-verification.md)), `Saml.ts` (the `SamlVerifier` seam that
   the `./saml` subpath implements), `Delivery.ts` (the `EmailSender` /
   `SmsSender` seams the delivery adapters implement), `DeliveryScheduler.ts`
   (the host seam that runs the sends of the flows that hide whether an

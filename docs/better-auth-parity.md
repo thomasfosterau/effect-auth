@@ -106,6 +106,9 @@ as a design rule:
   shipped in core as `./DigitalCredentials`: verification, sign-in, step-up, HTTP and client
   ([guide](guides/digital-credentials.md)). Still planned: signed requests, for wallets that
   answer only a registered verifier. Issuing credentials (OpenID4VCI) is not.
+- **Identity verification (KYC)** (shipped): document checks by Stripe Identity or Persona, and a
+  guard on the outcome, in core as `./IdentityVerification` ([guide](guides/identity-verification.md)).
+  Planned if asked for: HTTP endpoints and client methods. Today an application mounts its own routes.
 
 ### 2.5 Authorization as a first-class pillar
 
