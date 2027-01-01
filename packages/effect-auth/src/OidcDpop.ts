@@ -32,7 +32,7 @@ const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
 export interface ProofExpectations {
   /** The request's method, upper case. */
   readonly method: string;
-  /** The endpoint's URL, without query or fragment. */
+  /** The URL the request was made to; its query and fragment are ignored, like those of `htu`. */
   readonly url: string;
   /** Epoch milliseconds. */
   readonly now: number;
@@ -72,9 +72,11 @@ const claimsFailure = (
   if (!Predicate.isString(jti) || jti === "") return "DPoP proof has no jti";
   if (claims["htm"] !== expected.method) return "DPoP proof htm does not match the request";
   const htu = claims["htu"];
+  const target = withoutQuery(expected.url);
   if (
     !Predicate.isString(htu) ||
-    !Option.exists(withoutQuery(htu), (url) => url === expected.url)
+    Option.isNone(target) ||
+    !Option.exists(withoutQuery(htu), (url) => url === target.value)
   ) {
     return "DPoP proof htu does not match the request";
   }

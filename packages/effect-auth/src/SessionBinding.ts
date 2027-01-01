@@ -70,7 +70,7 @@ export class DpopProofError extends Schema.TaggedError<
 
 /**
  * What a session request's proof must name: the request's method and its
- * URL without query or fragment, and, when it presents a session token
+ * URL (whose query and fragment are ignored), and, when it presents a session token
  * under the `DPoP` scheme, that token (whose hash the proof's `ath` carries).
  *
  * @since 0.13.0
