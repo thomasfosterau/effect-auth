@@ -6,8 +6,123 @@ app's own Worker, or as a separate service behind a binding) is covered in
 [split-auth-service.md](split-auth-service.md).
 
 `@thomasfosterau/effect-auth-sveltekit` ([README](../../packages/sveltekit/README.md),
-[ADR-0021](../adr/0021-sveltekit-server-adapter.md)) provides two things: the `handle` hook and the
-credential form action.
+[ADR-0021](../adr/0021-sveltekit-server-adapter.md)) has two ways in:
+
+- **`SvelteKit.make`** runs auth inside the app and answers the hook, the auth API and the form
+  actions from one call. Start here.
+- **The parts it is made of**, the `handle` hook and the form actions, for an auth handler that runs
+  somewhere else. [The rest of this guide](#the-parts-for-an-auth-service-of-its-own) covers them.
+
+## The whole setup
+
+One module holds the services and the mount. This one stores in SQLite through
+[effect-auth-orm](../../packages/orm/README.md)'s preset:
+
+```ts
+// src/lib/server/auth.ts
+import { fail, redirect } from "@sveltejs/kit";
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import { Layer } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+import { Preset } from "@thomasfosterau/effect-auth-orm";
+import * as SvelteKit from "@thomasfosterau/effect-auth-sveltekit/SvelteKit";
+import { Migrator } from "@thomasfosterau/effect-orm-sqlite";
+
+const origin = process.env.ORIGIN!; // https://app.example
+
+const services = Auth.Services.layer({
+  sessions: "consumer", // or "sensitive", or your own lifetimes
+  links: { verifyEmail: `${origin}/verify`, resetPassword: `${origin}/reset` },
+}).pipe(
+  Layer.provideMerge(Preset.layerMigrated(Migrator)), // makes the tables, then the stores
+  Layer.provide([
+    Auth.Delivery.EmailSender.logging, // logs each email; your provider in production
+    SqliteClient.layer({ filename: "app.db" }),
+  ]),
+);
+
+export const auth = await SvelteKit.make({
+  redirect,
+  fail,
+  services,
+  origin,
+  onLookupFailure: "sign-out",
+});
+```
+
+```ts
+// src/hooks.server.ts
+import { auth } from "#lib/server/auth.ts";
+
+export const handle = auth.handle; // first in `sequence(...)` when you have other hooks
+```
+
+```ts
+// src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      auth: import("@thomasfosterau/effect-auth-sveltekit").LocalsAuth;
+    }
+  }
+}
+export {};
+```
+
+```ts
+// src/routes/login/+page.server.ts (and the same with `signUp`)
+import { auth } from "#lib/server/auth.ts";
+
+export const actions = { default: auth.actions.signIn({ redirectTo: "/account" }) };
+```
+
+```ts
+// src/routes/account/+page.server.ts
+import { redirect } from "@sveltejs/kit";
+import { auth } from "#lib/server/auth.ts";
+
+export const load = ({ locals }) => {
+  if (!locals.auth.session) redirect(303, "/login?redirect=/account");
+  return { user: locals.auth.session.user };
+};
+
+export const actions = { signOut: auth.actions.signOut({ redirectTo: "/login" }) };
+```
+
+`signIn` posts the fields `email` and `password`; `signUp` posts those and, optionally, `name`. On
+the page, `form` is the failure or pending step [described below](#credential-form-actions).
+
+What to know about it:
+
+- **`AUTH_SECRET` must be in the process's environment** (at least 32 bytes:
+  `openssl rand -hex 32`), or pass `rootSecret: Auth.RootSecret.RootSecret.layer(secret)` to
+  `Services.layer`. Vite does not put a `.env` file into `process.env`.
+- **`vite build` loads this module** to read each route's options, so the environment it needs must
+  be set while building too, and the database it names is opened.
+- **`handle` also serves the auth API** under `prefix` (`/api/auth`), which the
+  [browser client](client.md) calls. There is no route to add.
+- **The pages in `links` are yours to write.** Each reads `token` from its URL and posts it to
+  `POST /email-verifications/redemptions` or `POST /password-resets/redemptions`
+  ([the HTTP API](http-api.md)). Send `Referrer-Policy: no-referrer` on both.
+- **Verifying an address for the first time clears the sign-up password** and signs the visitor in,
+  because whoever signed up may not have owned the address
+  ([why](sign-in-methods.md#email-verification)). Say so on the page, and offer to set a new password.
+- **The client address comes from `event.getClientAddress()`**, never from a header the browser sent.
+  Behind a proxy, configure your SvelteKit adapter to read the proxy's header (adapter-node's
+  `ADDRESS_HEADER`), or every visitor shares one rate limit.
+- **`onLookupFailure` has no default.** `"sign-out"` renders the page as for an anonymous visitor
+  when the session lookup fails, which is safe only when anonymous can do less; `"fail"` fails the
+  request.
+- **Optional features are layers** merged onto `services`, such as
+  `Auth.OAuth.OAuthService.layer({ … }).pipe(Layer.provideMerge(services))`.
+- **Call `auth.dispose()` at shutdown** if your server closes its connections itself.
+
+`redirect` and `fail` are passed in because SvelteKit recognises what they make by its class, and
+your build bundles its own copy of those classes.
+
+## The parts, for an auth service of its own
+
+With auth in its own Worker, or a handler you mount yourself, use the hook and the actions directly.
 
 ## 1. Resolve the session once, in `handle`
 
@@ -62,7 +177,7 @@ redirects to sign-in with `?redirect=` set to the current path.
 
 ## 3. Sign in and sign up with form actions
 
-`credentialAction` turns a form POST into a call to the auth handler (see the
+`credentialAction` turns a form POST into a call to the auth handler (see
 [below](#credential-form-actions)). It does four things a
 hand-written action tends to get wrong:
 

@@ -333,6 +333,10 @@
       "types": "./dist/Scim.d.ts",
       "import": "./dist/Scim.js"
     },
+    "./Services": {
+      "types": "./dist/Services.d.ts",
+      "import": "./dist/Services.js"
+    },
     "./SessionBinding": {
       "types": "./dist/SessionBinding.d.ts",
       "import": "./dist/SessionBinding.js"

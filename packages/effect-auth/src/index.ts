@@ -24,6 +24,8 @@ export * as Identifier from "./Identifier.ts";
 export * as Cipher from "./Cipher.ts";
 /** The platform's crypto seam. */
 export * as PlatformCrypto from "./PlatformCrypto.ts";
+/** The services the HTTP handler requires, in one layer. */
+export * as Services from "./Services.ts";
 /** The root secret every derived key comes from. */
 export * as RootSecret from "./RootSecret.ts";
 /** The email and SMS delivery seams. */

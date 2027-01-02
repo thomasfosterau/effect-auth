@@ -467,7 +467,10 @@ export const emailCallbacks = (
 ) => ({
   /** `EmailVerificationConfig.sendEmail` */
   sendVerificationEmail: (to: string, token: string) =>
-    sender.send({ to, purpose: "email-verification", params: { token } }),
+    Effect.mapError(
+      sender.send({ to, purpose: "email-verification", params: { token } }),
+      (cause) => new Errors.EmailVerificationError({ message: cause.message, cause }),
+    ),
 
   /**
    * `AuthLifecycleConfig.sendExistingAccountNotice`: tells an address's holder
@@ -479,7 +482,10 @@ export const emailCallbacks = (
 
   /** `MagicLinkConfig.sendMagicLink` */
   sendMagicLink: (email: string, token: string) =>
-    sender.send({ to: email, purpose: "magic-link", params: { token } }),
+    Effect.mapError(
+      sender.send({ to: email, purpose: "magic-link", params: { token } }),
+      (cause) => new Errors.MagicLinkError({ message: cause.message, cause }),
+    ),
 
   /** `EmailOtpConfig.sendVerificationOtp` */
   sendVerificationOtp: (email: string, otp: string, purpose: EmailOtpPurpose) =>
@@ -487,7 +493,10 @@ export const emailCallbacks = (
 
   /** `PasswordResetConfig.sendResetPassword` */
   sendResetPassword: (email: string, token: string) =>
-    sender.send({ to: email, purpose: "password-reset", params: { token } }),
+    Effect.mapError(
+      sender.send({ to: email, purpose: "password-reset", params: { token } }),
+      (cause) => new Errors.PasswordResetError({ message: cause.message, cause }),
+    ),
 
   /** `AccountManagementConfig.sendChangeEmailVerification` (sent to the NEW address) */
   sendChangeEmailVerification: (params: {
