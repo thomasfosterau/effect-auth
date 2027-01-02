@@ -31,6 +31,7 @@ import {
   layerMemoryKeyValueStore,
 } from "../KeyValueStores.ts";
 import { type CreateUserInput, EmailPasswordStore } from "../email/EmailPassword.ts";
+import { PasswordResetUserStore } from "../password/PasswordReset.ts";
 import * as Errors from "../Errors.ts";
 import {
   type DeviceAuthorizationRecord,
@@ -229,6 +230,20 @@ export const memoryEmailPasswordStore = (
     Effect.sync(() => void MutableHashMap.set(table.passwordHashes, userId, hash)),
   clearPasswordHash: (userId) =>
     Effect.sync(() => void MutableHashMap.remove(table.passwordHashes, userId)),
+});
+
+/**
+ * `PasswordResetUserStore` over a {@link MemoryUserTable}: a reset writes the
+ * hash `memoryEmailPasswordStore` over the same table reads.
+ *
+ * @since 0.23.0
+ * @category constructors
+ */
+export const memoryPasswordResetUserStore = (
+  table: MemoryUserTable = memoryUserTable(),
+): typeof PasswordResetUserStore.Service => ({
+  setPasswordHash: (userId, hash) =>
+    Effect.sync(() => void MutableHashMap.set(table.passwordHashes, userId, hash)),
 });
 
 /**
@@ -1175,6 +1190,7 @@ export type MemoryStores =
   | UserStore
   | UserServiceStore
   | EmailPasswordStore
+  | PasswordResetUserStore
   | OAuthUserStore
   | OAuthAccountStore
   | SessionStore
@@ -1234,6 +1250,7 @@ export const layer: Layer.Layer<MemoryStores> = Layer.unwrap(
       Layer.succeed(UserStore, memoryUserStore(table)),
       Layer.succeed(UserServiceStore, memoryUserServiceStore(table)),
       Layer.succeed(EmailPasswordStore, memoryEmailPasswordStore(table)),
+      Layer.succeed(PasswordResetUserStore, memoryPasswordResetUserStore(table)),
       Layer.succeed(OAuthUserStore, memoryOAuthUserStore(table)),
       Layer.succeed(OAuthAccountStore, memoryOAuthAccountStore(table)),
       Layer.succeed(SessionStore, memorySessionStore()),

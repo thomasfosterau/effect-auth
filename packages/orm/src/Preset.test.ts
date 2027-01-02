@@ -322,6 +322,18 @@ describe("Preset.migrate and drop", freshDatabase, () => {
     60_000,
   );
 
+  it.effect("layerMigrated makes the tables before its stores answer, and again on a restart", () =>
+    Effect.gen(function* () {
+      const user = yield* makeUser("first@example.com").pipe(
+        Effect.provide(Preset.layerMigrated(SqliteOrm.Migrator)),
+      );
+      const found = yield* Effect.flatMap(Auth.UserStore.UserStore, (store) =>
+        store.get(user.id),
+      ).pipe(Effect.provide(Preset.layerMigrated(SqliteOrm.Migrator)));
+      expect(Option.isSome(found)).toBe(true);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("adds the version columns to a database moved before they existed", () =>
     Effect.gen(function* () {
       const client = yield* SqlClient.SqlClient;

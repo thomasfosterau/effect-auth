@@ -25,7 +25,46 @@ The core never relies on the Node globals `nodejs_compat` sets only from 2024-09
 
 ## Usage
 
-Implement the store interfaces (or take them from an adapter), provide the service layer, and use the service:
+`Auth.Services.layer` is the standard setup in one layer: sessions, users, email and password sign-up and sign-in, email verification and password reset. Give it your stores and an `EmailSender`:
+
+```typescript
+import { Effect, Layer } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+import * as Testing from "@thomasfosterau/effect-auth/testing";
+
+const AuthLive = Auth.Services.layer({
+  sessions: "consumer", // 30 days, or 7 idle; "sensitive" is 24 hours, or 1 idle
+  // Your pages. The emails carry each one with its token, as `params.url`.
+  links: {
+    verifyEmail: "https://app.example/verify",
+    resetPassword: "https://app.example/reset",
+  },
+  // Leave this out to read `AUTH_SECRET` from the environment.
+  rootSecret: Testing.testRootSecretLayer,
+}).pipe(
+  Layer.provideMerge(Testing.memoryStores), // in memory; your database's stores in production
+  Layer.provide(Auth.Delivery.EmailSender.logging), // logs each email; your provider in production
+);
+
+const program = Effect.gen(function* () {
+  const auth = yield* Auth.AuthLifecycle.AuthLifecycleService;
+  const ada = { email: "ada@example.com", password: "correct horse battery staple" };
+  yield* auth.signUp(ada);
+  return yield* auth.signIn(ada);
+});
+
+console.log(await Effect.runPromise(Effect.provide(program, AuthLive)));
+```
+
+The same layer is what `Http.makeAsync` takes as `services` ([other frameworks](frameworks.md)) and `SvelteKit.make` too ([SvelteKit](sveltekit.md)). Stores for a database come from [effect-auth-orm](../../packages/orm/README.md) (`Preset.layerMigrated`), [effect-auth-drizzle](../../packages/drizzle/README.md) or [your own](byo-stores.md).
+
+- **Keep the stores with `Layer.provideMerge`.** A feature you add then finds them, and a password change revokes what each store holds.
+- **Add a feature as a layer on top:** `Auth.OAuth.OAuthService.layer({ … }).pipe(Layer.provideMerge(AuthLive))`.
+- **Configure a built-in service through its key:** `emailPassword: { requireEmailVerification: true, minPasswordLength: 12 }`, `hooks`, `passwordHasher`, `passwordReset`, `emailVerification`, `lifecycle`.
+
+### One service over your own stores
+
+Every service also has a layer of its own, for an app that needs only some of them. Implement the store interfaces (or take them from an adapter), provide the service layer, and use the service:
 
 ```typescript
 import { DateTime, Effect, Layer, Option } from "effect";

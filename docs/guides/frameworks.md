@@ -21,32 +21,20 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import * as Http from "@thomasfosterau/effect-auth/http";
 import * as Sql from "@thomasfosterau/effect-auth/sql";
 import { SqlClientLayer } from "./db"; // your effect/sql driver, e.g. @effect/sql-pg
-import { sendResetEmail, sendVerificationEmail } from "./mail"; // (email, token) => Effect<void, …>
+import { EmailLive } from "./mail"; // a Layer of Auth.Delivery.EmailSender, over your provider
 
-// The stores, and the root secret (`AUTH_SECRET`) the services key from. Run
-// `Sql.migrate` once at deploy or startup.
-const stores = Layer.merge(Sql.layer, Auth.RootSecret.RootSecret.layerConfig).pipe(
-  Layer.provideMerge(SqlClientLayer),
-);
+// The stores. Run `Sql.migrate` once at deploy or startup.
+const stores = Sql.layer.pipe(Layer.provideMerge(SqlClientLayer));
 
-// Each stage provides the next; `provideMerge` keeps every service in the output.
-const base = Layer.mergeAll(
-  Auth.Hooks.Hooks.Default, // no-op hooks; compose plugins here instead
-  Auth.Password.PasswordHasher.layer(),
-  Auth.RateLimit.RateLimiter.layer(), // the per-address limits the handler applies by default
-).pipe(Layer.provideMerge(stores));
-const sessionsAndUsers = Layer.mergeAll(
-  Auth.SessionService.SessionService.layer({
-    sessionExpiresIn: { activePeriod: "30 days", idlePeriod: "14 days" },
-  }),
-  Auth.User.UserService.layer(),
-).pipe(Layer.provideMerge(base));
-const signIn = Layer.mergeAll(
-  Auth.Email.EmailPasswordService.layer(),
-  Auth.Email.EmailVerificationService.layer({ sendEmail: sendVerificationEmail }),
-  Auth.Password.PasswordResetService.layer({ sendResetPassword: sendResetEmail }),
-).pipe(Layer.provideMerge(sessionsAndUsers));
-const services = Auth.AuthLifecycle.AuthLifecycleService.layer().pipe(Layer.provideMerge(signIn));
+// Every service the handler requires, keyed from the root secret (`AUTH_SECRET`).
+const services = Auth.Services.layer({
+  sessions: "consumer",
+  // Your pages: the emails link to them with `?token=…` (`params.url`).
+  links: {
+    verifyEmail: "https://app.example.com/verify",
+    resetPassword: "https://app.example.com/reset",
+  },
+}).pipe(Layer.provideMerge(stores), Layer.provide(EmailLive));
 
 export const prefix = "/api/auth";
 const CLIENT_ADDRESS_HEADER = "x-client-address";

@@ -203,6 +203,32 @@ export const migrate = <E>(
     ),
   );
 
+/**
+ * Every store over the preset's tables, on the ambient `SqlClient`, once
+ * {@link migrate} has brought the database onto them: {@link layer},
+ * {@link clientLayer} and {@link migrate} in one. To migrate in a deploy step
+ * instead, and to use other table names, compose those three.
+ *
+ * @example
+ * ```ts
+ * import * as Migrator from "@thomasfosterau/effect-orm-sqlite/Migrator";
+ *
+ * const stores = Preset.layerMigrated(Migrator); // needs a SQLite SqlClient
+ * ```
+ */
+export const layerMigrated = <E>(
+  migrator: Migrator<E>,
+  options?: LayerOptions,
+): Layer.Layer<
+  Stores,
+  Auth.Errors.AuthError | Client.UnsupportedDialectError,
+  SqlClient.SqlClient
+> =>
+  layer(Portable.tables, options).pipe(
+    Layer.provide(clientLayer()),
+    Layer.provide(Layer.effectDiscard(migrate(migrator))),
+  );
+
 const hasTable = (name: string): Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const client = yield* SqlClient.SqlClient;

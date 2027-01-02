@@ -205,6 +205,9 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   over `FedCmSignIn.ts`, internal), `DeviceAuthorization.ts` (RFC 8628),
   `CloudflareAccess.ts` (verifies the identity Cloudflare Access forwards;
   no sign-in or session of its own).
+- **The standard stack** (root): `Services.ts` (`layer`: every service the
+  HTTP handler requires, in one layer; it composes the others' own layers
+  and holds no logic beyond the links in its emails).
 - **Account lifecycle** (root): `AuthLifecycle.ts` (sign-up/sign-in
   orchestration), `AccountManagement.ts` (email change / account deletion),
   `UserPurge.ts` (internal: the one purge every user deletion runs, each

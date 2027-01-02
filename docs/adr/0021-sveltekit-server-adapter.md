@@ -37,6 +37,11 @@ The deferral is reversed for SvelteKit.
     of the form's shape.
 - **`safeRedirect(target, fallback)` lives in core**, not in the adapter. It isn't
   framework-specific, and the OAuth, SSO and OIDC flows need it too.
+- **`SvelteKit.make` composes the three**, for an app that runs auth in its own process: it builds the
+  core's handler (`Http.makeAsync`), serves it from `handle`, and points the hook and the actions at
+  it. It still takes kit's `redirect` and `fail`. Importing them was tried: SvelteKit recognises what
+  they make by class, a production build bundles the app's own copy of kit, and the package's copy
+  then answers every redirect and failed sign-in with a `500`.
 - Other frameworks stay deferred. §2.4's reasoning still holds for them until an application
   shows the same drift.
 

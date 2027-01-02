@@ -21,7 +21,7 @@ import {
   type EmailMessage,
   type SmsMessage,
 } from "./Delivery.ts";
-import { AuthError } from "./Errors.ts";
+import { AuthError, MagicLinkError } from "./Errors.ts";
 import {
   makeIdentifier,
   memoryIdentifierStore,
@@ -143,8 +143,10 @@ describe("emailCallbacks", () => {
 
       const error = yield* Effect.flip(cb.sendMagicLink("a@example.com", "t"));
 
-      expect(error).toBeInstanceOf(AuthError);
+      // The error `MagicLinkConfig` takes, so the callback needs no adapting.
+      expect(error).toBeInstanceOf(MagicLinkError);
       expect(error.message).toBe("provider down");
+      expect(error.cause).toBeInstanceOf(AuthError);
     }),
   );
 });
