@@ -36,7 +36,7 @@ the next deploy.
 ## Install
 
 ```sh
-pnpm add @thomasfosterau/effect-auth-alchemy-cloudflare @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.87 @alchemy.run/cloudflare@2.0.0-beta.87 @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg @thomasfosterau/effect-orm-sqlite
+pnpm add @thomasfosterau/effect-auth-alchemy-cloudflare @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.88 @alchemy.run/cloudflare@2.0.0-beta.88 @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg @thomasfosterau/effect-orm-sqlite
 ```
 
 ## Usage

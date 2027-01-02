@@ -27,7 +27,7 @@ nothing here depends on how it is hosted. A PlanetScale `PostgresRole`'s
 ## Install
 
 ```sh
-pnpm add @thomasfosterau/effect-auth-alchemy-postgres @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.87 @effect/sql-pg @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg
+pnpm add @thomasfosterau/effect-auth-alchemy-postgres @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.88 @effect/sql-pg @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg
 ```
 
 ## Usage

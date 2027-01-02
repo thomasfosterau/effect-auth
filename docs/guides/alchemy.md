@@ -11,9 +11,8 @@ effect-auth applications pin), `@thomasfosterau/effect-orm`,
 `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-sqlite`
 (`^0.6.0 || ^0.7.0`) and `effect` (`^4.2.1`, effect-orm's floor) are required peer
 dependencies. Every `@alchemy.run/*` provider peers on `alchemy` at its
-own exact version, and beta.85 is the first alchemy on Effect 4.1's
-`effect/crypto` modules (beta.84 and earlier import `effect/Crypto`, which 4.1
-removed); it peers on `effect ^4.1.0` itself. `@thomasfosterau/effect-auth`
+own exact version, and beta.88, the release pinned now, peers on `effect ~4.2.0`
+itself: Effect 4.2, and no later minor. `@thomasfosterau/effect-auth`
 and `@thomasfosterau/effect-auth-orm` come along as dependencies: the stores
 are effect-auth-orm's `auth_*` preset (`Preset`).
 
