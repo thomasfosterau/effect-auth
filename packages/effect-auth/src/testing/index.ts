@@ -107,6 +107,7 @@ export {
   memoryOidcTokenStore,
   memoryOtpFailures,
   memoryOtpSecondFactorStore,
+  memoryPasswordResetUserStore,
   memoryPhoneOtpStore,
   memoryRateLimitStore,
   memorySessionStore,

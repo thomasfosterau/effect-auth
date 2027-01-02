@@ -26,7 +26,7 @@ It covers sessions, users, identifier reads and email or username sign-in. Every
 
 | Better Auth                                      | effect-auth                                                                                                                         |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `betterAuth({ ... })` instance                   | a `Layer` composed from per-service `X.layer(config)` calls                                                                         |
+| `betterAuth({ ... })` instance                   | `Auth.Services.layer(config)`, with a `Layer` merged onto it per optional feature                                                   |
 | `plugins: [twoFactor(), organization(), …]`      | merging `MultiFactorService.layer(…)`, `Organization.layer(…)`, … into that layer                                                   |
 | `database: drizzleAdapter(db, …)`                | store contracts + one of `@thomasfosterau/effect-auth/sql`, `-drizzle`, `-alchemy-cloudflare` / `-alchemy-postgres`, or your own    |
 | `auth.handler` (mounted at `/api/auth/*`)        | `(await Http.makeAsync({ services, prefix: "/api/auth" })).handler` — a plain `(Request) => Promise<Response>`                      |
@@ -42,7 +42,7 @@ It covers sessions, users, identifier reads and email or username sign-in. Every
 
 ### Config → layers, concretely
 
-A minimal Better Auth instance with email+password becomes a layer graph. Each service asks for its stores and for the services below it, so the graph is built in stages: `Layer.provideMerge` feeds each stage to the next and keeps every service in the output. (`Layer.mergeAll` alone does not wire siblings together: a `SessionService` beside `Hooks` still lacks `Hooks`.) `Http.makeAsync` takes the whole thing as `services`:
+A minimal Better Auth instance with email+password becomes `Auth.Services.layer`, which holds every service the handler requires, over your stores and an `EmailSender`. An optional feature is one more layer merged onto it. `Http.makeAsync` takes the whole thing as `services`:
 
 ```ts
 import { Layer } from "effect";
@@ -50,32 +50,21 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import * as Http from "@thomasfosterau/effect-auth/http";
 import * as Sql from "@thomasfosterau/effect-auth/sql";
 import { SqlClientLayer } from "./db"; // your effect/sql driver, e.g. @effect/sql-pg
-import { sendResetEmail, sendVerificationEmail } from "./mail"; // (email, token) => Effect<void, …>
+import { EmailLive } from "./mail"; // a Layer of Auth.Delivery.EmailSender, over your provider
 
-// The stores, and the root secret (`AUTH_SECRET`) the services key from.
-const stores = Layer.merge(Sql.layer, Auth.RootSecret.RootSecret.layerConfig).pipe(
-  Layer.provideMerge(SqlClientLayer),
-);
+// The stores. Run `Sql.migrate` once at deploy or startup.
+const stores = Sql.layer.pipe(Layer.provideMerge(SqlClientLayer));
 
-const base = Layer.mergeAll(
-  Auth.Hooks.Hooks.Default, // Better Auth's plugins go here, see below
-  Auth.Password.PasswordHasher.layer(),
-  // The per-address limits Http.makeAsync applies by default count here; the
-  // counters live in the same database (`auth_rate_limits`).
-  Auth.RateLimit.RateLimiter.layer(),
-).pipe(Layer.provideMerge(stores));
-const sessionsAndUsers = Layer.mergeAll(
-  Auth.SessionService.SessionService.layer({
-    sessionExpiresIn: { activePeriod: "30 days", idlePeriod: "14 days" },
-  }),
-  Auth.User.UserService.layer(),
-).pipe(Layer.provideMerge(base));
-const signIn = Layer.mergeAll(
-  Auth.Email.EmailPasswordService.layer(),
-  Auth.Email.EmailVerificationService.layer({ sendEmail: sendVerificationEmail }),
-  Auth.Password.PasswordResetService.layer({ sendResetPassword: sendResetEmail }),
-).pipe(Layer.provideMerge(sessionsAndUsers));
-const services = Auth.AuthLifecycle.AuthLifecycleService.layer().pipe(Layer.provideMerge(signIn));
+// Every service the handler requires, keyed from the root secret (`AUTH_SECRET`).
+const services = Auth.Services.layer({
+  sessions: "consumer",
+  // `hooks` takes what Better Auth's plugins did, see below.
+  // Your pages: the emails link to them with `?token=…` (`params.url`).
+  links: {
+    verifyEmail: "https://app.example.com/verify",
+    resetPassword: "https://app.example.com/reset",
+  },
+}).pipe(Layer.provideMerge(stores), Layer.provide(EmailLive));
 
 const { handler } = await Http.makeAsync({
   services,
@@ -86,7 +75,7 @@ const { handler } = await Http.makeAsync({
 });
 ```
 
-GitHub sign-in is `Auth.OAuth.OAuthService`, merged in as one more stage; [Social OAuth](#social-oauth) below covers it.
+GitHub sign-in is `Auth.OAuth.OAuthService`, one more layer: `OAuthService.layer({ … }).pipe(Layer.provideMerge(services))`; [Social OAuth](#social-oauth) below covers it.
 
 `Http.makeAsync` resolves to `{ handler, dispose }`. `handler` is a standard Web `Request => Promise<Response>`, so it mounts anywhere Better Auth's handler did (Next.js route handlers, Hono, Elysia, Bun/Deno/Workers `fetch`) with the same catch-all path. [The frameworks guide](frameworks.md) shows the mount, the session read and the cookie relay in Next.js, Nuxt, Astro, Hono and Express.
 
