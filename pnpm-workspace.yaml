@@ -45,11 +45,11 @@ catalog:
   "@types/semver": ^7.8.0
   # Must equal the vitest vite-plus bundles.
   "@vitest/coverage-istanbul": 5.1.2
-  "@alchemy.run/cloudflare": 2.0.0-beta.87
-  "@alchemy.run/github": 2.0.0-beta.87
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
   "@thomasfosterau/alchemy-github": ^0.3.3
-  alchemy: 2.0.0-beta.87
+  alchemy: 2.0.0-beta.88
   # The release the backend package is tested against; its peer floor is `catalogs.better-auth-peers`.
   better-auth: 1.7.32
   better-sqlite3: ^13.2.0
@@ -99,20 +99,20 @@ catalogs:
   drizzle-peers:
     drizzle-orm: ">=1.0.0-rc.5 <2"
   alchemy-peers:
-    # Exact, as the applications pin them; alchemy peers on effect ^4.1.4.
-    "@alchemy.run/cloudflare": 2.0.0-beta.87
-    alchemy: 2.0.0-beta.87
+    # Exact, as the applications pin them; alchemy peers on effect ~4.2.0.
+    "@alchemy.run/cloudflare": 2.0.0-beta.88
+    alchemy: 2.0.0-beta.88
     "@effect/sql-pg": ^4.1.0
     "@thomasfosterau/effect-orm": ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0
     "@thomasfosterau/effect-orm-pg": ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0
     "@thomasfosterau/effect-orm-sqlite": ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0
-    # effect-auth-orm's floor: effect-orm 0.6 peers on effect ^4.2.1 (alchemy on ^4.1.4).
+    # effect-auth-orm's floor: effect-orm 0.6 peers on effect ^4.2.1 (alchemy on ~4.2.0).
     effect: ^4.2.1
 
 overrides:
-  # One copy, at the release `@alchemy.run/github` beta.87 uses. Move it with
-  # alchemy; beta.88 uses the one alchemy-github asks for, so drop it then.
-  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.20
+  # One copy, at the release `@alchemy.run/github` uses: alchemy-github pins its
+  # own. Move it with alchemy, and drop it when the two ask for the same one.
+  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.23
   effect: "catalog:"
   # vite-plus's managed overrides.
   "vite@*": "catalog:"

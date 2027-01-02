@@ -4,7 +4,7 @@ Cloudflare D1 for effect-auth on Alchemy v2, built on `@alchemy.run/cloudflare`'
 
 ## Boundary
 
-Archetype **Storage adapter** (`.fallowrc.json` zone `storage-adapters`, which may import `core` and `ladder`). Peers, all through **`catalog:alchemy-peers`**: `alchemy` and `@alchemy.run/cloudflare` at the exact release the applications pin (`2.0.0-beta.85`), `@thomasfosterau/effect-orm`, `-pg` and `-sqlite` (`^0.6.0`; `-pg` because effect-auth-orm requires it), and `effect` (`^4.2.1`, effect-orm's floor). Depends on `@thomasfosterau/effect-auth` and `@thomasfosterau/effect-auth-orm` (both `workspace:^`). Runtime code imports effect-orm-sqlite only through its `./Migrator` subpath: its root loads the Node SQLite driver. alchemy and its provider are peers, never bundled, vendored or structurally copied.
+Archetype **Storage adapter** (`.fallowrc.json` zone `storage-adapters`, which may import `core` and `ladder`). Peers, all through **`catalog:alchemy-peers`**: `alchemy` and `@alchemy.run/cloudflare` at the exact release the applications pin (`2.0.0-beta.88`), `@thomasfosterau/effect-orm`, `-pg` and `-sqlite` (`^0.6.0`; `-pg` because effect-auth-orm requires it), and `effect` (`^4.2.1`, effect-orm's floor). Depends on `@thomasfosterau/effect-auth` and `@thomasfosterau/effect-auth-orm` (both `workspace:^`). Runtime code imports effect-orm-sqlite only through its `./Migrator` subpath: its root loads the Node SQLite driver. alchemy and its provider are peers, never bundled, vendored or structurally copied.
 
 ## Invariants
 
