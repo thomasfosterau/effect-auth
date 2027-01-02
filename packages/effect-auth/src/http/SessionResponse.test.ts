@@ -737,7 +737,7 @@ describe("the session token never reaches a response body", () => {
 
   it.effect("an email-verification redemption that signs in answers the digest only", () =>
     Effect.gen(function* () {
-      const fixture = makeFixture({ lifecycle: { requireEmailVerification: true } });
+      const fixture = makeFixture({ emailPassword: { requireEmailVerification: true } });
       const handler = handlerFor(fixture);
       const signedUp = yield* Effect.promise(() =>
         handler(authRequest("sign-up", { email: "leak@test.com", password: PW })),

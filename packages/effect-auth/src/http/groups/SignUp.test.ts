@@ -135,13 +135,12 @@ describe("anti-enumeration sign-up over HTTP", () => {
     async ({ preCheck, store, verification, notice }) => {
       const notices: string[] = [];
       const lifecycle: AuthLifecycleConfig = {
-        ...(verification && { requireEmailVerification: true }),
         ...(notice && {
           sendExistingAccountNotice: (email: string) => Effect.sync(() => void notices.push(email)),
         }),
       };
       const fixture = makeFixture({
-        emailPassword: { antiEnumeration: true },
+        emailPassword: { antiEnumeration: true, requireEmailVerification: verification },
         lifecycle,
         ...(store !== undefined && { emailPasswordStore: store }),
       });
@@ -191,17 +190,10 @@ describe("sign-up for an address held unverified over HTTP", () => {
     attributes: { plan: "enterprise", secret: "holder-only" },
   };
 
-  const lifecycles: ReadonlyArray<AuthLifecycleConfig> = [{}, { requireEmailVerification: true }];
-
-  it.each(
-    lifecycles.map((lifecycle) => ({
-      lifecycle,
-      verification: lifecycle.requireEmailVerification === true,
-    })),
-  )(
+  it.each([{ verification: false }, { verification: true }])(
     "answers with only what the caller submitted (requireEmailVerification: $verification)",
-    async ({ lifecycle, verification }) => {
-      const fixture = makeFixture({ lifecycle });
+    async ({ verification }) => {
+      const fixture = makeFixture({ emailPassword: { requireEmailVerification: verification } });
       fixture.seedUnverifiedEmailUser(holder, HELD);
       const handler = handlerFor(fixture);
 
@@ -257,7 +249,7 @@ describe("sign-up for an address held unverified over HTTP", () => {
 
   it.effect("answers an address held verified with 409", () =>
     Effect.gen(function* () {
-      const fixture = makeFixture({ lifecycle: { requireEmailVerification: true } });
+      const fixture = makeFixture({ emailPassword: { requireEmailVerification: true } });
       fixture.seedUnverifiedEmailUser(holder, HELD);
       const handler = handlerFor(fixture);
       // The holder verifies the address through the token a sign-up re-issued.

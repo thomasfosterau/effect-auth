@@ -32,14 +32,32 @@ import { Hooks } from "../Hooks.ts";
 import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { RootSecret } from "../RootSecret.ts";
-import { DeviceAuthorizationService } from "../DeviceAuthorization.ts";
+import { DeviceAuthorizationService, DeviceAuthorizationStore } from "../DeviceAuthorization.ts";
+import { ApiKeyService, ApiKeyStore } from "../ApiKey.ts";
+import { AccountManagementService } from "../AccountManagement.ts";
+import { AccountManagementStore } from "../AccountManagementStore.ts";
+import { EmailPasswordService } from "../email/EmailPassword.ts";
+import { type EvictionStores, storesBuiltWith } from "../Eviction.ts";
+import { OneTimeTokenService } from "../OneTimeToken.ts";
+import { OneTimeTokenStore } from "../OneTimeTokenStore.ts";
+import { PasswordResetService } from "../password/PasswordReset.ts";
+import { PasswordResetStore } from "../password/PasswordResetStore.ts";
+import { TrustedDeviceService } from "../TrustedDevice.ts";
+import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
 import { SIGN_UP_PROTECTED_ATTRIBUTES } from "../User.ts";
-import { OidcJwtReplayStore, OidcProviderService } from "../OidcProvider.ts";
+import {
+  OidcCodeStore,
+  OidcConsentStore,
+  OidcJwtReplayStore,
+  OidcProviderService,
+  OidcTokenStore,
+} from "../OidcProvider.ts";
 import { decodeMillis } from "../Lifetime.ts";
 import { SessionConfigError } from "../Errors.ts";
 import {
   ClientAddressConfigError,
   RateLimiterConfigError,
+  RevocationConfigError,
   ServicesBuildPendingError,
   SignUpAttributesConfigError,
 } from "../Errors.ts";
@@ -118,6 +136,13 @@ const rateLimiterError = (
   );
 };
 
+/** Why {@link servicesConfigError} refuses `services`. */
+export type ServicesConfigError =
+  | ClientAddressConfigError
+  | RateLimiterConfigError
+  | RevocationConfigError
+  | SessionConfigError;
+
 /**
  * The build-time check of `make`'s `services`. Returns the error `make`
  * raises, or `None` when the services are consistent with the options:
@@ -127,18 +152,106 @@ const rateLimiterError = (
  *   registration, and there is no `trustedProxy`. A Web `Request` has no
  *   socket address.
  * - A limit is configured with no `RateLimiter` ({@link rateLimiterError}).
+ * - Under `strict`, a password change cannot reach a store a mounted service
+ *   writes to ({@link revocationError}).
  */
 export const servicesConfigError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): Option.Option<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError> =>
-  Option.firstSomeOf<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError>([
+): Option.Option<ServicesConfigError> =>
+  Option.firstSomeOf<ServicesConfigError>([
     options.trustedProxy === undefined ? keyedPluginAddressError(services) : Option.none(),
     options.trustedProxy === undefined ? registrationAddressError(services) : Option.none(),
     rateLimiterError(services, options),
     sessionDpopError(services, options),
     deviceBoundSessionsError(services, options),
+    options.strict === true ? revocationError(services) : Option.none(),
   ]);
+
+/** A store a password change sweeps, and the service that writes to it. */
+const swept = <S, SS, T, TS>(
+  kind: keyof EvictionStores,
+  service: Context.Key<S, SS>,
+  store: Context.Key<T, TS>,
+  name: string,
+) => ({
+  kind,
+  name,
+  /** The service is mounted and its store is not in `services`. */
+  hidden: (services: Context.Context<never>): boolean =>
+    Option.isSome(Context.getOption(services, service)) &&
+    Option.isNone(Context.getOption(services, store)),
+});
+
+const sweptStores = [
+  swept("apiKeys", ApiKeyService, ApiKeyStore, "ApiKeyStore"),
+  swept("oidcTokens", OidcProviderService, OidcTokenStore, "OidcTokenStore"),
+  swept("oidcConsents", OidcProviderService, OidcConsentStore, "OidcConsentStore"),
+  swept("oidcCodes", OidcProviderService, OidcCodeStore, "OidcCodeStore"),
+  swept(
+    "deviceGrants",
+    DeviceAuthorizationService,
+    DeviceAuthorizationStore,
+    "DeviceAuthorizationStore",
+  ),
+  swept("oneTimeTokens", OneTimeTokenService, OneTimeTokenStore, "OneTimeTokenStore"),
+  swept("passwordResets", PasswordResetService, PasswordResetStore, "PasswordResetStore"),
+  swept(
+    "accountTokens",
+    AccountManagementService,
+    AccountManagementStore,
+    "AccountManagementStore",
+  ),
+  swept("trustedDevices", TrustedDeviceService, TrustedDeviceStore, "TrustedDeviceStore"),
+];
+
+/**
+ * Stores a mounted service writes to that a password change or reset cannot
+ * reach: given to that service alone (`Layer.provide`), so neither in
+ * `services` nor in what the password services were built with. What they hold
+ * would keep working after the change.
+ */
+const unreachableStores = (services: Context.Context<never>): ReadonlyArray<string> => {
+  const passwordServices = Array.getSomes([
+    Option.flatMap(Context.getOption(services, EmailPasswordService), storesBuiltWith),
+    Option.flatMap(Context.getOption(services, PasswordResetService), storesBuiltWith),
+  ]);
+  return sweptStores
+    .filter(
+      ({ kind, hidden }) =>
+        hidden(services) && passwordServices.some((built) => built[kind] === undefined),
+    )
+    .map(({ name }) => name);
+};
+
+/** What is wrong with the `services` {@link unreachableStores} finds stores in. */
+const revocationError = (
+  services: Context.Context<never>,
+): Option.Option<RevocationConfigError> => {
+  const stores = unreachableStores(services);
+  return Array.isReadonlyArrayEmpty(stores)
+    ? Option.none()
+    : Option.some(
+        new RevocationConfigError({
+          message:
+            `A password change or reset cannot reach ${stores.join(", ")}, so what they hold keeps working after it. ` +
+            "Keep them in services (Layer.provideMerge in place of Layer.provide), or provide them to EmailPasswordService and PasswordResetService too.",
+          stores,
+        }),
+      );
+};
+
+/** Warn of {@link revocationError} where `strict` does not refuse it. */
+export const warnUnreachableStores = (
+  services: Context.Context<never>,
+  options: AuthWebHandlerOptions<unknown>,
+): Effect.Effect<void> =>
+  options.strict === true
+    ? Effect.void
+    : Option.match(revocationError(services), {
+        onNone: () => Effect.void,
+        onSome: (error) => Effect.logWarning(`[effect-auth] ${error.message}`),
+      });
 
 /**
  * `deviceBoundSessions` without what it needs in `services`: the root secret
@@ -202,8 +315,9 @@ const sessionDpopError = (
 export const requireServicesConfig = (options: AuthWebHandlerOptions<unknown>) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const refused = servicesConfigError(yield* Effect.context(), options);
-      if (Option.isNone(refused)) return yield* Effect.void;
+      const services = yield* Effect.context();
+      const refused = servicesConfigError(services, options);
+      if (Option.isNone(refused)) return yield* warnUnreachableStores(services, options);
       const error = refused.value;
       yield* Effect.logError(error.message);
       return yield* error;

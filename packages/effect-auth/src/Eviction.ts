@@ -40,7 +40,12 @@ export interface EvictionStores {
   readonly trustedDevices?: PerUser;
 }
 
-/** The {@link EvictionStores} present in the context; resolve it at layer construction. */
+/**
+ * The {@link EvictionStores} present in the context. A service resolves it at
+ * layer construction; every sweep resolves it again on the call, so a store
+ * merged beside or after the service is swept too. Of a store both find, the
+ * one from construction is used.
+ */
 export const evictionStores: Effect.Effect<EvictionStores> = Effect.map(
   Effect.all(
     {
@@ -79,10 +84,35 @@ const sweep = (
   kinds: ReadonlyArray<keyof EvictionStores>,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError> =>
-  Effect.forEach(kinds, (kind) => perUser(userId, stores[kind]), {
-    concurrency: 1,
-    discard: true,
+  Effect.flatMap(evictionStores, (current) => {
+    const all: EvictionStores = { ...current, ...stores };
+    return Effect.forEach(kinds, (kind) => perUser(userId, all[kind]), {
+      concurrency: 1,
+      discard: true,
+    });
   });
+
+/** Forget every device `userId` trusted, so each must pass the second factor again. */
+export const revokeTrustedDevices = (
+  stores: EvictionStores,
+  userId: string,
+): Effect.Effect<void, Errors.AuthError> => sweep(stores, ["trustedDevices"], userId);
+
+const builtWith = new WeakMap<WeakKey, EvictionStores>();
+
+/**
+ * Note the stores `service` resolved at construction, for
+ * {@link storesBuiltWith}: a store given to its layer alone (`Layer.provide`)
+ * is in no context a startup check can read.
+ */
+export const recordStores = <S extends object>(service: S, stores: EvictionStores): S => {
+  builtWith.set(service, stores);
+  return service;
+};
+
+/** What {@link recordStores} noted for `service`; `None` for another implementation. */
+export const storesBuiltWith = (service: WeakKey): Option.Option<EvictionStores> =>
+  Option.fromUndefinedOr(builtWith.get(service));
 
 /**
  * Delete the grants that would let whoever holds one into `userId`'s account

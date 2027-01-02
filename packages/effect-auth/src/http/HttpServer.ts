@@ -41,7 +41,7 @@ import { EmailVerificationService } from "../email/EmailVerification.ts";
 import { PasswordResetService } from "../password/PasswordReset.ts";
 import { UserService } from "../User.ts";
 import { decodeMillis } from "../Lifetime.ts";
-import { SessionConfigError, ClientAddressConfigError, RateLimiterConfigError } from "../Errors.ts";
+import { SessionConfigError } from "../Errors.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { type ClientGeo, type ClientRequest, CurrentClientRequest } from "../ClientContext.ts";
 import {
@@ -54,6 +54,8 @@ import {
 import {
   servicesConfigError,
   requireServicesConfig,
+  type ServicesConfigError,
+  warnUnreachableStores,
   runSynchronously,
   ipRateLimitAddressError,
   releaseRefusedServices,
@@ -149,7 +151,7 @@ export { ClientAddressConfigError } from "../Errors.ts";
 
 export { ServicesBuildPendingError } from "../Errors.ts";
 
-export { SignUpAttributesConfigError } from "../Errors.ts";
+export { RevocationConfigError, SignUpAttributesConfigError } from "../Errors.ts";
 
 export {
   BEARER_TOKEN_HEADER,
@@ -227,13 +229,15 @@ export { authGroupLayer } from "./groups/Auth.ts";
  * all of these (a superset is fine): the core orchestration services plus the
  * `Hooks` service (provide `Hooks.Default` for no-op hooks, or a
  * `composePlugins([...])` stack). Every service here resolves its own
- * stores at Layer-construction time (`R = never`); compose each store into
- * the corresponding service's own `.layer(config)` call rather than
- * providing it here — e.g.
- * `EmailPasswordService.layer(cfg).pipe(Layer.provide(emailPasswordStore))`.
+ * stores at Layer-construction time (`R = never`), so the type names no store
+ * but `IdentifierStore`, which some handlers (e.g. `sendVerificationEmail`,
+ * `listIdentifiers`) read directly.
  *
- * `IdentifierStore` is the one exception: some handlers (e.g.
- * `sendVerificationEmail`, `listIdentifiers`) read it directly.
+ * Keep the stores in the layer all the same, with `Layer.provideMerge` under
+ * the services: a password change or reset, a ban and an account deletion
+ * clear what every store holds for the user, and find a store only there or
+ * where their own service was built. `make` warns of one they cannot reach,
+ * and refuses it under `strict`.
  */
 export type AuthServices =
   | AuthLifecycleService
@@ -653,7 +657,9 @@ export interface AuthWebHandlerOptions<E = never> {
    * With it, {@link make} throws (and {@link makeAsync} rejects with)
    * {@link SignUpAttributesConfigError} when {@link signUpAttributes} names a
    * key of `SIGN_UP_PROTECTED_ATTRIBUTES`, which without it is a logged
-   * warning.
+   * warning, and {@link RevocationConfigError} when a password change or reset
+   * could not reach a store that a service in `services` writes to (an
+   * `ApiKeyStore` provided to `ApiKeyService` alone, say), a warning too.
    *
    * It also makes {@link make} throw {@link ServicesBuildPendingError} when the
    * `services` build has not finished by the time `make` has run it as far as
@@ -834,10 +840,7 @@ export interface AuthWebHandler {
  */
 const serve = <E>(
   options: AuthWebHandlerOptions<E>,
-  services: Layer.Layer<
-    AuthServices,
-    E | ClientAddressConfigError | RateLimiterConfigError | SessionConfigError
-  >,
+  services: Layer.Layer<AuthServices, E | ServicesConfigError>,
   release: Effect.Effect<void>,
 ): AuthWebHandler => {
   // The IP limit is router middleware on every auth route, so it sees the
@@ -1126,6 +1129,9 @@ const DEFAULT_REGISTRATION_WINDOW_SECONDS = 60;
  * - {@link SignUpAttributesConfigError}, only with `strict: true`:
  *   `signUpAttributes` names a key of `SIGN_UP_PROTECTED_ATTRIBUTES`. Without
  *   `strict` that is a logged warning.
+ * - {@link RevocationConfigError}, only with `strict: true`: a password change
+ *   or reset cannot reach a store a service in `services` writes to. Without
+ *   `strict` that is a logged warning.
  *
  * **When `make` throws, and when it cannot.** `make` is synchronous, so it can
  * throw only when the `services` build finishes before it returns. It runs the
@@ -1235,7 +1241,8 @@ export const make = <E = never>(options: AuthWebHandlerOptions<E>): AuthWebHandl
  * - Any failure of the `services` build itself: the failure's error, or for a
  *   defect the defect itself, as `Effect.runPromise` rejects.
  * - {@link SignUpAttributesConfigError}, only with `strict: true`, as `make`
- *   throws it (a logged warning without `strict`).
+ *   throws it (a logged warning without `strict`), and
+ *   {@link RevocationConfigError} likewise.
  *
  * Before it rejects, `makeAsync` releases what the build acquired and waits
  * for every finalizer, asynchronous ones included. A finalizer that fails is
@@ -1263,7 +1270,7 @@ export const makeAsync = <E = never>(options: AuthWebHandlerOptions<E>): Promise
       const services = yield* Layer.buildWithScope(options.services, servicesScope).pipe(
         Effect.tap((built) =>
           Option.match(servicesConfigError(built, options), {
-            onNone: () => Effect.void,
+            onNone: () => warnUnreachableStores(built, options),
             onSome: Effect.fail,
           }),
         ),

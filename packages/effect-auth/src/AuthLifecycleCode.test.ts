@@ -30,11 +30,10 @@ const codeVerification = () => {
   );
   const services = AuthLifecycle.AuthLifecycleService.layer({
     verification: "code",
-    requireEmailVerification: true,
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        EmailPasswordService.layer(),
+        EmailPasswordService.layer({ requireEmailVerification: true }),
         EmailOtpService.layer({
           sendVerificationOtp: (email, code) => Effect.sync(() => void sent.push({ email, code })),
         }),

@@ -49,7 +49,7 @@ import { anyEmailValue, IdentifierStore } from "../Identifier.ts";
 import { SessionService } from "../SessionService.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { lifetime } from "../Lifetime.ts";
-import { evictionStores, revokePendingGrants } from "../Eviction.ts";
+import { evictionStores, revokePendingGrants, revokeTrustedDevices } from "../Eviction.ts";
 import { ssoSessionLinks } from "../SsoSessionLinks.ts";
 
 /**
@@ -961,9 +961,7 @@ export const make = (
         yield* verifyPassword(userId, password);
         yield* store.delete(userId);
         // A device trusted under this enrolment must not skip a later one.
-        if (eviction.trustedDevices !== undefined) {
-          yield* eviction.trustedDevices.deleteByUserId(userId);
-        }
+        yield* revokeTrustedDevices(eviction, userId);
         // A link or code minted while the factor guarded the account would
         // otherwise outlive it.
         yield* revokePendingGrants(eviction, userId);

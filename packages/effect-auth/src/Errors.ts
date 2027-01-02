@@ -1043,6 +1043,23 @@ export class ServicesBuildPendingError extends Schema.TaggedError<
 }) {}
 
 /**
+ * `Http.make` (or `Http.makeAsync`) was given `strict: true` and `services`
+ * whose password services cannot reach the stores named in `stores`, so a
+ * password change or reset would leave what they hold working. Without
+ * `strict` the handler logs a warning instead.
+ *
+ * @since 0.22.0
+ * @category errors
+ */
+export class RevocationConfigError extends Schema.TaggedError<
+  RevocationConfigError,
+  { readonly brand: unique symbol }
+>()("RevocationConfigError", {
+  message: Schema.String,
+  stores: Schema.Array(Schema.String),
+}) {}
+
+/**
  * `Http.make` (or `Http.makeAsync`) was given `strict: true` and a
  * `signUpAttributes` list naming a key of `SIGN_UP_PROTECTED_ATTRIBUTES`
  * (the ban, SCIM and anonymous-user keys). A sign-up never stores those

@@ -37,7 +37,13 @@ import {
   UserStore,
 } from "../UserStore.ts";
 import * as Obs from "../Observability.ts";
-import { evictionStores, revokePendingGrants, revokeStandingAccess } from "../Eviction.ts";
+import {
+  evictionStores,
+  recordStores,
+  revokePendingGrants,
+  revokeStandingAccess,
+  revokeTrustedDevices,
+} from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { SecureRandom } from "effect/crypto";
@@ -125,6 +131,11 @@ export class EmailPasswordStore extends Context.Service<
  */
 export interface EmailPasswordConfig extends PasswordPolicyOptions {
   readonly disableSignUp?: boolean;
+  /**
+   * Refuse password sign-in with `EmailNotVerifiedError` until the address is
+   * verified, and issue no session at sign-up. `AuthLifecycleService` follows
+   * it. Default `false`.
+   */
   readonly requireEmailVerification?: boolean;
   readonly autoSignIn?: boolean;
   /**
@@ -532,6 +543,13 @@ export interface ChangePasswordInput {
 export class EmailPasswordService extends Context.Service<
   EmailPasswordService,
   {
+    /**
+     * Whether password sign-in waits for a verified address
+     * ({@link EmailPasswordConfig.requireEmailVerification}).
+     * `AuthLifecycleService` follows it. Optional, so another implementation
+     * need not say; the lifecycle's own setting then stands.
+     */
+    readonly requireEmailVerification?: boolean;
     readonly signUp: (
       input: SignUpInput,
     ) => Effect.Effect<
@@ -727,7 +745,9 @@ export const make = (
         } satisfies AuthResult;
       });
 
-    return {
+    const service: typeof EmailPasswordService.Service = {
+      requireEmailVerification: resolved.requireEmailVerification,
+
       signUp: Effect.fn("EmailPasswordService.signUp")((rawInput: SignUpInput) =>
         Effect.gen(function* () {
           const hooked = yield* hooks.beforeSignUp(rawInput);
@@ -1010,9 +1030,7 @@ export const make = (
           } else {
             yield* sessionManager.invalidateUserSessions(input.userId);
           }
-          if (eviction.trustedDevices !== undefined) {
-            yield* eviction.trustedDevices.deleteByUserId(input.userId);
-          }
+          yield* revokeTrustedDevices(eviction, input.userId);
         }
         return yield* notifyAfter(hooks.afterChangePassword, {
           userId: input.userId,
@@ -1048,4 +1066,6 @@ export const make = (
         yield* store.clearPasswordHash(userId);
       }),
     };
+
+    return recordStores(service, eviction);
   });

@@ -77,9 +77,16 @@ const removePhones = (
     ),
   );
 
-/** Remove every credential and pending grant `userId` holds other than its password, phone identifiers and sessions. */
+/**
+ * Remove every credential and pending grant `userId` holds other than its
+ * password, phone identifiers and sessions. The email verifications went to
+ * the prover's address, so the calling context's store of them is left out.
+ */
 const removeCredentials = (credentials: FirstProofCredentials, userId: string) =>
-  deleteCredentials(credentials, userId);
+  deleteCredentials(
+    { ...credentials, emailVerifications: { deleteByUserId: () => Effect.void } },
+    userId,
+  );
 
 /**
  * Promote `identifier` to verified. When it is not verified yet, first clear

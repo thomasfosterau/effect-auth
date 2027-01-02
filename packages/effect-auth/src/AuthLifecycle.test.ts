@@ -1,9 +1,11 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { assert, beforeEach, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
@@ -346,13 +348,13 @@ describe("AuthLifecycleService", () => {
 
   it.effect("should sign up and require verification when configured", () =>
     Effect.gen(function* () {
-      const testContext = yield* Effect.promise(() => makeTestContext());
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
       const result = yield* Effect.provide(
         Effect.gen(function* () {
-          const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
-          });
+          const service = yield* AuthLifecycle.make();
 
           return yield* service.signUp({
             email: "new@example.com",
@@ -377,7 +379,9 @@ describe("AuthLifecycleService", () => {
   it.effect("a sign-up for an address held unverified answers with none of the holder's data", () =>
     Effect.gen(function* () {
       yield* atTestEpoch;
-      const testContext = yield* Effect.promise(() => makeTestContext());
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
       // An earlier sign-up for the address whose verification never completed,
       // with a profile of its own.
@@ -394,7 +398,7 @@ describe("AuthLifecycleService", () => {
 
       const result = yield* Effect.provide(
         Effect.gen(function* () {
-          const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+          const service = yield* AuthLifecycle.make();
           return yield* service.signUp({
             email: "  Pending@Example.com ",
             password: "strong-password-123",
@@ -433,7 +437,9 @@ describe("AuthLifecycleService", () => {
 
   it.effect("a sign-up for an address held verified fails with EmailInUseError", () =>
     Effect.gen(function* () {
-      const testContext = yield* Effect.promise(() => makeTestContext());
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
       const holder: User = {
         id: "user-holder",
@@ -447,7 +453,7 @@ describe("AuthLifecycleService", () => {
       const error = yield* Effect.flip(
         Effect.provide(
           Effect.gen(function* () {
-            const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+            const service = yield* AuthLifecycle.make();
             return yield* service.signUp({
               email: "held@example.com",
               password: "strong-password-123",
@@ -485,7 +491,6 @@ describe("AuthLifecycleService", () => {
       const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
             sendOnSignIn: true,
           });
 
@@ -527,7 +532,6 @@ describe("AuthLifecycleService", () => {
       const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
             sendOnSignIn: true,
           });
 
@@ -575,7 +579,6 @@ describe("AuthLifecycleService", () => {
       const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
             sendOnSignIn: true,
           });
           const signIn = service.signIn({
@@ -676,9 +679,75 @@ describe("AuthLifecycleService", () => {
       }),
   );
 
+  it.effect("follows the password service's requireEmailVerification", () =>
+    Effect.gen(function* () {
+      const context = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
+      const { signedUp, signedIn } = yield* Effect.gen(function* () {
+        const service = yield* AuthLifecycle.make();
+        const input = { email: "policy@example.com", password: "strong-password-123" };
+        const first = yield* service.signUp(input);
+        const second = yield* service.signIn(input);
+
+        return { signedUp: first, signedIn: second };
+      }).pipe(Effect.provide(context), Effect.provide(TestHooks));
+
+      expect(signedUp.needsEmailVerification).toBe(true);
+      expect(sentEmails.map((sent) => sent.email)).toEqual(["policy@example.com"]);
+      expect(signedIn.needsEmailVerification).toBe(true);
+      expect(signedIn.session).toBeUndefined();
+    }),
+  );
+
+  it.effect.each([
+    { lifecycle: true, password: false },
+    { lifecycle: false, password: true },
+  ])(
+    "refuses to build when the two settings disagree (lifecycle: $lifecycle, password: $password)",
+    ({ lifecycle, password }) =>
+      Effect.gen(function* () {
+        const context = yield* Effect.promise(() =>
+          makeTestContext({ requireEmailVerification: password }),
+        );
+        const exit = yield* AuthLifecycle.make({ requireEmailVerification: lifecycle }).pipe(
+          Effect.provide(context),
+          Effect.provide(TestHooks),
+          Effect.exit,
+        );
+        assert(Exit.isFailure(exit));
+        expect(Cause.squash(exit.cause)).toBeInstanceOf(AuthLifecycle.AuthLifecycleConfigError);
+      }),
+  );
+
+  it.effect("keeps its own setting over a password service that does not say", () =>
+    Effect.gen(function* () {
+      const context = yield* Effect.promise(() => makeTestContext());
+      const { requireEmailVerification: _unsaid, ...silent } = Context.get(
+        context,
+        EmailPasswordService,
+      );
+      const result = yield* Effect.gen(function* () {
+        const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+        return yield* service.signUp({
+          email: "silent@example.com",
+          password: "strong-password-123",
+        });
+      }).pipe(
+        Effect.provideService(EmailPasswordService, silent),
+        Effect.provide(context),
+        Effect.provide(TestHooks),
+      );
+
+      expect(result.needsEmailVerification).toBe(true);
+    }),
+  );
+
   it.effect("should sign in verified users normally", () =>
     Effect.gen(function* () {
-      const testContext = yield* Effect.promise(() => makeTestContext());
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
       const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
       const hashResult = yield* hasher.hash("verified-password-123");
@@ -696,9 +765,7 @@ describe("AuthLifecycleService", () => {
 
       const result = yield* Effect.provide(
         Effect.gen(function* () {
-          const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
-          });
+          const service = yield* AuthLifecycle.make();
 
           return yield* service.signIn({
             email: "verified@example.com",
@@ -781,7 +848,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       const holder = seedHolder(verified);
       const hookCalls: Array<readonly [string, string]> = [];
       const context = await makeTestContext(
-        { antiEnumeration: true },
+        { antiEnumeration: true, requireEmailVerification: true },
         { hooks: recordingVerificationHooks(hookCalls) },
       );
       const notices: string[] = [];
@@ -789,7 +856,6 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       const { fresh, held } = await Effect.runPromise(
         signUpFreshThenHeld(
           {
-            requireEmailVerification: true,
             sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
           },
           context,
@@ -826,7 +892,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       // That link verifies the fresh user.
       const verifiedResult = await Effect.runPromise(
         Effect.gen(function* () {
-          const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+          const service = yield* AuthLifecycle.make();
           const [sent] = sentEmails;
           assert(sent !== undefined);
           return yield* service.verifyEmail({ token: sent.token });
@@ -841,12 +907,13 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
     () =>
       Effect.gen(function* () {
         seedHolder(true);
-        const context = yield* Effect.promise(() => makeTestContext({ antiEnumeration: true }));
+        const context = yield* Effect.promise(() =>
+          makeTestContext({ antiEnumeration: true, requireEmailVerification: true }),
+        );
         const notices: string[] = [];
 
         const answers = yield* Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
-            requireEmailVerification: true,
             sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
             recipientSendLimit: { max: 2, window: 60_000 },
           });
@@ -865,9 +932,11 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
   it.effect("without sendExistingAccountNotice, the holder is sent nothing", () =>
     Effect.gen(function* () {
       seedHolder(true);
-      const context = yield* Effect.promise(() => makeTestContext({ antiEnumeration: true }));
+      const context = yield* Effect.promise(() =>
+        makeTestContext({ antiEnumeration: true, requireEmailVerification: true }),
+      );
 
-      const { held } = yield* signUpFreshThenHeld({ requireEmailVerification: true }, context);
+      const { held } = yield* signUpFreshThenHeld({}, context);
 
       expect(held.needsEmailVerification).toBe(true);
       expect(sentEmails.map((sent) => sent.email)).toEqual([FRESH]);
@@ -905,7 +974,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       }).pipe(Layer.provide(Hooks.Default));
       const context = yield* Effect.promise(() =>
         makeTestContext(
-          { antiEnumeration: true },
+          { antiEnumeration: true, requireEmailVerification: true },
           {
             sendEmail: () =>
               Effect.fail(new EmailVerificationError({ message: "provider down (verification)" })),
@@ -916,7 +985,6 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
 
       const results = yield* Effect.gen(function* () {
         const service = yield* AuthLifecycle.make({
-          requireEmailVerification: true,
           sendExistingAccountNotice: () =>
             Effect.fail(new AuthError({ message: "provider down (notice)" })),
         });
@@ -964,7 +1032,7 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
       );
 
       const outcome = yield* Effect.gen(function* () {
-        const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+        const service = yield* AuthLifecycle.make();
         const manager = yield* SessionService;
         const emailPassword = yield* EmailPasswordService;
 
@@ -1084,7 +1152,7 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
         });
         const verification = yield* EmailVerificationService;
         const { token } = yield* verification.createVerification(user.id, VICTIM);
-        const service = yield* AuthLifecycle.make({});
+        const service = yield* AuthLifecycle.make();
         yield* service.verifyEmail({ token });
 
         return {
@@ -1174,10 +1242,13 @@ describe("AuthLifecycleService.signUp recovers the address the beforeSignUp hook
   ).pipe(Layer.provide(Hooks.Default));
 
   const signUp = async (email: string) => {
-    const context = await makeTestContext({}, { hooks: stripTagHooks });
+    const context = await makeTestContext(
+      { requireEmailVerification: true },
+      { hooks: stripTagHooks },
+    );
     return Effect.runPromise(
       Effect.gen(function* () {
-        const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+        const service = yield* AuthLifecycle.make();
         return yield* Effect.result(service.signUp({ email, password: PASSWORD }));
       }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
     );
@@ -1242,7 +1313,7 @@ describe("AuthLifecycleService.signUp never stores authority-bearing attributes"
     Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
-          const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
+          const service = yield* AuthLifecycle.make();
           return yield* service.signUp({
             email,
             password: "strong-password-123",
@@ -1258,7 +1329,10 @@ describe("AuthLifecycleService.signUp never stores authority-bearing attributes"
     () =>
       Effect.gen(function* () {
         const testContext = yield* Effect.promise(() =>
-          makeTestContext({}, { userService: { serverOnlyAttributes: ["role", "tier"] } }),
+          makeTestContext(
+            { requireEmailVerification: true },
+            { userService: { serverOnlyAttributes: ["role", "tier"] } },
+          ),
         );
 
         const result = yield* Effect.promise(() => signUp(testContext, "fresh@example.com"));
@@ -1275,7 +1349,10 @@ describe("AuthLifecycleService.signUp never stores authority-bearing attributes"
   it.effect("answers an address held unverified with a stand-in stripped the same way", () =>
     Effect.gen(function* () {
       const testContext = yield* Effect.promise(() =>
-        makeTestContext({}, { userService: { serverOnlyAttributes: ["role", "tier"] } }),
+        makeTestContext(
+          { requireEmailVerification: true },
+          { userService: { serverOnlyAttributes: ["role", "tier"] } },
+        ),
       );
       const holder: User = {
         id: "user-holder",

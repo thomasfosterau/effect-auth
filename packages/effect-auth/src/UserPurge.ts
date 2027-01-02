@@ -82,9 +82,10 @@ export interface MembershipStores {
 export type UserPurgeStores = UserCredentialStores & AddressProofStores & MembershipStores;
 
 /**
- * The {@link UserPurgeStores} present in the context. Resolve it where the
- * other stores are resolved (at layer construction), so service methods keep
- * `R = never`.
+ * The {@link UserPurgeStores} present in the context. A service resolves it at
+ * layer construction; {@link purgeUser} and {@link ensureUserRemovable}
+ * resolve it again on the call, so a store merged beside or after the service
+ * is purged too.
  */
 export const userPurgeStores: Effect.Effect<UserPurgeStores> = Effect.map(
   Effect.all(
@@ -117,6 +118,26 @@ export const userPurgeStores: Effect.Effect<UserPurgeStores> = Effect.map(
     }),
 );
 
+/** `built`, completed with the stores the calling context adds to it. */
+const withCurrentStores = <S extends UserPurgeStores>(built: S): Effect.Effect<S> =>
+  Effect.map(userPurgeStores, (current) => {
+    const memberships =
+      built.memberships === undefined || current.memberships === undefined
+        ? (built.memberships ?? current.memberships)
+        : {
+            ...built.memberships,
+            teams: Option.orElse(
+              built.memberships.teams,
+              () => current.memberships?.teams ?? Option.none(),
+            ),
+            organizations: Option.orElse(
+              built.memberships.organizations,
+              () => current.memberships?.organizations ?? Option.none(),
+            ),
+          };
+    return { ...current, ...built, ...(memberships !== undefined && { memberships }) };
+  });
+
 /**
  * Refuse to delete `userId` while they are the last active owner of an
  * organization that still has other members, naming the first such
@@ -125,6 +146,12 @@ export const userPurgeStores: Effect.Effect<UserPurgeStores> = Effect.map(
  * removed concurrently can still leave an organization ownerless.
  */
 export const ensureUserRemovable = (
+  stores: UserPurgeStores,
+  userId: string,
+): Effect.Effect<void, Errors.AuthError | Errors.LastOrganizationOwnerError> =>
+  Effect.flatMap(withCurrentStores(stores), (all) => refuseLastOwner(all, userId));
+
+const refuseLastOwner = (
   stores: MembershipStores,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError | Errors.LastOrganizationOwnerError> => {
@@ -251,11 +278,12 @@ export interface UserPurgeServices extends UserPurgeStores {
  * `db.transaction`) wraps the deleting call in it to make the purge atomic.
  */
 export const purgeUser = (
-  services: UserPurgeServices,
+  built: UserPurgeServices,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError | Errors.LastOrganizationOwnerError> =>
   Effect.gen(function* () {
-    yield* ensureUserRemovable(services, userId);
+    const services = yield* withCurrentStores(built);
+    yield* refuseLastOwner(services, userId);
     yield* deleteCredentials(services, userId);
     const { identifiers } = services;
     if (Option.isSome(identifiers)) {
