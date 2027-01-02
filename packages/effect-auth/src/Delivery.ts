@@ -58,10 +58,10 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Array from "effect/Array";
-import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
+import * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
 import * as EmailService from "@thomasfosterau/effect-connect/EmailService";
 import type * as ConnectErrors from "@thomasfosterau/effect-connect/Errors";
-import type * as ConnectSms from "@thomasfosterau/effect-connect/Sms";
+import * as ConnectSms from "@thomasfosterau/effect-connect/Sms";
 import * as SmsService from "@thomasfosterau/effect-connect/SmsService";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
@@ -277,8 +277,8 @@ export const defaultSmsRender = (message: SmsMessage): string => {
 
 /** Configuration for {@link EmailSender.fromConnect} and {@link EmailSender.layerConnect}. */
 export interface ConnectEmailSenderConfig {
-  /** The sender every message goes out from. */
-  readonly from: ConnectEmail.Recipient;
+  /** The sender every message goes out from, checked with each message. */
+  readonly from: { readonly email: string; readonly name?: string };
   /** Render a message's content. Defaults to {@link defaultEmailRender}. */
   readonly render?: (message: EmailMessage) => RenderedEmail;
 }
@@ -291,27 +291,40 @@ export interface ConnectSmsSenderConfig {
   readonly render?: (message: SmsMessage) => string;
 }
 
+// A validation error's `issues` name the field and the rule it broke, never the
+// value, so the cause can't leak the code in a message's body.
+const messageRefused =
+  (channel: "email" | "sms") =>
+  (
+    cause: ConnectErrors.EmailValidationError | ConnectErrors.SmsValidationError,
+  ): Errors.AuthError =>
+    new Errors.AuthError({
+      message: `${channel === "email" ? "Email" : "SMS"} not sent: ${cause.message}`,
+      cause,
+    });
+
 const toConnectEmail = (
   message: EmailMessage,
   config: ConnectEmailSenderConfig,
-): ConnectEmail.EmailMessage => {
+): Effect.Effect<ConnectEmail.EmailMessage, Errors.AuthError> => {
   const { subject, text, html } = (config.render ?? defaultEmailRender)(message);
-  return {
+  return ConnectEmail.decodeEmailMessage({
     from: config.from,
     to: [{ email: message.to }],
     subject,
     ...definedKeys({ text, html }),
-  };
+  }).pipe(Effect.mapError(messageRefused("email")));
 };
 
 const toConnectSms = (
   message: SmsMessage,
   config: ConnectSmsSenderConfig,
-): ConnectSms.SmsMessage => ({
-  to: message.to,
-  body: (config.render ?? defaultSmsRender)(message),
-  ...definedKeys({ from: config.from }),
-});
+): Effect.Effect<ConnectSms.SmsMessage, Errors.AuthError> =>
+  ConnectSms.decodeSmsMessage({
+    to: message.to,
+    body: (config.render ?? defaultSmsRender)(message),
+    ...definedKeys({ from: config.from }),
+  }).pipe(Effect.mapError(messageRefused("sms")));
 
 // A connect send error's `message` is safe to log by its contract (never the
 // credential nor the message body), so it is carried into the AuthError.
@@ -328,9 +341,11 @@ const connectEmailSender = (
   config: ConnectEmailSenderConfig,
 ): typeof EmailSender.Service => ({
   send: (message) =>
-    Effect.suspend(() => email.send(toConnectEmail(message, config))).pipe(
+    Effect.suspend(() => toConnectEmail(message, config)).pipe(
+      Effect.flatMap((rendered) =>
+        email.send(rendered).pipe(Effect.mapError(deliveryFailed("email"))),
+      ),
       Effect.asVoid,
-      Effect.mapError(deliveryFailed("email")),
       Effect.withSpan("effect-auth.delivery.send", {
         attributes: { channel: "email", purpose: message.purpose },
       }),
@@ -342,9 +357,9 @@ const connectSmsSender = (
   config: ConnectSmsSenderConfig,
 ): typeof SmsSender.Service => ({
   send: (message) =>
-    Effect.suspend(() => sms.send(toConnectSms(message, config))).pipe(
+    Effect.suspend(() => toConnectSms(message, config)).pipe(
+      Effect.flatMap((rendered) => sms.send(rendered).pipe(Effect.mapError(deliveryFailed("sms")))),
       Effect.asVoid,
-      Effect.mapError(deliveryFailed("sms")),
       Effect.withSpan("effect-auth.delivery.send", {
         attributes: { channel: "sms", purpose: message.purpose },
       }),
@@ -378,7 +393,10 @@ export class EmailSender extends Context.Service<
   /**
    * An `EmailSender` over an effect-connect `EmailService`: each message is
    * rendered with `config.render` and sent from `config.from`. A failed send
-   * is an `AuthError` whose `cause` is the provider's `EmailSendError`.
+   * is an `AuthError` whose `cause` is the provider's `EmailSendError`. A
+   * message effect-connect's `EmailMessage` refuses (an address it can't
+   * write into a header, a subject with a line break) fails before any
+   * request, with an `EmailValidationError` as the `cause`.
    */
   static readonly fromConnect: (
     email: typeof EmailService.EmailService.Service,
@@ -393,20 +411,19 @@ export class EmailSender extends Context.Service<
    * ```ts
    * import assert from "node:assert/strict"
    * import { Effect, Layer } from "effect"
-   * import { EmailService } from "@thomasfosterau/effect-connect/EmailService"
-   * import type { EmailMessage } from "@thomasfosterau/effect-connect/Email"
+   * import { EmailService, Recording } from "@thomasfosterau/effect-connect/EmailService"
    * import { EmailSender } from "@thomasfosterau/effect-auth/Delivery"
    *
-   * const sent: Array<EmailMessage> = []
    * const Email = EmailSender.layerConnect({ from: { email: "noreply@example.com" } }).pipe(
-   *   Layer.provide(EmailService.layerRecording(sent)),
+   *   Layer.provideMerge(EmailService.layerRecording()),
    * )
    *
-   * await Effect.runPromise(
-   *   EmailSender.use((sender) =>
-   *     sender.send({ to: "ada@example.com", purpose: "magic-link", params: { token: "t" } }),
-   *   ).pipe(Effect.provide(Email)),
-   * )
+   * const program = Effect.gen(function* () {
+   *   const sender = yield* EmailSender
+   *   yield* sender.send({ to: "ada@example.com", purpose: "magic-link", params: { token: "t" } })
+   *   return yield* (yield* Recording).sent
+   * })
+   * const sent = await Effect.runPromise(program.pipe(Effect.provide(Email)))
    * assert.equal(sent[0]?.subject, "Your sign-in link")
    * ```
    */
@@ -434,7 +451,10 @@ export class SmsSender extends Context.Service<
   /**
    * An `SmsSender` over an effect-connect `SmsService`: each message is
    * rendered with `config.render` and sent from `config.from`. A failed send
-   * is an `AuthError` whose `cause` is the provider's `SmsSendError`.
+   * is an `AuthError` whose `cause` is the provider's `SmsSendError`. A
+   * message effect-connect's `SmsMessage` refuses (a number not in E.164
+   * form, an empty body) fails before any request, with an
+   * `SmsValidationError` as the `cause`.
    */
   static readonly fromConnect: (
     sms: typeof SmsService.SmsService.Service,

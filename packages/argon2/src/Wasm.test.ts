@@ -39,6 +39,18 @@ describe("hashes written by hash-wasm (0.1.x)", () => {
   );
 });
 
+describe("a password with a lone surrogate", () => {
+  const hasher = Argon2.Argon2.argon2Hasher(cheap);
+
+  it.effect("hashes, verifies and mismatches like any other", () =>
+    Effect.gen(function* () {
+      const stored = yield* hasher.hash("pass\ud800word");
+      expect(yield* hasher.verify("pass\ud800word", stored.hash)).toBe(true);
+      expect(yield* hasher.verify("wrong\ud800", stored.hash)).toBe(false);
+    }),
+  );
+});
+
 describe("interoperability with @thomasfosterau/argon2", () => {
   it.effect("its hashes verify here", () =>
     Effect.gen(function* () {
