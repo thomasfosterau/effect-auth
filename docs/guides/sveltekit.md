@@ -63,13 +63,14 @@ redirects to sign-in with `?redirect=` set to the current path.
 ## 3. Sign in and sign up with form actions
 
 `credentialAction` turns a form POST into a call to the auth handler (see the
-[below](#credential-form-actions)). It does three things a
+[below](#credential-form-actions)). It does four things a
 hand-written action tends to get wrong:
 
 - It relays `Set-Cookie` through `event.cookies`. SvelteKit drops the headers on a thrown
   redirect, so a relay that only copies headers loses the session cookie.
 - It redirects through `safeRedirect`, so `/login?redirect=https://evil.example` lands on the
   fallback instead of a phishing page.
+- It reports a `409` as `conflict`: a sign-up for an address that already has a verified account.
 - It reports a `429` as `rate-limited`, with `retryAfterSeconds`, distinct from wrong credentials.
   Show it: a throttled sign-in that renders nothing looks like a broken form.
 
@@ -132,10 +133,33 @@ A `202` whose body is not the handler's pending document counts as `unavailable`
 | Handler answered                 | `kind`                                                       | `fail` status |
 | -------------------------------- | ------------------------------------------------------------ | ------------- |
 | `400`, `401`                     | `invalid`                                                    | 400           |
+| `409`                            | `conflict` (the address or username is taken)                | 409           |
 | `429`                            | `rate-limited` (with `retryAfterSeconds` from `Retry-After`) | 429           |
 | anything else, or the call threw | `unavailable`                                                | 503           |
 
 The action forwards the browser's `Origin`, `Sec-Fetch-Site`, `User-Agent`, `X-Forwarded-For` and `CF-Connecting-IP`, so the handler's CSRF check and rate limits see the real client. The browser's origin must be in the auth handler's `trustedOrigins`.
+
+## Signing out
+
+```ts
+// src/routes/account/+page.server.ts
+import { fail, redirect } from "@sveltejs/kit";
+import { signOutAction } from "@thomasfosterau/effect-auth-sveltekit/Actions";
+
+export const actions = {
+  signOut: (event) =>
+    signOutAction(
+      { redirect, fail },
+      {
+        fetch: (request) => event.platform!.env.AUTH.fetch(request),
+        endpoint: "https://auth.internal/api/auth/sessions/current",
+        redirectTo: "/login",
+      },
+    )(event),
+};
+```
+
+The action ends the session at the auth handler, relays the `Set-Cookie` lines that clear it, and redirects (303) to `redirectTo`. A `401` (the session was already gone) counts as signed out. On anything else the session may still be live, so the action leaves the cookies alone and returns `fail(503, { kind: "unavailable", message })`: show the message. `redirectTo` is used as it is, so pass a client-supplied target through `safeRedirect` first. SvelteKit drops headers on a redirect, so the handler's `Clear-Site-Data` does not reach the browser.
 
 ## Remote functions
 
@@ -174,7 +198,7 @@ export const signIn = form(
 );
 ```
 
-- **`credentialForm`** sets the session cookie and redirects (303) to the validated target. Otherwise it returns `form.result`: the `pending` step as above, or the failure `{ kind, message, retryAfterSeconds, fields }`, whose `kind` tells `invalid` (`400`/`401`) from `rate-limited` (`429`) and `unavailable`.
+- **`credentialForm`** sets the session cookie and redirects (303) to the validated target. Otherwise it returns `form.result`: the `pending` step as above, or the failure `{ kind, message, retryAfterSeconds, fields }`, whose `kind` tells `invalid` (`400`/`401`) from `conflict` (`409`), `rate-limited` (`429`) and `unavailable`.
 - **`credentialCommand`** can't redirect, because a command cannot. It answers `{ kind: "signed-in", location }` with the cookie already set (navigate with `goto(result.location)`), the `pending` step, or `{ kind: "failed", status, failure }`.
 
 `Input` is whatever the remote function hands its handler: `FormData`, or the validated object of a schema'd `form` or `command`. By default the target is the event URL's `?redirect=`, which for a remote call is the remote endpoint's URL, not the page's. So pass `target` to read it from the input.
