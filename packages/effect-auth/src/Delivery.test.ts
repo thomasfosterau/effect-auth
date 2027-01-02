@@ -1,4 +1,4 @@
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -8,10 +8,8 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
 import * as EmailService from "@thomasfosterau/effect-connect/EmailService";
 import * as ConnectErrors from "@thomasfosterau/effect-connect/Errors";
-import type * as ConnectSms from "@thomasfosterau/effect-connect/Sms";
 import * as SmsService from "@thomasfosterau/effect-connect/SmsService";
 import {
   EmailSender,
@@ -288,15 +286,17 @@ describe("effect-connect bridges", () => {
 
   it.effect("renders and sends an email through the EmailService", () =>
     Effect.gen(function* () {
-      const sent: Array<ConnectEmail.EmailMessage> = [];
       const layer = EmailSender.layerConnect({
         from: { email: "noreply@example.com", name: "App" },
         render: (message) => ({ subject: message.purpose, html: "<p>hi</p>" }),
-      }).pipe(Layer.provide(EmailService.EmailService.layerRecording(sent)));
+      }).pipe(Layer.provideMerge(EmailService.EmailService.layerRecording()));
 
-      yield* EmailSender.use((sender) => sender.send(magicLink)).pipe(Effect.provide(layer));
+      const sent = yield* Effect.gen(function* () {
+        yield* (yield* EmailSender).send(magicLink);
+        return yield* (yield* EmailService.Recording).sent;
+      }).pipe(Effect.provide(layer));
 
-      expect(sent).toEqual([
+      expect(sent).toMatchObject([
         {
           from: { email: "noreply@example.com", name: "App" },
           to: [{ email: "ada@example.com" }],
@@ -312,7 +312,7 @@ describe("effect-connect bridges", () => {
       const providerError = new ConnectErrors.EmailSendError({
         provider: "resend",
         message: "rejected",
-        status: Option.some(422),
+        reason: new ConnectErrors.Rejected({ status: Option.some(422) }),
       });
       const sender = EmailSender.fromConnect(
         { send: () => Effect.fail(providerError), sendBatch: () => Effect.fail(providerError) },
@@ -331,9 +331,8 @@ describe("effect-connect bridges", () => {
     "renders and sends an SMS through the SmsService, with the provider's sender by default",
     () =>
       Effect.gen(function* () {
-        const sent: Array<ConnectSms.SmsMessage> = [];
         const layer = SmsSender.layerConnect().pipe(
-          Layer.provide(SmsService.SmsService.layerRecording(sent)),
+          Layer.provideMerge(SmsService.SmsService.layerRecording()),
         );
         const message: SmsMessage = {
           to: "+61412345678",
@@ -341,9 +340,14 @@ describe("effect-connect bridges", () => {
           params: { otp: "654321" },
         };
 
-        yield* SmsSender.use((sender) => sender.send(message)).pipe(Effect.provide(layer));
+        const sent = yield* Effect.gen(function* () {
+          yield* (yield* SmsSender).send(message);
+          return yield* (yield* SmsService.Recording).sent;
+        }).pipe(Effect.provide(layer));
 
-        expect(sent).toEqual([{ to: "+61412345678", body: "Your verification code: 654321" }]);
+        expect(sent).toMatchObject([
+          { to: "+61412345678", body: "Your verification code: 654321" },
+        ]);
       }),
   );
 
@@ -352,7 +356,7 @@ describe("effect-connect bridges", () => {
       const providerError = new ConnectErrors.SmsSendError({
         provider: "twilio",
         message: "unreachable",
-        status: Option.none(),
+        reason: new ConnectErrors.TransportFailure(),
       });
       const sender = SmsSender.fromConnect(
         { send: () => Effect.fail(providerError), sendBatch: () => Effect.fail(providerError) },
@@ -365,6 +369,62 @@ describe("effect-connect bridges", () => {
 
       expect(error.message).toBe("SMS delivery via twilio failed: unreachable");
       expect(error.cause).toBe(providerError);
+    }),
+  );
+
+  it.effect(
+    "refuses an unsendable email before the provider, without its content in the error",
+    () =>
+      Effect.gen(function* () {
+        const layer = EmailSender.layerConnect({
+          from: { email: "noreply@example.com" },
+          render: ({ params }) => ({ subject: `Your code: ${params.otp}\nBcc: eve@example.com` }),
+        }).pipe(Layer.provideMerge(EmailService.EmailService.layerRecording()));
+
+        const { error, sent } = yield* Effect.gen(function* () {
+          const failure = yield* Effect.flip(
+            (yield* EmailSender).send({
+              to: "ada@example.com",
+              purpose: "second-factor-otp",
+              params: { otp: "654321" },
+            }),
+          );
+          const messages = yield* (yield* EmailService.Recording).sent;
+
+          return { error: failure, sent: messages };
+        }).pipe(Effect.provide(layer));
+
+        expect(error.message).toBe("Email not sent: The email message is invalid");
+        const { cause } = error;
+        assert(cause instanceof ConnectErrors.EmailValidationError);
+        expect(cause.issues.join("\n")).toContain("subject");
+        expect(cause.issues.join("\n")).not.toContain("654321");
+        expect(sent).toEqual([]);
+      }),
+  );
+
+  it.effect("refuses an SMS to a number that is not E.164 before the provider", () =>
+    Effect.gen(function* () {
+      const layer = SmsSender.layerConnect().pipe(
+        Layer.provideMerge(SmsService.SmsService.layerRecording()),
+      );
+
+      const { error, sent } = yield* Effect.gen(function* () {
+        const failure = yield* Effect.flip(
+          (yield* SmsSender).send({
+            to: "0412 345 678",
+            purpose: "second-factor-otp",
+            params: { otp: "654321" },
+          }),
+        );
+        const messages = yield* (yield* SmsService.Recording).sent;
+
+        return { error: failure, sent: messages };
+      }).pipe(Effect.provide(layer));
+
+      expect(error.message).toBe("SMS not sent: The SMS message is invalid");
+      expect(error.cause).toBeInstanceOf(ConnectErrors.SmsValidationError);
+      expect(sent).toEqual([]);
     }),
   );
 });

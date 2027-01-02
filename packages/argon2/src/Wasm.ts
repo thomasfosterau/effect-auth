@@ -40,6 +40,12 @@ const MAX_MEMORY_KIB = 4194303;
 const MAX_ITERATIONS = 4294967295;
 const MAX_PARALLELISM = 16777215;
 
+/**
+ * The kernel refuses a lone surrogate. Replace each with U+FFFD, as UTF-8
+ * encoding does in the core's hasher, so the two accept the same passwords.
+ */
+const wellFormed = (password: string): string => password.toWellFormed();
+
 const kernelError = (cause: unknown): KernelError =>
   new KernelError({
     reason: cause instanceof Argon2Error && cause.code !== "internal" ? "rejected" : "trapped",
@@ -59,7 +65,7 @@ export const hashArgon2id = (
   const copy = salt.slice();
   const result = Result.try({
     try: () =>
-      hash(password, {
+      hash(wellFormed(password), {
         variant: "argon2id",
         memoryKiB: costs.memoryCost,
         iterations: costs.timeCost,
@@ -93,7 +99,7 @@ export const verifyArgon2 = (
     maxParallelism: Math.min(limits.maxParallelism, MAX_PARALLELISM),
   };
   return Result.try({
-    try: (): Verdict => (verify(password, stored, options) ? "match" : "mismatch"),
+    try: (): Verdict => (verify(wellFormed(password), stored, options) ? "match" : "mismatch"),
     catch: (cause) => cause,
   }).pipe(
     // A malformed, foreign or over-limit stored hash: not a wrong password.
