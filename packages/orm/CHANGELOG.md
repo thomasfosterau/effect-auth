@@ -1,5 +1,30 @@
 # @thomasfosterau/effect-auth-orm
 
+## 0.23.0
+
+### Minor Changes
+
+- 54d715f: Setting up an app takes one layer and, on SvelteKit, one call.
+  
+  - **`Auth.Services.layer`** (also `@thomasfosterau/effect-auth/Services`) holds every service `Http.make` requires: sessions, users, email and password, verification, password reset, the rate limiter and the root secret. Give it your stores and an `EmailSender`. Verification and password-reset emails carry the link to your page as `params.url`.
+  - **`SvelteKit.make`** (`@thomasfosterau/effect-auth-sveltekit`) runs auth inside a SvelteKit app and answers the `handle` hook, which also serves the auth API, and the `signIn`, `signUp` and `signOut` form actions.
+  - **`Preset.layerMigrated(Migrator)`** (`@thomasfosterau/effect-auth-orm`) migrates the database and provides every store over it.
+  - **`@thomasfosterau/effect-auth-sveltekit` now has a required peer, `@thomasfosterau/effect-jsonapi`**, which the auth handler needs. Install it beside the package.
+  - **`emailCallbacks` wires straight into the services.** `sendVerificationEmail`, `sendResetPassword` and `sendMagicLink` fail with the error their configs expect (`EmailVerificationError`, `PasswordResetError`, `MagicLinkError`), with the `AuthError` they used to fail with as its `cause`.
+  - `memoryStores` in `@thomasfosterau/effect-auth/testing` includes `PasswordResetUserStore`, so a password reset works over it.
+
+### Patch Changes
+
+- b06f362: Update to effect-connect 0.18, `@thomasfosterau/argon2` 0.3 and effect-domain 0.2.1.
+  
+  - **`EmailSender.layerConnect` and `SmsSender.layerConnect` check each message before they send it.** One effect-connect refuses (a quoted local part, a line break in a rendered subject, a number not in E.164 form, an empty SMS) now fails with an `AuthError` whose `cause` is the `EmailValidationError` or `SmsValidationError`, before any request. `from` is checked the same way, and is still given as plain strings.
+  - **Breaking, through effect-connect:** use its providers (`effect-connect-resend`, `effect-connect-twilio`) at a matching version. A provider's `EmailSendError` or `SmsSendError`, the `cause` of a failed send, says why in `reason`; its own `status`, `rateLimited` and `retryAfter` are gone. Read them with effect-connect's `Errors.statusOf` and `Errors.isRateLimited`.
+  - **`effect-auth-argon2` gives memory back.** An expensive hash's memory returns to the runtime after the call, and nothing derived from a password stays in it.
+- Updated dependencies [54d715f]
+- Updated dependencies [b06f362]
+- Updated dependencies [5ad9dd3]
+  - @thomasfosterau/effect-auth@0.23.0
+
 ## 0.22.0
 
 ### Patch Changes

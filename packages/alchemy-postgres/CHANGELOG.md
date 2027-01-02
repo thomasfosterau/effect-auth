@@ -1,5 +1,19 @@
 # @thomasfosterau/effect-auth-alchemy-postgres
 
+## 0.23.0
+
+### Minor Changes
+
+- e38bdb3: Peer on `alchemy` 2.0.0-beta.88 (and `@alchemy.run/cloudflare` 2.0.0-beta.88 for the Cloudflare adapter). Breaking: upgrade them together, and read alchemy's own beta.88 release notes, which list breaking changes. alchemy beta.88 requires `effect` `~4.2.0`.
+
+### Patch Changes
+
+- Updated dependencies [54d715f]
+- Updated dependencies [b06f362]
+- Updated dependencies [5ad9dd3]
+  - @thomasfosterau/effect-auth@0.23.0
+  - @thomasfosterau/effect-auth-orm@0.23.0
+
 ## 0.22.0
 
 ### Patch Changes
