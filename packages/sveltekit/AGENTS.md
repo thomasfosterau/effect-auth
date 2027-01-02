@@ -17,7 +17,9 @@ Archetype **Server binding** (`.fallowrc.json` zone `server-bindings`, which may
 - **A `202` never redirects.** It issued no session, so the action returns a `pending` result (the second-factor challenge, or `needsEmailVerification`) for the form's next step; only another 2xx relays cookies and redirects.
 - **The client address is SvelteKit's, in one header.** `submitCredential` sends `clientAddress` (default `event.getClientAddress()`; none when it throws) in `clientAddressHeader` (default `x-forwarded-for`) and drops the browser's own `x-forwarded-for` and `cf-connecting-ip` unless `forwardClientIpHeaders` is on. Never forward a client-chosen address by default.
 - **A lookup's `Set-Cookie` reaches the response.** `handle` appends a `SessionLookup`'s `setCookie` lines (what `RemoteSession.read` answers) and marks the response `private, no-store`, except for an API-key or bearer caller, which never receives one.
-- **Failures are distinguishable.** `400` and `401` map to `invalid`, `429` to `rate-limited` (with `Retry-After` seconds), and anything else, including the call throwing, to `unavailable`. Each kind has its own `fail` status. The password is never echoed back: `fields` is the caller's choice.
+- **A sign-out is never claimed without one.** `signOutAction` relays cookies and redirects only on a 2xx or a `401` (no live session); any other answer is a `fail`, with the cookies left alone.
+- **The failure's data keeps its type.** SvelteKit's `fail` is generic, so its result is inferred as `ActionFailure<unknown>`; `FailureWith` puts the type back. `@sveltejs/kit` is a dev dependency only, for the test that pins it.
+- **Failures are distinguishable.** `400` and `401` map to `invalid`, `409` to `conflict`, `429` to `rate-limited` (with `Retry-After` seconds), and anything else, including the call throwing, to `unavailable`. Each kind has its own `fail` status. The password is never echoed back: `fields` is the caller's choice.
 
 ## Terms
 

@@ -2,13 +2,15 @@
  * Form actions for the credential flows. {@link credentialAction} copies every
  * `Set-Cookie` onto `event.cookies`, redirects only through `safeRedirect`,
  * tells wrong credentials, throttling and service failure apart, and returns
- * {@link CredentialPending} for a `202`. SvelteKit's `redirect` and `fail` are
+ * {@link CredentialPending} for a `202`; {@link signOutAction} ends the
+ * session. SvelteKit's `redirect` and `fail` are
  * passed in, so the package does not depend on SvelteKit.
  *
  * @module actions
  */
 import * as DateTime from "effect/DateTime";
 import * as Array from "effect/Array";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { safeRedirect } from "@thomasfosterau/effect-auth/Redirect";
@@ -54,13 +56,15 @@ export interface CookieOptions {
  *
  * - `invalid`: the handler answered `400` or `401` (bad input, or wrong
  *   credentials).
+ * - `conflict`: the handler answered `409` (a sign-up for an address or
+ *   username a verified account already holds).
  * - `rate-limited`: the handler answered `429`.
  * - `unavailable`: anything else (a 5xx, or the call failing outright).
  *
  * @since 0.1.0
  * @category models
  */
-export type CredentialFailureKind = "invalid" | "rate-limited" | "unavailable";
+export type CredentialFailureKind = "invalid" | "conflict" | "rate-limited" | "unavailable";
 
 /**
  * What a failed credential action returns through SvelteKit's `fail`: the
@@ -129,6 +133,51 @@ export interface Kit<Failure, Fields> {
 }
 
 /**
+ * What `fail` returns, with its `data` typed as `Data`. SvelteKit's `fail` is
+ * generic, so passed as a value it is inferred as `ActionFailure<unknown>`;
+ * this puts the data's type back, and with it the page's `form`.
+ *
+ * @since 0.23.0
+ * @category models
+ */
+export type FailureWith<Failure, Data> = {
+  readonly [Key in keyof Failure]: Key extends "data" ? Data : Failure[Key];
+};
+
+/**
+ * How every helper here calls the auth handler: the transport, and the client
+ * address sent with the call.
+ *
+ * @since 0.23.0
+ * @category models
+ */
+export interface HandlerRequestOptions {
+  /**
+   * Send the request to the auth handler: the service binding's `fetch`, or
+   * the in-process handler.
+   */
+  readonly fetch: (request: Request) => Promise<Response>;
+  /**
+   * The client's address, sent to the auth handler in
+   * {@link HandlerRequestOptions.clientAddressHeader}. Default
+   * `event.getClientAddress()`; no header is sent when it answers `undefined`
+   * or throws (an adapter that cannot tell). Configure the auth handler to
+   * trust that one header, for example
+   * `trustedProxy: ClientIP.trustedHeader("x-forwarded-for")`.
+   */
+  readonly clientAddress?: (event: ActionEvent) => string | undefined;
+  /** The header the client address is sent in. Default `x-forwarded-for`. */
+  readonly clientAddressHeader?: string;
+  /**
+   * Forward the browser's own `x-forwarded-for` and `cf-connecting-ip` too.
+   * Default `false`: off Cloudflare the browser chose their values. Turn it on
+   * only when an edge in front of the app sets them; the client address
+   * header still carries `clientAddress`'s answer.
+   */
+  readonly forwardClientIpHeaders?: boolean;
+}
+
+/**
  * Options for {@link submitCredential} and the helpers built on it, for a
  * credential submitted as an `Input`: the submitted `FormData` for a form
  * action, or whatever a remote function receives.
@@ -136,12 +185,7 @@ export interface Kit<Failure, Fields> {
  * @since 0.2.0
  * @category models
  */
-export interface CredentialRequestOptions<Input, Fields> {
-  /**
-   * Send the request to the auth handler: the service binding's `fetch`, or
-   * the in-process handler.
-   */
-  readonly fetch: (request: Request) => Promise<Response>;
+export interface CredentialRequestOptions<Input, Fields> extends HandlerRequestOptions {
   /** The auth endpoint to POST to, as an absolute URL (for example `https://auth.internal/api/auth/sessions`). */
   readonly endpoint: string;
   /**
@@ -172,24 +216,6 @@ export interface CredentialRequestOptions<Input, Fields> {
   readonly fallback: string;
   /** Override the message per failure kind. */
   readonly messages?: Partial<Record<CredentialFailureKind, string>>;
-  /**
-   * The client's address, sent to the auth handler in
-   * {@link CredentialRequestOptions.clientAddressHeader}. Default
-   * `event.getClientAddress()`; no header is sent when it answers `undefined`
-   * or throws (an adapter that cannot tell). Configure the auth handler to
-   * trust that one header, for example
-   * `trustedProxy: ClientIP.trustedHeader("x-forwarded-for")`.
-   */
-  readonly clientAddress?: (event: ActionEvent) => string | undefined;
-  /** The header the client address is sent in. Default `x-forwarded-for`. */
-  readonly clientAddressHeader?: string;
-  /**
-   * Forward the browser's own `x-forwarded-for` and `cf-connecting-ip` too.
-   * Default `false`: off Cloudflare the browser chose their values. Turn it on
-   * only when an edge in front of the app sets them; the client address
-   * header still carries `clientAddress`'s answer.
-   */
-  readonly forwardClientIpHeaders?: boolean;
 }
 
 /**
@@ -240,6 +266,7 @@ export type CredentialResult<Fields> =
 
 const defaultMessages: Record<CredentialFailureKind, string> = {
   invalid: "Invalid email or password.",
+  conflict: "An account with these details already exists.",
   "rate-limited": "Too many attempts. Please wait and try again.",
   unavailable: "Sign-in is unavailable right now. Please try again.",
 };
@@ -247,6 +274,7 @@ const defaultMessages: Record<CredentialFailureKind, string> = {
 /** The status the form failure is reported with, per kind. */
 const failureStatus: Record<CredentialFailureKind, number> = {
   invalid: 400,
+  conflict: 409,
   "rate-limited": 429,
   unavailable: 503,
 };
@@ -254,8 +282,14 @@ const failureStatus: Record<CredentialFailureKind, number> = {
 /** Serializes the request body as JSON. */
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
+/** The kind per status the handler refuses with; any other status is `unavailable`. */
 const kindOf = (status: number): CredentialFailureKind =>
-  status === 429 ? "rate-limited" : status === 400 || status === 401 ? "invalid" : "unavailable";
+  Match.value(status).pipe(
+    Match.whenOr(400, 401, () => "invalid" as const),
+    Match.when(409, () => "conflict" as const),
+    Match.when(429, () => "rate-limited" as const),
+    Match.orElse(() => "unavailable" as const),
+  );
 
 /** `Retry-After` in seconds, when it is a non-negative integer. */
 const retryAfterSeconds = (response: Response | null): number | null => {
@@ -362,14 +396,9 @@ const clientAddressOf = (
     )(),
   );
 
-/** The headers sent with a credential: the browser's, and the client address in one header. */
-const credentialHeaders = <Input, Fields>(
-  event: ActionEvent,
-  options: CredentialRequestOptions<Input, Fields>,
-): Headers => {
-  const forwarded = new Headers({
-    "content-type": options.contentType ?? "application/vnd.api+json",
-  });
+/** Headers for a call to the auth handler: the browser's, and the client address in one header. */
+const forwardedHeaders = (event: ActionEvent, options: HandlerRequestOptions): Headers => {
+  const forwarded = new Headers();
   const names = options.forwardClientIpHeaders === true ? withClientIpHeaders : browserHeaders;
   Array.forEach(names, (name) => {
     const value = event.request.headers.get(name);
@@ -381,6 +410,13 @@ const credentialHeaders = <Input, Fields>(
   else forwarded.set(addressHeader, address);
   return forwarded;
 };
+
+/** Call the auth handler; a call that fails outright answers `null`. */
+const send = (options: HandlerRequestOptions, request: Request): Promise<Response | null> =>
+  options.fetch(request).then(
+    (value) => value,
+    () => null,
+  );
 
 /**
  * Submit a credential to the auth handler on behalf of one request: the core
@@ -408,19 +444,16 @@ export const submitCredential = async <Input, Fields>(
   input: Input,
   options: CredentialRequestOptions<Input, Fields>,
 ): Promise<CredentialResult<Fields>> => {
-  const forwarded = credentialHeaders(event, options);
-  const response = await options
-    .fetch(
-      new Request(options.endpoint, {
-        method: "POST",
-        headers: forwarded,
-        body: encodeJson(options.body(input)),
-      }),
-    )
-    .then(
-      (value) => value,
-      () => null,
-    );
+  const headers = forwardedHeaders(event, options);
+  headers.set("content-type", options.contentType ?? "application/vnd.api+json");
+  const response = await send(
+    options,
+    new Request(options.endpoint, {
+      method: "POST",
+      headers,
+      body: encodeJson(options.body(input)),
+    }),
+  );
 
   const pending =
     response?.status === 202 ? decodePending(await response.text().catch(() => "")) : Option.none();
@@ -459,6 +492,20 @@ export const submitCredential = async <Input, Fields>(
     },
   };
 };
+
+/** `kit.fail`, with the type of the data it was given (see {@link FailureWith}). */
+function failWith<Failure, Data>(
+  kit: { readonly fail: (status: number, data: Data) => Failure },
+  status: number,
+  data: Data,
+): FailureWith<Failure, Data>;
+function failWith<Failure, Data>(
+  kit: { readonly fail: (status: number, data: Data) => Failure },
+  status: number,
+  data: Data,
+): Failure | FailureWith<Failure, Data> {
+  return kit.fail(status, data);
+}
 
 /**
  * Build a form action for a credential flow.
@@ -527,10 +574,118 @@ export const submitCredential = async <Input, Fields>(
  */
 export const credentialAction =
   <Failure, Fields>(kit: Kit<Failure, Fields>, options: CredentialActionOptions<Fields>) =>
-  async (event: ActionEvent): Promise<Failure | CredentialPending<Fields>> => {
+  async (
+    event: ActionEvent,
+  ): Promise<FailureWith<Failure, CredentialFailure<Fields>> | CredentialPending<Fields>> => {
     const result = await submitCredential(event, await event.request.formData(), options);
     if (result.kind === "signed-in") return kit.redirect(303, result.location);
-    return result.kind === "pending" ? result : kit.fail(result.status, result.failure);
+    return result.kind === "pending"
+      ? result
+      : failWith<Failure, CredentialFailure<Fields>>(kit, result.status, result.failure);
+  };
+
+/**
+ * What a failed sign-out returns through SvelteKit's `fail`: the session may
+ * still be live, so show `message` rather than a signed-out page.
+ *
+ * @since 0.23.0
+ * @category models
+ */
+export interface SignOutFailure {
+  readonly kind: "unavailable";
+  readonly message: string;
+}
+
+/**
+ * SvelteKit's `redirect` and `fail` for {@link signOutAction}: pass
+ * `{ redirect, fail }` from `@sveltejs/kit`.
+ *
+ * @since 0.23.0
+ * @category models
+ */
+export interface SignOutKit<Failure> {
+  readonly redirect: (status: 303, location: string) => never;
+  readonly fail: (status: number, data: SignOutFailure) => Failure;
+}
+
+/**
+ * Options for {@link signOutAction}.
+ *
+ * @since 0.23.0
+ * @category models
+ */
+export interface SignOutActionOptions extends HandlerRequestOptions {
+  /** The current session, as an absolute URL (for example `https://auth.internal/api/auth/sessions/current`). */
+  readonly endpoint: string;
+  /** Where to go once signed out. Passed to `redirect` as it is, so never take it from the client. */
+  readonly redirectTo: string;
+  /** Override the message shown when the sign-out failed. */
+  readonly message?: string;
+}
+
+/**
+ * Build a form action that signs the current session out.
+ *
+ * It sends `DELETE` to `endpoint` with the browser's cookies, `Origin` and
+ * client address, relays the `Set-Cookie` headers that clear the session onto
+ * `event.cookies`, and redirects (303) to `redirectTo`. A `401` (no live
+ * session) counts as signed out. Anything else returns `fail(503,
+ * SignOutFailure)` and leaves the cookies alone. The handler's
+ * `Clear-Site-Data` header is not relayed: SvelteKit drops headers on a
+ * redirect.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual, rejects } from "node:assert";
+ * import { signOutAction } from "@thomasfosterau/effect-auth-sveltekit/Actions";
+ *
+ * const relayed: Array<string> = [];
+ * const cleared = new Headers({ "set-cookie": "__Host-session=; Path=/; Max-Age=0; Secure" });
+ * const signOut = signOutAction(
+ *   {
+ *     redirect: (status: 303, location: string): never => {
+ *       throw { status, location };
+ *     },
+ *     fail: <Data>(status: number, data: Data) => ({ status, data }),
+ *   },
+ *   {
+ *     fetch: async () => new Response(null, { status: 204, headers: cleared }),
+ *     endpoint: "https://auth.internal/api/auth/sessions/current",
+ *     redirectTo: "/login",
+ *   },
+ * );
+ *
+ * const result = signOut({
+ *   request: new Request("https://app.example/account?/signOut", { method: "POST" }),
+ *   url: new URL("https://app.example/account?/signOut"),
+ *   getClientAddress: () => "203.0.113.9",
+ *   cookies: { set: (name) => void relayed.push(name) },
+ * });
+ * await rejects(result, { status: 303, location: "/login" });
+ * deepStrictEqual(relayed, ["__Host-session"]);
+ * ```
+ *
+ * @since 0.23.0
+ * @category actions
+ */
+export const signOutAction =
+  <Failure>(kit: SignOutKit<Failure>, options: SignOutActionOptions) =>
+  async (event: ActionEvent): Promise<FailureWith<Failure, SignOutFailure>> => {
+    const headers = forwardedHeaders(event, options);
+    const cookie = event.request.headers.get("cookie");
+    if (cookie !== null) headers.set("cookie", cookie);
+    const response = await send(
+      options,
+      new Request(options.endpoint, { method: "DELETE", headers }),
+    );
+    if (response === null || !(response.ok || response.status === 401)) {
+      return failWith<Failure, SignOutFailure>(kit, failureStatus.unavailable, {
+        kind: "unavailable",
+        message: options.message ?? "Sign-out is unavailable right now. Please try again.",
+      });
+    }
+    relayCookies(event, response);
+    return kit.redirect(303, options.redirectTo);
   };
 
 /**

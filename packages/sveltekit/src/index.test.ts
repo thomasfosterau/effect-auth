@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { type ActionFailure, fail, isActionFailure, redirect } from "@sveltejs/kit";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,11 +12,15 @@ import * as Http from "@thomasfosterau/effect-auth/http";
 import {
   type ActionEvent,
   type CookieOptions,
+  type CredentialFailure,
+  type CredentialPending,
   type CredentialRequestOptions,
+  type SignOutFailure,
   credentialAction,
   credentialCommand,
   credentialForm,
   parseSetCookie,
+  signOutAction,
   submitCredential,
 } from "./Actions.ts";
 import { handle, type LocalsAuth, PRIVATE_CACHE_CONTROL } from "./Handle.ts";
@@ -473,6 +478,14 @@ describe("credentialAction", () => {
     expect(cookies).toEqual([]);
   });
 
+  it("reports a taken address (409) as a conflict, not an outage", async () => {
+    const { event: input } = submit("https://app.example/signup");
+    expect(await signInWith(async () => new Response(null, { status: 409 }))(input)).toMatchObject({
+      status: 409,
+      data: { kind: "conflict", message: "An account with these details already exists." },
+    });
+  });
+
   it("reports throttling (429) distinctly, with Retry-After", async () => {
     const { event: input } = submit("https://app.example/login");
     const result = await signInWith(
@@ -520,6 +533,93 @@ const sessionResponse = () => {
   headers.append("set-cookie", "__Host-conduit_session=tok; Path=/; HttpOnly; Secure");
   return new Response("{}", { status: 201, headers });
 };
+
+const signOut = async (answer: () => Promise<Response>) => {
+  const seen: Array<Request> = [];
+  const { event: input, cookies } = submit("https://app.example/account?/signOut");
+  input.request.headers.set("cookie", "__Host-conduit_session=tok");
+  input.request.headers.set("x-forwarded-for", "198.51.100.1");
+  const result = await signOutAction(kit, {
+    fetch: async (request) => {
+      seen.push(request);
+      return answer();
+    },
+    endpoint: "https://auth.internal/api/auth/sessions/current",
+    redirectTo: "/login",
+  })(input).catch((thrown: Redirect) => thrown);
+  return { result, seen, cookies };
+};
+const clearing = (status: number) => async () =>
+  new Response(null, {
+    status,
+    headers: { "set-cookie": "__Host-conduit_session=; Path=/; Max-Age=0; HttpOnly; Secure" },
+  });
+
+describe("signOutAction", () => {
+  it("deletes the current session, clears its cookie and redirects", async () => {
+    const { result, seen, cookies } = await signOut(clearing(204));
+    expect(result).toMatchObject({ status: 303, location: "/login" });
+    expect(cookies).toEqual([
+      ["__Host-conduit_session", "", { path: "/", maxAge: 0, httpOnly: true, secure: true }],
+    ]);
+    const [request] = seen;
+    assert(request !== undefined);
+    expect(request.method).toBe("DELETE");
+    expect(request.headers.get("cookie")).toBe("__Host-conduit_session=tok");
+    expect(request.headers.get("origin")).toBe("https://app.example");
+    expect(request.headers.get("x-forwarded-for")).toBe("203.0.113.9");
+  });
+
+  it("counts a session that is already gone (401) as signed out", async () => {
+    const { result, cookies } = await signOut(clearing(401));
+    expect(result).toMatchObject({ status: 303, location: "/login" });
+    expect(cookies).toHaveLength(1);
+  });
+
+  it.each([
+    ["a 5xx", clearing(502)],
+    ["a CSRF refusal", clearing(403)],
+    ["a call that throws", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("never claims a sign-out that did not happen: %s", async (_, answer) => {
+    const { result, cookies } = await signOut(answer);
+    expect(result).toMatchObject({ status: 503, data: { kind: "unavailable" } });
+    expect(cookies).toEqual([]);
+  });
+});
+
+/** The page's `form` for an action's result, as SvelteKit's generated types unwrap it. */
+type FormOf<Result> = Result extends ActionFailure<infer Data> ? Data : Result;
+
+describe("with SvelteKit's own redirect and fail", () => {
+  const options = {
+    fetch: async () => new Response(null, { status: 401 }),
+    endpoint: "https://auth.internal/api/auth/sessions",
+    redirectTo: "/",
+    fallback: "/",
+    body: () => null,
+    fields: () => ({ email: "ada@example.com" }),
+  };
+
+  it("types the failure's data, which the page reads as `form`", async () => {
+    const result = await credentialAction(
+      { redirect, fail },
+      options,
+    )(submit("https://app.example/login").event);
+    expectTypeOf<FormOf<typeof result>>().toEqualTypeOf<
+      CredentialFailure<{ email: string }> | CredentialPending<{ email: string }>
+    >();
+    expect(isActionFailure(result)).toBe(true);
+  });
+
+  it("types a failed sign-out's data", async () => {
+    const result = await signOutAction(
+      { redirect, fail },
+      { ...options, fetch: () => Promise.reject(new TypeError("fetch failed")) },
+    )(submit("https://app.example/account").event);
+    expectTypeOf<FormOf<typeof result>>().toEqualTypeOf<SignOutFailure>();
+    expect(isActionFailure(result)).toBe(true);
+  });
+});
 
 describe("remote functions", () => {
   type Credential = { readonly email: string; readonly password: string; readonly next: string };
@@ -789,6 +889,37 @@ describe("submitCredential against the auth handler", () => {
     const loggedIn = await signIn(credential.password);
     expect(loggedIn.answer).toEqual({ kind: "signed-in", location: "/dashboard" });
     expect(loggedIn.names).toContain("conduit_session");
+
+    // A sign-out through the action ends the session at the handler.
+    const live = actionEvent();
+    await submitCredential(live.actionInput, credential, {
+      fetch: server.handler,
+      endpoint: "http://localhost/sessions",
+      body: ({ email, password }) => ({
+        data: {
+          type: "sessions",
+          attributes: { credential: { method: "password", email, password } },
+        },
+      }),
+      fields: () => null,
+      fallback: "/home",
+    });
+    const cookie = live.cookies.map(([name, value]) => `${name}=${value}`).join("; ");
+    const current = () =>
+      server.handler(new Request("http://localhost/sessions/current", { headers: { cookie } }));
+    expect((await current()).status).toBe(200);
+    const leaving = actionEvent();
+    leaving.actionInput.request.headers.set("cookie", cookie);
+    leaving.actionInput.request.headers.set("origin", "http://localhost");
+    await expect(
+      signOutAction(kit, {
+        fetch: server.handler,
+        endpoint: "http://localhost/sessions/current",
+        redirectTo: "/login",
+      })(leaving.actionInput),
+    ).rejects.toMatchObject({ status: 303, location: "/login" });
+    expect(leaving.cookies.find(([name]) => name === "conduit_session")?.[1]).toBe("");
+    expect((await current()).status).toBe(401);
 
     // A refused credential maps the JSON:API error document's status.
     const refused = await signIn("wrong password, entirely");

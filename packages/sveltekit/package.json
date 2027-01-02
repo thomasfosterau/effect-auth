@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
+    "@sveltejs/kit": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",
     "typescript": "catalog:"
