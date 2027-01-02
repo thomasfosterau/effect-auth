@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-auth-svelte
 
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies [12516b4]
+- Updated dependencies [8ef5056]
+  - @thomasfosterau/effect-auth@0.22.0
+
 ## 0.21.3
 
 ### Patch Changes

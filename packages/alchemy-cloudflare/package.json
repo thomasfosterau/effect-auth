@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-auth-alchemy-cloudflare",
-  "version": "0.21.3",
+  "version": "0.22.0",
   "description": "Cloudflare D1 storage and a deploy-time AuthSchema for effect-auth, built on Alchemy v2's Cloudflare provider.",
   "keywords": [
     "alchemy",
