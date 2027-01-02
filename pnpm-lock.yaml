@@ -200,6 +200,9 @@ catalogs:
     '@effect/sql-pglite':
       specifier: 4.2.3
       version: 4.2.3
+    '@effect/sql-sqlite-node':
+      specifier: 4.2.3
+      version: 4.2.3
     '@effect/tsgo':
       specifier: 0.81.1
       version: 0.81.1
@@ -442,7 +445,7 @@ importers:
         version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)
       '@thomasfosterau/effect-orm-sqlite':
         specifier: 'catalog:'
-        version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)
+        version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(effect@4.2.3)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -556,7 +559,7 @@ importers:
         version: 26.6.12
       better-auth:
         specifier: 'catalog:'
-        version: 1.7.32(bfe1e29b458be5261353a40d7879665f)
+        version: 1.7.32(1af617c69d6d2b26ad17e22d675b4826)
       effect:
         specifier: 4.2.3
         version: 4.2.3
@@ -633,7 +636,7 @@ importers:
         version: 13.2.0
       drizzle-orm:
         specifier: 'catalog:'
-        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
       effect:
         specifier: 4.2.3
         version: 4.2.3
@@ -714,6 +717,9 @@ importers:
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.2.3(effect@4.2.3)
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.3(effect@4.2.3)
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.3(effect@4.2.3)(vitest@5.1.2)
@@ -728,7 +734,7 @@ importers:
         version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)
       '@thomasfosterau/effect-orm-sqlite':
         specifier: 'catalog:'
-        version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)
+        version: 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(effect@4.2.3)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1263,6 +1269,11 @@ packages:
 
   '@effect/sql-pglite@4.2.3':
     resolution: {integrity: sha512-oPJcmveJB4tlYq/7ubL7Nxkdh+tuu4Nr5TXa+/U4Cxy5opm0lYm1aiP+2Utr11Nsh5BxxM9IEkHpdUe6jqArvw==}
+    peerDependencies:
+      effect: 4.2.3
+
+  '@effect/sql-sqlite-node@4.2.3':
+    resolution: {integrity: sha512-BQQ59X8XMFA15JVlrf7whiIuPs+3Wb4ry6mVTMoS3zKcKEGWOPP/CZijO9zHeqK4eAboBoz1wDJcfkIGnlZPSw==}
     peerDependencies:
       effect: 4.2.3
 
@@ -4428,12 +4439,12 @@ snapshots:
       nanostores: 1.5.5
       zod: 4.6.7
 
-  '@better-auth/drizzle-adapter@1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7))':
+  '@better-auth/drizzle-adapter@1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7))':
     dependencies:
       '@better-auth/core': 1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)
       '@better-auth/utils': 0.5.3
     optionalDependencies:
-      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
+      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
 
   '@better-auth/kysely-adapter@1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(kysely@0.29.9)':
     dependencies:
@@ -4737,6 +4748,10 @@ snapshots:
   '@effect/sql-pglite@4.2.3(effect@4.2.3)':
     dependencies:
       '@electric-sql/pglite': 0.5.17
+      effect: 4.2.3
+
+  '@effect/sql-sqlite-node@4.2.3(effect@4.2.3)':
+    dependencies:
       effect: 4.2.3
 
   '@effect/tsgo-darwin-arm64@0.81.1':
@@ -5448,10 +5463,12 @@ snapshots:
     transitivePeerDependencies:
       - '@effect/platform-node'
 
-  '@thomasfosterau/effect-orm-sqlite@0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)':
+  '@thomasfosterau/effect-orm-sqlite@0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(effect@4.2.3)':
     dependencies:
       '@thomasfosterau/effect-orm': 0.9.0(@effect/platform-node@4.2.3(effect@4.2.3)(redis@6.3.0))(effect@4.2.3)
       effect: 4.2.3
+    optionalDependencies:
+      '@effect/sql-sqlite-node': 4.2.3(effect@4.2.3)
     transitivePeerDependencies:
       - '@effect/platform-node'
 
@@ -5893,10 +5910,10 @@ snapshots:
       is-alphanumerical: 2.0.1
       is-decimal: 2.0.1
 
-  better-auth@1.7.32(bfe1e29b458be5261353a40d7879665f):
+  better-auth@1.7.32(1af617c69d6d2b26ad17e22d675b4826):
     dependencies:
       '@better-auth/core': 1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5)
-      '@better-auth/drizzle-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7))
+      '@better-auth/drizzle-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7))
       '@better-auth/kysely-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(kysely@0.29.9)
       '@better-auth/memory-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)
       '@better-auth/mongo-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.3)
@@ -5915,7 +5932,7 @@ snapshots:
     optionalDependencies:
       '@sveltejs/kit': 3.7.1(@sveltejs/vite-plugin-svelte@7.4.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(svelte@5.64.0))(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(svelte@5.64.0)
       '@types/react': 19.3.0
-      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
+      drizzle-orm: 1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7)
       pg: 8.23.0
       svelte: 5.64.0
       vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(jsdom@31.3.0(@noble/hashes@2.4.0))
@@ -6021,12 +6038,13 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7):
+  drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261119.1)(@effect/sql-d1@4.1.4(effect@4.2.3))(@effect/sql-pg@4.2.3(effect@4.2.3))(@effect/sql-pglite@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@electric-sql/pglite@0.6.4)(@libsql/client@0.17.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(effect@4.2.3)(pg@8.23.0)(zod@4.6.7):
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261119.1
       '@effect/sql-d1': 4.1.4(effect@4.2.3)
       '@effect/sql-pg': 4.2.3(effect@4.2.3)
       '@effect/sql-pglite': 4.2.3(effect@4.2.3)
+      '@effect/sql-sqlite-node': 4.2.3(effect@4.2.3)
       '@electric-sql/pglite': 0.6.4
       '@libsql/client': 0.17.4
       '@types/better-sqlite3': 9.6.0
