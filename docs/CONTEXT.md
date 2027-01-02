@@ -105,6 +105,11 @@ ADR-0015 proposed a feature-local entity per opt-in feature; the code keeps that
 sign-in method on the issued session's `attributes.method`; the HTTP layer can also set a
 non-httpOnly `<cookie>_last_method` hint for login pages.
 
+**Identity verification**: one check of a User's identity document by a vendor. The latest one is the
+**attempt** (`attributes.identityVerification`); the one that confirmed who they are is the **approval**
+(`attributes.identityVerified`), which a later attempt does not replace until it is approved too.
+_Avoid_: using "verified user" for this; that is an Identifier someone proved control of.
+
 **Ban**: see the Admin language below.
 
 ### Supporting terms

@@ -128,6 +128,8 @@ export * as GoogleOneTap from "./GoogleOneTap.ts";
 export * as CloudflareAccess from "./CloudflareAccess.ts";
 /** Wallet credentials (mDL, SD-JWT VC) over the Digital Credentials API: verification, sign-in and step-up. */
 export * as DigitalCredentials from "./digitalcredentials/index.ts";
+/** Identity verification (KYC) through Stripe Identity, Persona or a vendor of your own. */
+export * as IdentityVerification from "./identityverification/index.ts";
 /** Smartcard (PIV/CAC) client-certificate sign-in. */
 export * as ClientCertificate from "./ClientCertificate.ts";
 /** The bindings that map a smartcard certificate to a user. */

@@ -169,6 +169,10 @@
       "types": "./dist/Identifier.d.ts",
       "import": "./dist/Identifier.js"
     },
+    "./IdentityVerification": {
+      "types": "./dist/identityverification/index.d.ts",
+      "import": "./dist/identityverification/index.js"
+    },
     "./Impersonation": {
       "types": "./dist/Impersonation.d.ts",
       "import": "./dist/Impersonation.js"

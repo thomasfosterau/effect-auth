@@ -170,6 +170,25 @@ export const BAN_ATTRIBUTES: ReadonlyArray<string> = [
 export const PASSWORD_COMPROMISED_ATTRIBUTE = "passwordCompromised";
 
 /**
+ * The user attribute holding the identity verification a user last started:
+ * the vendor, its id and its status. `IdentityVerificationService` alone
+ * writes it, and the HTTP tier hides it from clients.
+ *
+ * @since 0.22.0
+ * @category constants
+ */
+export const IDENTITY_VERIFICATION_ATTRIBUTE = "identityVerification";
+
+/**
+ * The user attribute holding the approval that `IdentityVerification.requireVerified`
+ * reads. `IdentityVerificationService` alone writes it.
+ *
+ * @since 0.22.0
+ * @category constants
+ */
+export const IDENTITY_VERIFIED_ATTRIBUTE = "identityVerified";
+
+/**
  * Attribute keys a sign-up never takes from its input, on top of
  * {@link UserServiceConfig.serverOnlyAttributes}, whatever an HTTP
  * `signUpAttributes` allow-list names: the ban state
@@ -177,7 +196,8 @@ export const PASSWORD_COMPROMISED_ATTRIBUTE = "passwordCompromised";
  * `scimDeactivated`, `scimExternalId`, which `ScimService` alone writes), the
  * managed-user stamp (`provisionedBy`, which SSO and SCIM write when they
  * create a user), the breached-password mark
- * ({@link PASSWORD_COMPROMISED_ATTRIBUTE}), the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
+ * ({@link PASSWORD_COMPROMISED_ATTRIBUTE}), the identity-verification state
+ * ({@link IDENTITY_VERIFICATION_ATTRIBUTE}, {@link IDENTITY_VERIFIED_ATTRIBUTE}), the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
  * writes) and the two marks `AdminService` writes, `phishingResistantOnly` and
  * `roleRevalidateBy`. Each is state another, privileged flow owns, so a caller who could
  * preset it at sign-up could forge it.
@@ -188,6 +208,8 @@ export const PASSWORD_COMPROMISED_ATTRIBUTE = "passwordCompromised";
 export const SIGN_UP_PROTECTED_ATTRIBUTES: ReadonlyArray<string> = [
   ...BAN_ATTRIBUTES,
   PASSWORD_COMPROMISED_ATTRIBUTE,
+  IDENTITY_VERIFICATION_ATTRIBUTE,
+  IDENTITY_VERIFIED_ATTRIBUTE,
   "scimUserName",
   "scimDeactivated",
   "scimExternalId",
