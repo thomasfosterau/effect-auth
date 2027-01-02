@@ -26,7 +26,12 @@ import type { RecipientSendLimit } from "../Types.ts";
 import { SessionService } from "../SessionService.ts";
 import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
-import { evictionStores, revokeStandingAccess } from "../Eviction.ts";
+import {
+  evictionStores,
+  recordStores,
+  revokeStandingAccess,
+  revokeTrustedDevices,
+} from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { lifetime } from "../Lifetime.ts";
 import { firstProofServices, proveAddress } from "../FirstProof.ts";
@@ -170,7 +175,7 @@ export const make = (
 
     const generateResetToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
-    return {
+    const service: typeof PasswordResetService.Service = {
       requestPasswordReset: Effect.fn("PasswordResetService.requestPasswordReset")(function* (
         rawEmail: string,
         options?: SendCodeOptions,
@@ -322,9 +327,7 @@ export const make = (
         }
         // Whatever the session setting: a device trusted before the reset
         // must pass the second factor again.
-        if (eviction.trustedDevices !== undefined) {
-          yield* eviction.trustedDevices.deleteByUserId(reset.userId);
-        }
+        yield* revokeTrustedDevices(eviction, reset.userId);
 
         const result = {
           userId: reset.userId,
@@ -335,4 +338,6 @@ export const make = (
         return yield* hooks.afterResetPassword(result);
       }),
     };
+
+    return recordStores(service, eviction);
   });

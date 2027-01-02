@@ -39,7 +39,7 @@ import { EmailPolicy, parseEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
-import { evictionStores, revokePendingGrants } from "./Eviction.ts";
+import { evictionStores, revokePendingGrants, revokeTrustedDevices } from "./Eviction.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
 import type { RateLimitStore } from "./RateLimit.ts";
 import { buildRecipientSendGate } from "./RecipientSendLimit.ts";
@@ -625,9 +625,7 @@ const make = (
         // record (a reset link, another change or a deletion token, a device
         // grant) must not outlive the change.
         yield* revokePendingGrants(eviction, user.id);
-        if (eviction.trustedDevices !== undefined) {
-          yield* eviction.trustedDevices.deleteByUserId(user.id);
-        }
+        yield* revokeTrustedDevices(eviction, user.id);
 
         if (revokeSessionsOnEmailChange) {
           yield* sessions.invalidateUserSessions(user.id);

@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
 import { EmailPolicy, normalizeEmail, parseEmail } from "./Normalize.ts";
@@ -54,6 +55,16 @@ import type { Digest } from "effect/crypto";
  * of its verification link.
  */
 export interface AuthLifecycleConfig {
+  /**
+   * Whether an account must verify its address. Leave it out: the lifecycle
+   * follows `EmailPasswordConfig.requireEmailVerification`, and the layer dies
+   * with {@link AuthLifecycleConfigError} when the two disagree, since an
+   * unverified user could then sign in, or be locked out with no email sent.
+   * It counts only over an `EmailPasswordService` implementation that does not
+   * say.
+   *
+   * @deprecated Set it on `EmailPasswordService.layer`.
+   */
   readonly requireEmailVerification?: boolean;
   readonly sendOnSignUp?: boolean;
   readonly sendOnSignIn?: boolean;
@@ -186,7 +197,8 @@ export interface VerifyEmailCodeInput {
 /**
  * {@link AuthLifecycleService.layer} was built without the service its
  * `verification` mode needs (`EmailVerificationService` for `"link"`,
- * `EmailOtpService` for `"code"`).
+ * `EmailOtpService` for `"code"`), or with a `requireEmailVerification` the
+ * `EmailPasswordService` contradicts.
  */
 export class AuthLifecycleConfigError extends Schema.TaggedError<
   AuthLifecycleConfigError,
@@ -276,6 +288,23 @@ export class AuthLifecycleService extends Context.Service<
 const asVerificationError = (error: { readonly message: string }) =>
   Effect.fail(new Errors.EmailVerificationError({ message: error.message, cause: error }));
 
+/** The password service's `requireEmailVerification`, the lifecycle's own where it does not say. */
+const verificationRequired = (
+  config: AuthLifecycleConfig,
+  emailPassword: typeof EmailPasswordService.Service,
+): Effect.Effect<boolean> => {
+  const own = config.requireEmailVerification;
+  const policy = emailPassword.requireEmailVerification;
+  if (!Predicate.isBoolean(policy)) return Effect.succeed(own ?? false);
+  return own === undefined || own === policy
+    ? Effect.succeed(policy)
+    : Effect.die(
+        new AuthLifecycleConfigError({
+          message: `requireEmailVerification is ${String(own)} on AuthLifecycleService and ${String(policy)} on EmailPasswordService: set it on EmailPasswordService.layer only`,
+        }),
+      );
+};
+
 const notConfigured = (what: string) =>
   new Errors.EmailVerificationError({ message: `${what} are not configured` });
 
@@ -296,8 +325,6 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
-    const requireEmailVerification = config.requireEmailVerification ?? false;
-    const sendOnSignUp = config.sendOnSignUp ?? requireEmailVerification;
     const sendOnSignIn = config.sendOnSignIn ?? false;
     const autoSignInAfterVerification = config.autoSignInAfterVerification ?? true;
 
@@ -305,6 +332,8 @@ export const make = (
     // rather than reconstructing inline (which silently dropped disableSignUp,
     // minPasswordLength, maxPasswordLength, etc.).
     const emailPassword = yield* EmailPasswordService;
+    const requireEmailVerification = yield* verificationRequired(config, emailPassword);
+    const sendOnSignUp = config.sendOnSignUp ?? requireEmailVerification;
     const identifiers = yield* IdentifierStore;
     const userStore = yield* UserStore;
     const verificationMode = config.verification ?? "link";

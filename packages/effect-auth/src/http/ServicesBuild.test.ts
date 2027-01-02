@@ -15,9 +15,16 @@ import { it } from "@effect/vitest";
 import type { AuthServices } from "./HttpServer.ts";
 import { Hooks } from "../Hooks.ts";
 import { ClientIP } from "../ClientIP.ts";
+import { ApiKeyService, ApiKeyStore } from "../ApiKey.ts";
+import { EmailPasswordService } from "../email/EmailPassword.ts";
+import { type EvictionStores, recordStores } from "../Eviction.ts";
+import { PasswordResetService } from "../password/PasswordReset.ts";
+import { memoryApiKeyStore, memoryUserStore } from "../testing/MemoryStores.ts";
+import { UserStore } from "../UserStore.ts";
 import {
   ClientAddressConfigError,
   RateLimiterConfigError,
+  RevocationConfigError,
   ServicesBuildPendingError,
   SessionConfigError,
   SignUpAttributesConfigError,
@@ -1828,5 +1835,92 @@ describe("make with strict", () => {
       expect((await handler(unknownPasswordSignIn())).status).toBe(401);
       await dispose();
     });
+  });
+});
+
+const apiKeys = () =>
+  ApiKeyService.layer().pipe(
+    Layer.provide(Layer.succeed(UserStore, memoryUserStore())),
+    Layer.provide(memoryRateLimiterLayer()),
+  );
+
+/** The fixture with API keys whose store only `ApiKeyService` was given. */
+const privateApiKeys = () =>
+  apiKeys().pipe(
+    Layer.provide(Layer.succeed(ApiKeyStore, memoryApiKeyStore())),
+    Layer.provideMerge(makeFixture().services),
+  );
+
+/** `services` whose password services were built with `stores`. */
+const passwordsBuiltWith = (services: Layer.Layer<AuthServices>, stores: EvictionStores) =>
+  Layer.mergeAll(
+    Layer.effect(
+      EmailPasswordService,
+      Effect.map(EmailPasswordService, (service) => recordStores({ ...service }, stores)),
+    ),
+    Layer.effect(
+      PasswordResetService,
+      Effect.map(PasswordResetService, (service) => recordStores({ ...service }, stores)),
+    ),
+  ).pipe(Layer.provideMerge(services));
+
+const logged = (make: () => { readonly dispose: () => Promise<void> }): string => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+  });
+  onTestFinished(make().dispose);
+  return log.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
+};
+
+const withServices = (services: Layer.Layer<AuthServices>, strict: boolean) => ({
+  services,
+  cookie: { secure: false },
+  ipRateLimit: false as const,
+  strict,
+});
+
+describe("a store a password change cannot reach", () => {
+  it("warns, naming the store, and starts without strict", () => {
+    expect(logged(() => HttpServer.make(withServices(privateApiKeys(), false)))).toMatch(
+      /WARN .*cannot reach ApiKeyStore/s,
+    );
+  });
+
+  it.effect("warns from makeAsync too", () =>
+    Effect.gen(function* () {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      onTestFinished(() => {
+        log.mockRestore();
+      });
+      const { dispose } = yield* Effect.promise(() =>
+        HttpServer.makeAsync(withServices(privateApiKeys(), false)),
+      );
+      onTestFinished(dispose);
+      expect(log.mock.calls.map(String).join("\n")).toContain("cannot reach ApiKeyStore");
+    }),
+  );
+
+  it.effect("refuses to start under strict, in make and makeAsync", () =>
+    Effect.gen(function* () {
+      const error = thrownBy(() => HttpServer.make(withServices(privateApiKeys(), true)));
+      assert(error instanceof RevocationConfigError);
+      expect(error.stores).toStrictEqual(["ApiKeyStore"]);
+      yield* Effect.promise(() =>
+        expect(HttpServer.makeAsync(withServices(privateApiKeys(), true))).rejects.toBeInstanceOf(
+          RevocationConfigError,
+        ),
+      );
+    }),
+  );
+
+  it("is not one in services, nor one both password services were built with", () => {
+    const merged = apiKeys().pipe(
+      Layer.provideMerge(Layer.succeed(ApiKeyStore, memoryApiKeyStore())),
+      Layer.provideMerge(makeFixture().services),
+    );
+    const shared = passwordsBuiltWith(privateApiKeys(), { apiKeys: memoryApiKeyStore() });
+    expect(logged(() => HttpServer.make(withServices(merged, true)))).not.toContain("reach");
+    expect(logged(() => HttpServer.make(withServices(shared, true)))).not.toContain("reach");
   });
 });

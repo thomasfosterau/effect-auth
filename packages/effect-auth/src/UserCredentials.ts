@@ -62,9 +62,9 @@ export interface UserCredentialStores {
 }
 
 /**
- * The {@link UserCredentialStores} present in the context. Resolve it where
- * the other stores are resolved (at layer construction), so service methods
- * keep `R = never`.
+ * The {@link UserCredentialStores} present in the context. A service resolves
+ * it at layer construction; {@link deleteCredentials} resolves it again on the
+ * call, so a store merged beside or after the service is swept too.
  */
 export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.map(
   Effect.all(
@@ -112,10 +112,17 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
 );
 
 /**
- * Delete everything `userId` holds in `stores`, one store after another. Each
- * per-user delete is idempotent, so a run that fails part-way can be retried.
+ * Delete everything `userId` holds in `stores` and in the stores the calling
+ * context adds to them, one store after another. Each per-user delete is
+ * idempotent, so a run that fails part-way can be retried.
  */
 export const deleteCredentials = (
+  built: UserCredentialStores,
+  userId: string,
+): Effect.Effect<void, Errors.AuthError> =>
+  Effect.flatMap(userCredentialStores, (current) => deleteFrom({ ...current, ...built }, userId));
+
+const deleteFrom = (
   stores: UserCredentialStores,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError> =>
